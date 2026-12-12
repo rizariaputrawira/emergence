@@ -1644,7 +1644,8 @@ class CodexShellTest(CodexBase):
         with open(self.s1) as f:  # the fork's copy of the parent's history holds the start of 43396
             rows = [json.loads(x) for x in f]
         copied = [exec_call(NOW - 20 * MIN, "b1", f'const r = await tools.exec_command({{cmd:{json.dumps(self.LOOP)},yield_time_ms:250}});'),
-                  exec_out(NOW - 20 * MIN, "b1", session_id=43396, output="SECRET_TICK 1\n")]
+                  exec_out(NOW - 20 * MIN, "b1", session_id=43396, output="SECRET_TICK 1\n"),
+                  self.states(NOW - 20 * MIN, **{"43396": "Running"})]  # Codex copies its session states too
         rows = rows[:3] + copied + rows[3:6] + [cx(NOW - 10 * MIN, "thread_settings_applied")] + rows[6:]
         with open(self.s1, "w") as f:
             f.write("".join(json.dumps(x) + "\n" for x in rows))

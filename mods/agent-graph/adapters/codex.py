@@ -198,7 +198,7 @@ def parse_codex(o: dict, st: dict, at: int) -> None:
             _pend(st, cid, LABELS.get(name, name))
     elif t == "event_msg":
         _event(p, st, at)
-    elif t == "world_state":
+    elif t == "world_state" and not copy:  # a fork's copy holds its parent's states too
         _states(o, st, at)
 
 
