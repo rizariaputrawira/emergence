@@ -1,6 +1,8 @@
 // A picture a sub-agent touched, in its details' Files tab (file-image.js): what counts as one, its size, the copy Herdr
 // can draw, and what the bar says.
 import { test, expect } from "bun:test";
+import { mkdtempSync, writeFileSync, existsSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { imageKind, svgSize, sipsSize, fitImage, copyName, imageFacts, readImage, dropPictures, IMAGE_MAX } from "./file-image.js";
 
 test("imageKind: PNG, JPEG, GIF, WebP and SVG by extension, any case; everything else isn't one", () => {
@@ -59,6 +61,7 @@ test("readImage: a picture is checked, measured and copied where Herdr can draw 
   const name = copyName("/r/dot.png", 1765000000, 78, "png");
   expect(got).toEqual({ image: { kind: "png", width: 4, height: 4, bytes: 78, src: `data/agent-graph/pictures/${name}`, copy: `/app/data/agent-graph/pictures/${name}` } });
   expect(calls.map((c) => c[0])).toEqual(["stat", "sips", "mkdir", "cp"]);
+  expect(calls[1]).toEqual(["sips", "-g", "pixelWidth", "-g", "pixelHeight", "/r/dot.png"]); // macOS sips takes no "--"
   expect(calls.at(-1)).toEqual(["cp", "--", "/r/dot.png", `/app/data/agent-graph/pictures/${name}`]);
 });
 
@@ -83,6 +86,14 @@ test("readImage: not a regular file, too big, unreadable or uncopyable says so a
   }
 });
 
+test("readImage: only an absolute path, so a file's name is never read as a program's option", async () => {
+  for (const bad of ["-g.png", "dot.png", "./dot.png"]) {
+    const { calls, exec } = programs({});
+    expect(await readImage(bad, exec, "/app", DIR)).toEqual({ error: "Not a file's full path." });
+    expect(calls).toEqual([]);
+  }
+});
+
 test("readImage: its folder must be a folder of Herdr's data, named plainly", async () => {
   for (const bad of ["../x", "/abs", "data/../../x", "", null, "data/a b"]) {
     const { calls, exec } = programs({});
@@ -100,4 +111,20 @@ test("dropPictures: deletes only the copies it is given, in one rm", async () =>
 
 test("readImage: not a picture's name, null (the text view reads it)", async () => {
   expect(await readImage("/r/a.py", async () => { throw new Error("ran"); }, "/app", DIR)).toBe(null);
+});
+
+// The real programs on a real picture: stand-ins can't say what macOS's own sips, stat, head and cp accept.
+test.skipIf(process.platform !== "darwin")("readImage: macOS's own programs read a real PNG and SVG", async () => {
+  const dir = mkdtempSync(`${tmpdir()}/file-image-`), app = `${dir}/app`;
+  const exec = async (cmd, args) => { const r = Bun.spawnSync([cmd, ...args]); return { code: r.exitCode, stdout: r.stdout.toString(), stderr: r.stderr.toString() }; };
+  try {
+    writeFileSync(`${dir}/dot.png`, Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAYAAAC56t6BAAAAEklEQVR4nGP4z8DwnwFBMKBzAOW+C/X0cRGrAAAAAElFTkSuQmCC", "base64"));
+    writeFileSync(`${dir}/c.svg`, '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30"></svg>');
+    const png = await readImage(`${dir}/dot.png`, exec, app, DIR), svg = await readImage(`${dir}/c.svg`, exec, app, DIR);
+    expect(png.image).toMatchObject({ kind: "png", width: 2, height: 3 });
+    expect(svg.image).toMatchObject({ kind: "svg", width: 40, height: 30 });
+    expect(existsSync(png.image.copy)).toBe(true);
+    await dropPictures(exec, [png.image.copy, svg.image.copy]);
+    expect(existsSync(png.image.copy)).toBe(false);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

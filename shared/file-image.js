@@ -56,6 +56,7 @@ export async function readImage(path, exec, home, folder) {
   const kind = imageKind(path);
   if (!kind) return null;
   if (typeof folder !== "string" || !FOLDER.test(folder)) return { error: "No folder to show pictures from." };
+  if (!path.startsWith("/")) return { error: "Not a file's full path." }; // so sips (which takes no "--") never reads it as an option
   const st = await exec("stat", ["-f", "%HT|%z|%m", "--", path], T).catch((e) => ({ code: 1, stderr: String(e) }));
   if (st.code) return { error: `Couldn't read it: ${why(st) || "stat failed"}` };
   const [type, b, m] = (st.stdout ?? "").trim().split("|"), bytes = Number(b);
@@ -63,7 +64,7 @@ export async function readImage(path, exec, home, folder) {
   if (bytes > IMAGE_MAX) return { error: "Too big to show here.", image: { kind, bytes } };
   const dims = kind === "svg"
     ? svgSize((await exec("head", ["-c", String(SVG_HEAD), "--", path], T).catch(() => ({}))).stdout)
-    : await exec("sips", ["-g", "pixelWidth", "-g", "pixelHeight", "--", path], T).then((r) => (r.code ? null : sipsSize(r.stdout)), () => null);
+    : await exec("sips", ["-g", "pixelWidth", "-g", "pixelHeight", path], T).then((r) => (r.code ? null : sipsSize(r.stdout)), () => null);
   if (!dims) return { error: "Can't read this picture.", image: { kind, bytes } };
   const name = copyName(path, m, bytes, kind), dir = `${home}/${folder}`;
   await exec("mkdir", ["-p", dir], T).catch(() => ({}));
