@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { parseFrontMatter, mergeSkills, rankSkills, sortFiles, parseListing, resolveLink, pickPlugins } from "./lib.js";
+import { parseFrontMatter, mergeSkills, rankSkills, sortFiles, parseListing, resolveLink, pickPlugins, fileKind } from "./lib.js";
 
 test("plugins: the user install wins, missing folders are skipped", () => {
   const installed = {
@@ -109,6 +109,14 @@ test("files: listing parse and grouping order", () => {
   expect(out.map((f) => f.path)).toEqual(["SKILL.md", "references/a.md", "visual-companion.md", "scripts/run.sh", "lib/util.py", "assets/logo.png"]);
   expect(out[0].size).toBe(20);
   expect(sortFiles([{ path: "b.md" }, { path: "SKILL.md" }]).map((f) => f.path)).toEqual(["SKILL.md", "b.md"]);
+});
+
+test("files: a PNG, JPEG, GIF, WebP or SVG is a picture, shown as one; other binaries are only listed", () => {
+  for (const p of ["assets/logo.png", "a.JPG", "b.jpeg", "c.gif", "d.webp", "diagrams/flow.svg"]) expect(fileKind(p)).toBe("image");
+  for (const p of ["e.bmp", "f.ico", "g.pdf", "h.zip"]) expect(fileKind(p)).toBe("asset");
+  expect(fileKind("SKILL.md")).toBe("md");
+  expect(fileKind("scripts/run.sh")).toBe("code");
+  expect(sortFiles([{ path: "z.png" }, { path: "a.zip" }, { path: "scripts/x.py" }]).map((f) => f.path)).toEqual(["scripts/x.py", "a.zip", "z.png"]);
 });
 
 test("links resolve to sibling files", () => {

@@ -1,4 +1,5 @@
 // Host-free logic for the skills mod: front matter, merging sources, ranking, file grouping.
+import { imageKind } from "./file-image.js";
 
 const fold = (lines) => lines.reduce((s, l) => (!l ? s + "\n" : s && !s.endsWith("\n") ? `${s} ${l}` : s + l), "");
 
@@ -107,8 +108,8 @@ export function rankSkills(skills, query) {
 }
 
 const ASSET = /\.(png|jpe?g|gif|webp|ico|icns|bmp|tiff?|pdf|zip|gz|tgz|bz2|xz|7z|tar|jar|ttf|otf|woff2?|eot|mp[34]|mov|wav|ogg|webm|db|sqlite|bin|exe|dylib|so|o|a|pyc|class|xlsx?|docx?|pptx?|key|numbers|pages)$/i;
-/** "md" renders as markdown, "code" in a read-only editor, "asset" is only listed. */
-export const fileKind = (path) => (/\.(md|mdx|markdown)$/i.test(path) ? "md" : ASSET.test(path) ? "asset" : "code");
+/** "md" renders as markdown, "code" in a read-only editor, "image" as its picture (file-image.js), "asset" is only listed. */
+export const fileKind = (path) => (/\.(md|mdx|markdown)$/i.test(path) ? "md" : imageKind(path) ? "image" : ASSET.test(path) ? "asset" : "code");
 
 /** SKILL.md, references/ docs, other docs, scripts/, other code, assets; by path within each. */
 export function sortFiles(files) {
