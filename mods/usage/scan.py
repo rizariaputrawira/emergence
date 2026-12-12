@@ -26,7 +26,8 @@ from commits import Log, commit_calls
 from pin import carry, pin_cache
 import repos as repo_memory
 
-CACHE_VERSION = 8  # 5: skills per session; 6: commits from the transcript; 7: not mentions of one; 8: commit logs
+CACHE_VERSION = 9  # 5: skills per session; 6: commits from the transcript; 7: not mentions of one; 8: commit logs;
+# 9: Codex code mode's commands, failures and commits
 EFFORTS = {"off", "minimal", "low", "medium", "high", "xhigh", "max"}
 # Envelope timestamp. JSON escapes quotes inside strings, so this only matches structural keys.
 TS = re.compile(rb'"timestamp":"(\d{4}-[^"]+)"')

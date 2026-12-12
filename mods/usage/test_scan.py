@@ -258,7 +258,7 @@ class ScanTest(unittest.TestCase):
         r = self.by_id()
         self.assertEqual(r["ghost"]["req"], ghost["r"][0]["req"])  # pruned session kept, old counts
         saved = self.saved(path)
-        self.assertEqual(saved["v"], 8)
+        self.assertEqual(saved["v"], scan.CACHE_VERSION)
         for k, e in saved["files"].items():
             self.assertEqual(e["st"] is None, k == "/gone/ghost.jsonl", k)  # every live source was re-parsed
             for rec in e["r"]:
