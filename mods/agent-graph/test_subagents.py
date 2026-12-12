@@ -622,7 +622,7 @@ class DetailTest(Base):
         self.assertEqual(sa.detail(self.req("zz"), env(self.home, procs))["error"]["code"], "gone")
         self.assertEqual(sa.detail(self.req("../x"), env(self.home, procs))["error"]["code"], "bad-request")
         self.assertEqual(sa.detail("nope", env(self.home, procs))["error"]["code"], "bad-request")
-        self.assertEqual(sa.detail(self.req(harness="codex"), env(self.home, procs))["error"]["code"], "unsupported")
+        self.assertEqual(sa.detail(self.req(harness="opencode"), env(self.home, procs))["error"]["code"], "unsupported")
 
     def test_cli_detail_always_json(self):
         r = subprocess.run([sys.executable, "-B", os.path.join(HERE, "subagents.py"), "--detail", json.dumps(self.req())],
@@ -756,8 +756,8 @@ class HarnessTest(Base):
 
     def test_what_is_wrong_with_a_request_is_checked_in_order(self):
         code = lambda **req: sa.detail({"pid": None, "top": None, **req}, env(self.home))["error"]["code"]
-        self.assertEqual(code(harness="codex", id="../x"), "bad-request")  # the id's shape, before the harness
-        self.assertEqual(code(harness="codex", id="a1"), "unsupported")
+        self.assertEqual(code(harness="opencode", id="../x"), "bad-request")  # the id's shape, before the harness
+        self.assertEqual(code(harness="opencode", id="a1"), "unsupported")
         self.assertEqual(code(harness=["claude"], id="a1"), "unsupported")  # not even a name
         self.assertEqual(code(harness="claude", id="A/B"), "bad-request")  # Claude's ids have no /: before its session
         self.assertEqual(code(harness="claude", id="a1"), "no-session")
@@ -882,7 +882,7 @@ class ProtocolTest(Base):
 
     def test_bad_input_and_bad_files_never_crash(self):
         self.assertIn("error", sa.scan("nope", env(self.home)))
-        out = sa.scan([{"address": "t1", "pid": "x", "harness": "claude"}, {"address": "t3", "harness": "codex"}], env(self.home))
+        out = sa.scan([{"address": "t1", "pid": "x", "harness": "claude"}, {"address": "t3", "harness": "opencode"}], env(self.home))
         self.assertIn("error", out["agents"]["t1"])
         self.assertNotIn("t3", out["agents"])  # not a harness v1 reads
 
@@ -1325,6 +1325,150 @@ class PiTest(Base):
         path = self.session()
         agents, _ = self.scan([self.req("t1", 7), self.req("t2", 8)], argv=f"pi --session {path} HOME=/x")
         self.assertEqual(agents["t1"]["session"], path)
+
+
+
+# Codex rollout lines (0.172 and later): session_meta, turn_context, event_msg (item_completed, token_count, task_*),
+# response_item (the model's own calls).
+def cx(at, ptype, **payload):
+    return {"timestamp": iso(at), "type": "event_msg", "payload": {"type": ptype, **payload}}
+
+
+def item(at, it):
+    return cx(at, "item_completed", item=it)
+
+
+def ri(at, ptype, **payload):
+    return {"timestamp": iso(at), "type": "response_item", "payload": {"type": ptype, **payload}}
+
+
+def cmeta(at, tid, cwd, parent=None, path=None, nick=None):
+    source = {"subagent": {"thread_spawn": {"parent_thread_id": parent, "depth": 1, "agent_path": path, "agent_nickname": nick}}} if parent else "cli"
+    return {"timestamp": iso(at), "type": "session_meta", "payload": {"id": tid, "cwd": cwd, "source": source, "cli_version": "0.177.3"}}
+
+
+def cmd(at, cid, command, code=0, secs=2):
+    return item(at, {"type": "CommandExecution", "id": cid, "command": ["/bin/zsh", "-lc", command], "status": "completed",
+                     "aggregated_output": "SECRET_OUTPUT", "exit_code": code, "duration": {"secs": secs, "nanos": 0}})
+
+
+def spawned(at, tid, path, kind="started"):
+    return item(at, {"type": "SubAgentActivity", "model": "gpt-6-luna" if kind == "started" else None, "id": f"x-{tid}-{kind}",
+                     "kind": kind, "agent_thread_id": tid, "agent_path": path})
+
+
+def tokens(at, total):
+    return cx(at, "token_count", info={"total_token_usage": {"input_tokens": total - 10, "cached_input_tokens": 5, "output_tokens": 10, "total_tokens": total}})
+
+
+class CodexTest(Base):
+    def rollout(self, tid, lines, mtime=NOW):
+        path = os.path.join(self.home, ".codex", "sessions", "2026", "12", "12", f"rollout-2026-12-12T19-41-38-{tid}.jsonl")
+        jsonl(path, lines, mtime=mtime)
+        with open(path) as f:
+            body = f.read().split("\n", 1)[1]  # its first line is its session_meta, as Codex writes it: no "not json" first
+        with open(path, "w") as f:
+            f.write(body)
+        os.utime(path, (mtime / 1000, mtime / 1000))
+        return path
+
+    def session(self):
+        notes = os.path.join(self.wt, "notes.md")
+        self.parent = self.rollout("P1", [
+            cmeta(NOW - 30 * MIN, "P1", self.wt),
+            {"timestamp": iso(NOW - 30 * MIN), "type": "turn_context", "payload": {"model": "gpt-6-luna"}},
+            cx(NOW - 30 * MIN, "task_started", turn_id="T1"),
+            item(NOW - 30 * MIN, {"type": "UserMessage", "content": [{"type": "text", "text": "SECRET_TASK"}]}),
+            cmd(NOW - 29 * MIN, "exec-1", "SECRET_CMD pwd"),
+            tokens(NOW - 29 * MIN, 1000),
+            item(NOW - 28 * MIN, {"type": "FileChange", "id": "exec-2", "status": "completed", "stdout": "SECRET_OUTPUT",
+                                  "changes": {notes: {"type": "update", "unified_diff": "+SECRET_EDIT", "move_path": None}}}),
+            spawned(NOW - 10 * MIN, "S1", "/root/inspect_hello"),
+            spawned(NOW - 9 * MIN, "S1", "/root/inspect_hello", "completed"),
+            spawned(NOW - 2 * MIN, "S2", "/root/sleep_sixty"),
+            tokens(NOW - 2 * MIN, 5000),
+        ])
+        self.s1 = self.rollout("S1", [  # a fork: its parent's meta and history copied in before its own turn
+            cmeta(NOW - 10 * MIN, "S1", self.wt, "P1", "/root/inspect_hello", "Bohr"),
+            cmeta(NOW - 30 * MIN, "P1", self.wt),
+            cx(NOW - 30 * MIN, "task_started", turn_id="T1"),
+            ri(NOW - 29 * MIN, "custom_tool_call", call_id="copied-1", name="exec", input="SECRET_CMD"),
+            ri(NOW - 10 * MIN, "function_call", call_id="copied-2", name="spawn_agent", arguments="{}"),
+            cx(NOW - 10 * MIN, "turn_aborted", turn_id="T1"),
+            cx(NOW - 10 * MIN, "task_started", turn_id="T2"),
+            {"timestamp": iso(NOW - 10 * MIN), "type": "turn_context", "payload": {"model": "gpt-6-luna"}},
+            ri(NOW - 10 * MIN, "custom_tool_call", call_id="c1", name="exec", input="SECRET_CMD"),
+            cmd(NOW - 10 * MIN, "exec-s1", "cat hello.py", secs=3),
+            ri(NOW - 10 * MIN, "custom_tool_call_output", call_id="c1", output="SECRET_OUTPUT"),
+            spawned(NOW - 10 * MIN, "S3", "/root/inspect_hello/check"),
+            tokens(NOW - 9 * MIN, 300),
+            item(NOW - 9 * MIN, {"type": "AgentMessage", "content": [{"type": "Text", "text": "SECRET_SAY"}]}),
+            cx(NOW - 9 * MIN, "task_complete", turn_id="T2", last_agent_message="SECRET_SAY"),
+        ], mtime=NOW - 9 * MIN)
+        self.s3 = self.rollout("S3", [
+            cmeta(NOW - 10 * MIN, "S3", self.wt, "S1", "/root/inspect_hello/check", "Kuhn"),
+            cx(NOW - 10 * MIN, "task_started", turn_id="T3"),
+            cx(NOW - 10 * MIN, "task_complete", turn_id="T3"),
+        ], mtime=NOW - 10 * MIN)
+        self.s2 = self.rollout("S2", [
+            cmeta(NOW - 2 * MIN, "S2", self.wt, "P1", "/root/sleep_sixty", "Wegener"),
+            cx(NOW - 2 * MIN, "task_started", turn_id="T4"),
+            ri(NOW - MIN, "custom_tool_call", call_id="c2", name="exec", input="SECRET_CMD"),
+        ], mtime=NOW - MIN)
+        return self.parent
+
+    def env(self, files=None):
+        return tr.Env(home=self.home, app=os.path.join(self.home, "app"), now=NOW, procs=lambda pid: [tr.Proc(pid)],
+                      git_status=lambda top: None, files=files or (lambda pid: [self.parent, self.s1, self.s2, "/dev/null"]))
+
+    def req(self, **kw):
+        return {"address": "t1", "pid": 7, "harness": "codex", "top": self.wt, "cwd": self.wt, **kw}
+
+    def test_its_rollout_tokens_edits_and_sub_agents(self):
+        path = self.session()
+        a = sa.scan([self.req()], self.env())["agents"]["t1"]
+        self.assertEqual(a["session"], path)
+        self.assertEqual((a["tools"], a["tokens"], a["cost"]), (4, 5000, None))  # Codex records no cost
+        self.assertEqual([x["rel"] for x in a["edited"]], ["notes.md"])
+        subs = {s["id"]: s for s in a["subagents"]}
+        self.assertEqual(sorted(subs), ["inspect_hello", "inspect_hello/check", "sleep_sixty"])
+        s1, s2 = subs["inspect_hello"], subs["sleep_sixty"]
+        self.assertEqual((s1["title"], s1["running"], s1["tools"], s1["tokens"]), ("Bohr: inspect hello", False, 2, 300))
+        self.assertEqual((s2["title"], s2["running"], s2["action"]), ("Wegener: sleep sixty", True, tr.RUN_LABEL))
+        self.assertFalse(subs["inspect_hello/check"]["running"])
+        for secret in ("SECRET_TASK", "SECRET_CMD", "SECRET_OUTPUT", "SECRET_EDIT", "SECRET_SAY"):
+            self.assertNotIn(secret, json.dumps(a))
+
+    def test_its_rollout_is_the_one_its_process_holds_open(self):
+        self.session()
+        other = self.rollout("P2", [cmeta(NOW, "P2", self.wt)])
+        one = lambda files: sa.scan([self.req()], self.env(lambda pid: files))["agents"]["t1"].get("session")
+        self.assertEqual(one([self.s1, self.parent]), self.parent)  # its sub-agents' rollouts are open too
+        self.assertIsNone(one([self.parent, other]))  # two of its own: never a guess
+        self.assertIsNone(one([]))
+        self.assertIsNone(one([os.path.join(self.home, "rollout-x.jsonl")]))  # only under ~/.codex/sessions
+
+    def test_an_ended_codex_by_its_remembered_rollout(self):
+        path = self.session()
+        e = self.env(lambda pid: [])
+        a = sa.scan([{"address": "ended:x", "session": path, "harness": "codex", "top": self.wt}], e)["agents"]["ended:x"]
+        self.assertEqual(len(a["subagents"]), 3)
+        outside = os.path.join(self.home, "rollout-x.jsonl")
+        jsonl(outside, [cmeta(NOW, "X", self.wt)])
+        self.assertEqual(sa.scan([{"address": "ended:y", "session": outside, "harness": "codex"}], e)["agents"]["ended:y"]["subagents"], [])
+
+    def test_a_forked_sub_agents_details_and_steps_are_its_own(self):
+        self.session()
+        e = self.env()
+        d = sa.detail({**self.req(), "id": "inspect_hello"}, e)["detail"]
+        self.assertEqual((d["title"], d["running"], d["model"], d["result"]), ("Bohr: inspect hello", False, "gpt-6-luna", "SECRET_SAY"))
+        self.assertEqual([(s["kind"], s["target"], s["ok"], s["ms"]) for s in d["steps"]], [("run", "cat", True, 3000), ("agent", "check", None, None)])
+        self.assertTrue(sa.detail({**self.req(), "id": "sleep_sixty"}, e)["detail"]["running"])
+        self.assertEqual(sa.detail({**self.req(), "id": "inspect_hello/check"}, e)["detail"]["title"], "Kuhn: check")
+        st = sa.step({**self.req(), "id": "inspect_hello", "call": "exec-s1"}, e)["step"]
+        self.assertEqual((st["input"], st["ok"], st["output"]), ("cat hello.py", True, "SECRET_OUTPUT"))
+        for bad in ("../S1", "nope", "inspect_hello/../sleep_sixty"):
+            self.assertIn("error", sa.detail({**self.req(), "id": bad}, e))
 
 
 if __name__ == "__main__":

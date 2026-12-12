@@ -3,7 +3,7 @@ import protocol from "./fixtures/detail.json"; // subagents.py --detail as test_
 import harnesses from "./fixtures/harnesses.json"; // the harnesses it has an adapter for, pinned there too
 import { buildTree, layout, prChip, prsByBranch, mrsAsPRs, parseRevParse, cleanTitle, SIZE, mix, sidebarCursor, openOnActive, filterCounts, activeNudge, graphTerminals,
   RANK, subItems, subState, ago, harnessOf, subRequests, overlaps, conflictsOf, metered, own, addUp, money, tokens, costLabel, metricLine,
-  summary, fold, foldables, isFolded, refold, worktreeOwners, worktreeNote, GONE, detailRequest, took, modelName, READ, groupSteps, toolMix, stepStatus, nextFailed, offset, stepTarget, groupTarget, historySince, filePreview, historyHint, ctxFigure, ctxDue, ctxRequests, shellItems, shellLine, shellsLine, shellRequest, shellWriting, writingShells } from "./lib.js";
+  summary, fold, foldables, isFolded, refold, worktreeOwners, worktreeNote, GONE, detailRequest, took, modelName, costNote, READ, groupSteps, toolMix, stepStatus, nextFailed, offset, stepTarget, groupTarget, historySince, filePreview, historyHint, ctxFigure, ctxDue, ctxRequests, shellItems, shellLine, shellsLine, shellRequest, shellWriting, writingShells } from "./lib.js";
 
 const GIT = {
   "/r/app": { top: "/r/app", common: "/r/app/.git", branch: "main" },
@@ -266,15 +266,17 @@ test("subState: what a sub-agent card's state line says", () => {
   expect(ago(NOW - 50 * 3600000, NOW)).toBe("2d");
 });
 
-test("harnessOf / subRequests: local claude and omp agents with a pid, with their git top", () => {
+test("harnessOf / subRequests: local agents of a harness it reads, with a pid, with their git top", () => {
   expect([harnessOf("claude-code", null), harnessOf(null, "omp"), harnessOf(null, "nvim")]).toEqual(["claude", "omp", null]);
   const items = [
     { id: "t1", machine: null, agent: true, pid: 10, harness: "claude", cwd: "/r/app/src" },
     { id: "mini/t2", machine: "mini", agent: true, pid: 11, harness: "claude", cwd: "/r/app" }, // another machine: v1 skips
-    { id: "t3", machine: null, agent: true, pid: 12, harness: "codex", cwd: "/r/app" },
+    { id: "t3", machine: null, agent: true, pid: 12, harness: "opencode", cwd: "/r/app" }, // not read yet
     { id: "t4", machine: null, agent: true, pid: null, harness: "omp", cwd: "/r/app" },
+    { id: "t5", machine: null, agent: true, pid: 13, harness: "codex", cwd: "/r/app" },
   ];
-  expect(subRequests(items, (i) => GIT[i.cwd]?.top ?? null)).toEqual([{ address: "t1", pid: 10, harness: "claude", top: "/r/app", cwd: "/r/app/src" }]);
+  expect(subRequests(items, (i) => GIT[i.cwd]?.top ?? null)).toEqual([{ address: "t1", pid: 10, harness: "claude", top: "/r/app", cwd: "/r/app/src" },
+    { address: "t5", pid: 13, harness: "codex", top: "/r/app", cwd: "/r/app" }]);
 });
 
 test("subRequests / detailRequest: a pi is asked about with its folder (its session is found there); two pis in one", () => {
@@ -443,6 +445,9 @@ test("detailRequest: a sub-agent card asks subagents.py about itself through its
 test("took and modelName: the dialog's time and model", () => {
   expect([took(45_000), took(386_000), took(4_380_000), took(-5)]).toEqual(["45s", "6m 26s", "1h 13m", "0s"]);
   expect([modelName("claude-fable-5-2"), modelName("anthropic/claude-opus-5-5"), modelName(null)]).toEqual(["fable-5-2", "opus-5-5", null]);
+  expect([modelName("anthropic/claude-opus-5-5:high"), modelName("gpt-6-luna")]).toEqual(["opus-5-5", "gpt-6-luna"]); // pi's thinking level goes
+  expect([costNote({ estimate: true }, {}), costNote({}, { costKind: "api" }), costNote({}, { costKind: "recorded" }), costNote({}, {})])
+    .toEqual(["at API prices", "API key", "its agent's own figure", ""]); // recorded: omp's and pi's alike
 });
 
 test("READ: the harnesses asked about are the ones subagents.py has an adapter for (fixtures/harnesses.json)", () => {

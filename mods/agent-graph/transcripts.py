@@ -39,6 +39,7 @@ class Env:
     penv: Callable[[int], str] = lambda pid: ""  # pid -> `ps eww` text (its command, then its environment)
     shells: Callable[[int], list] = lambda pid: []  # a Claude session's pid -> its background shells (shells_from)
     started: Callable[[int], "int | None"] = lambda pid: None  # pid -> when it started (ms), None if unknown
+    files: Callable[[int], list] = lambda pid: []  # pid -> the files it and its descendants hold open (lsof)
 
 
 @dataclass(frozen=True)
@@ -208,7 +209,10 @@ def blank() -> dict:
 
 # Lines worth parsing: the rest (attachments, snapshots, Claude's api-request copies) are most of a log's bytes.
 KEYS = (b'"usage"', b'"tool_use"', b'"toolCall"', b'"tool_result"', b"bashEditDiff", b'"toolResult"', b'"session"', b"session_exit",
-        b"tool_execution_start", b"session_info", b'"modelId"')
+        b"tool_execution_start", b"session_info", b'"modelId"',
+        # Codex: its records (item_completed, token_count, turns) and its model's own calls and their outputs
+        b'"session_meta"', b'"turn_context"', b'"item_completed"', b'"token_count"', b'"task_started"', b'"task_complete"',
+        b'"turn_aborted"', b'"function_call', b'"custom_tool_call', b'"local_shell_call')
 # Before the tail cut: usage (totals), and a call sent to the background (its shell may still be open; its call's line,
 # with usage, is read already, so the shell keeps its name).
 EARLY = (b'"usage"', b"backgroundTaskId")
@@ -309,7 +313,7 @@ def subagent(sid, title, st, running, worktree, top, mtime, dirty, kind) -> dict
 class Harness(NamedTuple):
     """All the reader knows of one harness (adapters/__init__.py says how to add one). Its transcript's lines come out
     as the same events whoever wrote them: ("task", text), ("say", text), ("call", id, name, input, label, path),
-    ("result", id, ok, content), ("handback", text), ("model", name)."""
+    ("result", id, ok, content[, ms: how long it took, when the log says]), ("handback", text), ("model", name)."""
     scan: Callable  # (agent, env, cache, dirty) -> the agent's part of a scan's answer
     locate: Callable  # (req, sub-agent id, env) -> {log (None: gone), kind: whose cost, meta}, or an error
     parse: Callable  # (line, state, at): a transcript line into a log's state (blank()), in place

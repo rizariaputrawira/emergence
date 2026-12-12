@@ -11,7 +11,7 @@
 import { div, image } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, TextView, Editor } from "gpui-base";
 import { run, exec, props, theme, setShared, home, appHome } from "herdr";
-import { subState, groupSteps, toolMix, stepStatus, RUN_BREATH, nextFailed, stepTarget, groupTarget, offset, took, tokens, costLabel, own, modelName, foldMarkdown, filePreview, historyHint } from "./lib.js";
+import { subState, groupSteps, toolMix, stepStatus, RUN_BREATH, nextFailed, stepTarget, groupTarget, offset, took, tokens, costLabel, costNote, own, modelName, foldMarkdown, filePreview, historyHint } from "./lib.js";
 import { codeView } from "./code-view.js";
 import { readImage, dropPictures, pictureSize, imageFacts, BACKDROP } from "./file-image.js";
 import { windowSize } from "./window-fit.js";
@@ -229,7 +229,7 @@ export class Detail {
       .child(this.tile(t, "Tool calls", String(steps.length || m.tools), failed ? `${failed} failed` : steps.length ? "none failed" : "", failed ? t.blocked : null))
       .child(this.tile(t, d.running ? "Running for" : "Ran for", span != null ? took(span) : "–", d.startedAt ? `started ${clock(d.startedAt)}` : ""))
       .child(this.tile(t, "Tokens", m.tokens ? tokens(m.tokens) : "–", modelName(d.model) ?? ""))
-      .child(this.tile(t, "Cost", costLabel(m) || "–", m.estimate ? "at API prices" : d.costKind === "api" ? "API key" : d.costKind === "recorded" ? "omp's own figure" : ""));
+      .child(this.tile(t, "Cost", costLabel(m) || "–", costNote(m, d)));
     const bar = !mix.length ? null : v_flex().gap(8)
       .child(h_flex().h(6).w_full().rounded(3).overflow_hidden().gap(2)
         .children(mix.map((x) => div().h_full().flex_grow(x.n).flex_basis(0).min_w(4).bg(this.kindColor(t, x.kind)))))

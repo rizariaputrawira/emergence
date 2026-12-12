@@ -535,6 +535,15 @@ class BatchTest(unittest.TestCase):
         jl(outside, [pi_turn(1)])
         self.assertEqual(context.batch([{"address": "t3", "harness": "pi", "session": outside}], self.env), {})  # only under ~/.pi/agent
 
+    def test_codex_by_its_rollout_as_agent_graph_found_it(self):
+        f = os.path.join(self.home, ".codex", "sessions", "2026", "12", "12", "rollout-2026-12-12T19-41-38-x.jsonl")
+        codex_rollout(f)
+        out = context.batch([{"address": "t4", "harness": "codex", "session": f, "cwd": None}], self.env)
+        self.assertEqual((out["t4"]["harness"], out["t4"]["used"]), ("codex", 305713))
+        outside = os.path.join(self.home, "rollout-x.jsonl")
+        codex_rollout(outside)
+        self.assertEqual(context.batch([{"address": "t4", "harness": "codex", "session": outside}], self.env), {})  # only under ~/.codex/sessions
+
     def test_a_session_that_isnt_a_file_here_gives_nothing(self):
         outside = os.path.join(self.home, "elsewhere.jsonl")
         jl(outside, [omp_turn(90000)])
