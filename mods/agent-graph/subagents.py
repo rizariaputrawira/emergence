@@ -157,7 +157,13 @@ def detail(req, env: Env) -> dict:
     mt, st = mtime_ms(log), blank()
     task = result = handback = model = first = last = None
     steps, calls, reads = [], {}, {}
+    begins, own = meta.get("begins"), "begins" not in meta  # a log that opens with a copy of its parent's history
     for o in _lines(log):
+        if not own:
+            own = begins(o)
+            if not own:  # the copy: only its model counts
+                model = next((e[1] for e in h.events(o) if e[0] == "model" and e[1]), model)
+                continue
         at = ms(o.get("timestamp"), mt)
         h.parse(o, st, at)
         evs = h.events(o)

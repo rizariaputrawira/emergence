@@ -1234,6 +1234,30 @@ class PiTest(Base):
         self.assertTrue(sa.detail({**self.req(), "id": "R2/0"}, e)["detail"]["running"])
         self.assertIn("error", sa.detail({**self.req(), "id": "../R1"}, e))
 
+    def test_a_forked_sub_agent_counts_only_its_own_work(self):
+        # context: "fork" -> <session>/forks/<runId>/<file>.jsonl, opening with a copy of the parent's history
+        path = self.session(sub=False)
+        fork = os.path.join(path[:-6], "forks", "RF", "2026-12-12T20-52-48-432Z_01f.jsonl")
+        jsonl(path, [call(NOW - 2 * MIN, "f1", "subagent", {"agent": "worker", "task": "SECRET", "label": "forked check", "options": {"context": "fork"}}),
+                     {**oresult(NOW - MIN, "f1", "subagent"), "message": {**oresult(NOW - MIN, "f1", "subagent")["message"],
+                      "details": {"mode": "single", "runId": "RF", "results": [{"index": 0, "exitCode": 0, "sessionFile": fork}]}}}])
+        jsonl(fork, [
+            {"type": "session", "cwd": self.wt, "parentSession": path},
+            {"type": "model_change", "provider": "anthropic", "modelId": "claude-opus-5-5"},
+            call(NOW - 20 * MIN, "c1", "write", {"path": "hello.py", "content": "SECRET"}),  # the parent's, copied
+            {"type": "message", "timestamp": iso(NOW - 20 * MIN), "message": {"role": "assistant", "stopReason": "toolUse", "content": [],
+             "usage": {"totalTokens": 1000, "cost": {"total": 0.25}}}},
+            {"type": "session_info", "name": "subagent-worker-RF-1"},
+            call(NOW - 2 * MIN, "k1", "bash", {"command": "SECRET_CMD"}), oresult(NOW - 2 * MIN, "k1", "bash"),
+            {"type": "message", "timestamp": iso(NOW - MIN), "message": {"role": "assistant", "stopReason": "stop", "content": [],
+             "usage": {"totalTokens": 10, "cost": {"total": 0.01}}}},
+        ], mtime=NOW - MIN)
+        agents, e = self.scan([self.req()])
+        sub = next(s for s in agents["t1"]["subagents"] if s["id"] == "RF/0")
+        self.assertEqual((sub["title"], sub["running"], sub["tools"], sub["cost"], sub["edited"]), ("worker: forked check", False, 1, 0.01, []))
+        d = sa.detail({**self.req(), "session": path, "id": "RF/0"}, e)["detail"]
+        self.assertEqual(([x["kind"] for x in d["steps"]], d["model"], d["running"]), (["run"], "claude-opus-5-5", False))
+
     def test_no_session_written_since_it_started_is_none(self):
         self.session("2026-12-11T09-00-00-000Z_old.jsonl", mtime=self.START - MIN)
         agents, _ = self.scan([self.req()])

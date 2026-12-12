@@ -119,6 +119,10 @@ def _key(log, run_id, index: int) -> str | None:
         run, rid = os.path.basename(os.path.dirname(log)), os.path.basename(os.path.dirname(os.path.dirname(log)))
         if RUN.match(rid) and re.match(r"^run-\d+$", run):
             return f"{rid}/{int(run[4:])}"
+    if isinstance(log, str) and log.endswith(".jsonl") and os.path.basename(os.path.dirname(os.path.dirname(log))) == "forks":
+        rid, files = os.path.basename(os.path.dirname(log)), _forks(os.path.dirname(log))
+        if RUN.match(rid) and log in files:
+            return f"{rid}/{files.index(log)}"
     return f"{run_id}/{index}" if isinstance(run_id, str) and RUN.match(run_id) else None
 
 
@@ -134,13 +138,23 @@ def _own(st: dict, home: str) -> dict:
     return {**st, "edits": {p: at for p, at in st["edits"].items() if not os.path.realpath(p).startswith(mine)}}
 
 
+def _forks(run_dir: str) -> list:
+    """A forked run's logs, in the order pi-subagents made them (their names start with the time)."""
+    return sorted(glob.glob(os.path.join(glob.escape(run_dir), "*.jsonl")))
+
+
 def _runs(session: str) -> list:
-    """(id, runId, index, log) for each sub-agent of a session: <session>/<runId>/run-<index>/session.jsonl."""
+    """(id, runId, index, log, forked) for each sub-agent of a session: <session>/<runId>/run-<index>/session.jsonl,
+    and a forked one's <session>/forks/<runId>/<file>.jsonl (its index: its place among that run's files)."""
     out = []
     for log in sorted(glob.glob(os.path.join(glob.escape(session[:-6]), "*", "run-*", "session.jsonl"))):
         run_id, run = os.path.basename(os.path.dirname(os.path.dirname(log))), os.path.basename(os.path.dirname(log))
         if RUN.match(run_id) and re.match(r"^run-\d+$", run):
-            out.append((f"{run_id}/{int(run[4:])}", run_id, int(run[4:]), log))
+            out.append((f"{run_id}/{int(run[4:])}", run_id, int(run[4:]), log, False))
+    for run_dir in sorted(glob.glob(os.path.join(glob.escape(session[:-6]), "forks", "*", ""))):
+        run_id = os.path.basename(os.path.dirname(run_dir))
+        if RUN.match(run_id):
+            out += [(f"{run_id}/{n}", run_id, n, log, True) for n, log in enumerate(_forks(run_dir))]
     return out
 
 
@@ -165,6 +179,22 @@ def parse_sub(o: dict, st: dict, at: int) -> None:
         st["name"] = o["name"]
 
 
+def begins(o: dict) -> bool:
+    """A forked sub-agent's own lines begin at its session_info: before it, a copy of its parent's history."""
+    return o.get("type") == "session_info"
+
+
+def parse_fork(o: dict, st: dict, at: int) -> None:
+    """A forked sub-agent's log: the parent's copied history counts for nothing (its model aside)."""
+    if not st.get("own"):
+        if not begins(o):
+            if o.get("type") == "model_change" and isinstance(o.get("modelId"), str):
+                st["model"] = o["modelId"]
+            return
+        st["own"] = True
+    parse_sub(o, st, at)
+
+
 def scan(a: dict, env: Env, cache: dict, dirty: Dirty) -> dict:
     session = pi_session(a, env)
     out = {"edited": [], "subagents": [], **metrics(None, None)}
@@ -173,10 +203,10 @@ def scan(a: dict, env: Env, cache: dict, dirty: Dirty) -> dict:
     top = a.get("top")
     st = read(session, cache, parse_pi, mtime_ms(session), tail=True)
     out = {**out, "session": session, "edited": edited(_own(st, env.home), top, dirty, env.now - RECENT), **metrics(st, "recorded")}
-    for sid, run_id, index, log in _runs(session):
+    for sid, run_id, index, log, forked in _runs(session):
         try:
             mt = mtime_ms(log)
-            sub = read(log, cache, parse_sub, mt)
+            sub = read(log, cache, parse_fork if forked else parse_sub, mt)
             running = not _finished(run_id, index, sub, st) and env.now - mt < STALE
             out["subagents"].append(subagent(sid, _title(run_id, index, sub, st), _own(sub, env.home), running, None, top, mt, dirty, "recorded"))
         except (OSError, ValueError) as ex:
@@ -191,11 +221,11 @@ def locate(req: dict, sid: str, env: Env) -> dict:
     run = next((r for r in _runs(session) if r[0] == sid), None)
     if not run:
         return {"log": None, "kind": "recorded", "meta": {}}
-    _, run_id, index, log = run
+    _, run_id, index, log, forked = run
     parent = read(session, Cache({}), parse_pi, mtime_ms(session), tail=True)
-    sub = read(log, Cache({}), parse_sub, mtime_ms(log))
-    return {"log": log, "kind": "recorded",
-            "meta": {"description": _title(run_id, index, sub, parent), "finished": _finished(run_id, index, sub, parent)}}
+    sub = read(log, Cache({}), parse_fork if forked else parse_sub, mtime_ms(log))
+    return {"log": log, "kind": "recorded", "meta": {"description": _title(run_id, index, sub, parent),
+            "finished": _finished(run_id, index, sub, parent), **({"begins": begins} if forked else {})}}
 
 
 KINDS = {"read": "read", "edit": "edit", "write": "edit", "bash": "run", "grep": "search", "find": "search",

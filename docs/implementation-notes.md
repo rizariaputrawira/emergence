@@ -347,7 +347,8 @@ session's `<session>/<Task>.jsonl` (nested a level down; `__*` and omp's change 
 `~/.pi/agent/sessions/--<cwd>--/` written since it started, and only while no other pi in Herdr shares the folder (never
 the newest-file guess: pi holds no session file open), nor a session another pane had (running or ended: `taken`); a
 folder two pis share answers `unsure`, which keeps the agent running rather than ending it → pi-subagents'
-`<session>/<runId>/run-<n>/session.jsonl` (id `<runId>/<n>`), titled by the parent's `subagent` call (agent: label,
+`<session>/<runId>/run-<n>/session.jsonl` (id `<runId>/<n>`) and its forked ones' `<session>/forks/<runId>/<file>.jsonl`
+(n: the file's place; a fork's log opens with a copy of its parent's history, counted only from its `session_info`), titled by the parent's `subagent` call (agent: label,
 a workflow's tasks under `args`; never the task's text), finished once a result entry names its log (`sessionFile`)
 or its own last answer has come (a background launch returns at once, empty: not an end); read with omp's parser
 (pi's shape), its model from `model_change.modelId`, its notes under `~/.pi` not counted as edits. The details
