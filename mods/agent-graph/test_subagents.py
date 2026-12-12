@@ -1457,6 +1457,34 @@ class CodexTest(Base):
         jsonl(outside, [cmeta(NOW, "X", self.wt)])
         self.assertEqual(sa.scan([{"address": "ended:y", "session": outside, "harness": "codex"}], e)["agents"]["ended:y"]["subagents"], [])
 
+    def test_a_long_rollout_keeps_its_early_sub_agents_and_counts(self):
+        self.session()
+        with unittest.mock.patch.object(tr, "TAIL", 200):  # the parent's lines are all before the last 200 bytes
+            a = sa.scan([self.req()], self.env())["agents"]["t1"]
+            self.assertEqual((a["tools"], len(a["subagents"])), (4, 3))
+            self.assertIn("detail", sa.detail({**self.req(), "id": "inspect_hello"}, self.env()))
+
+    def test_a_finished_sub_agent_given_more_work_is_running_again(self):
+        self.session()
+        with open(self.s1, "a") as f:  # its parent's follow-up: a new turn after its completed record
+            f.write(json.dumps(cx(NOW - MIN, "task_started", turn_id="T9")) + "\n")
+        os.utime(self.s1, (NOW / 1000, NOW / 1000))
+        a = sa.scan([self.req()], self.env())["agents"]["t1"]
+        self.assertTrue({s["id"]: s for s in a["subagents"]}["inspect_hello"]["running"])
+        self.assertTrue(sa.detail({**self.req(), "id": "inspect_hello"}, self.env())["detail"]["running"])
+
+    def test_odd_records_never_break_its_reading(self):
+        self.session()
+        with open(self.parent, "a") as f:
+            for o in (ri(NOW, "custom_tool_call", call_id=["x"], name="exec"), ri(NOW, "function_call_output", call_id={"a": 1}),
+                      cx(NOW, "token_count", info={"total_token_usage": 7}),
+                      item(NOW, {"type": "CommandExecution", "id": ["x"], "duration": {"secs": "2"}, "command": 5}),
+                      item(NOW, {"type": "SubAgentActivity", "kind": "failed", "agent_thread_id": "S9", "agent_path": "/root/x"})):
+                f.write(json.dumps(o) + "\n")
+        a = sa.scan([self.req()], self.env())["agents"]["t1"]
+        self.assertNotIn("error", a)
+        self.assertEqual(a["tokens"], 5000)
+
     def test_a_forked_sub_agents_details_and_steps_are_its_own(self):
         self.session()
         e = self.env()

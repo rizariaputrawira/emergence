@@ -57,11 +57,12 @@ def parse_codex(o: dict, st: dict, at: int) -> None:
         st["model"] = p["model"]
     elif t == "response_item":
         pt = str(p.get("type") or "")
+        cid = p.get("call_id") if isinstance(p.get("call_id"), str) else None
         if pt.endswith("_output"):
-            st["pending"].pop(p.get("call_id"), None)
+            st["pending"].pop(cid, None)
         elif pt in ("function_call", "custom_tool_call", "local_shell_call"):
             name = str(p.get("name") or pt[:-5])
-            _pend(st, p.get("call_id"), LABELS.get(name, name))
+            _pend(st, cid, LABELS.get(name, name))
     elif t == "event_msg":
         _event(p, st, at)
 
@@ -71,8 +72,12 @@ def _event(p: dict, st: dict, at: int) -> None:
     if pt in ("task_started", "task_complete", "turn_aborted"):
         st["pending"].clear()
         st["done"] = pt == "task_complete"
+        if pt == "task_started":
+            st["turnAt"] = at  # its latest turn: a finished mark from its parent before this is out of date
     elif pt == "token_count":
-        total = ((p.get("info") or {}).get("total_token_usage") or {}).get("total_tokens") if isinstance(p.get("info"), dict) else None
+        info = p.get("info") if isinstance(p.get("info"), dict) else {}
+        usage = info.get("total_token_usage") if isinstance(info.get("total_token_usage"), dict) else {}
+        total = usage.get("total_tokens")
         if isinstance(total, int):
             st["n"]["tokens"] = total  # Codex's totals are the whole thread's so far
     elif pt == "item_completed" and isinstance(p.get("item"), dict):
@@ -85,8 +90,8 @@ def _event(p: dict, st: dict, at: int) -> None:
                         st["edits"][_abs(f, st.get("cwd"))] = at
         elif ty == "SubAgentActivity" and isinstance(it.get("agent_thread_id"), str) and _name(it.get("agent_path")):
             subs = st.setdefault("subs", {})
-            sub = subs.get(it["agent_thread_id"]) or {"path": it["agent_path"], "done": False}
-            subs[it["agent_thread_id"]] = {**sub, "done": sub["done"] or it.get("kind") == "completed"}
+            sub = subs.get(it["agent_thread_id"]) or {"path": it["agent_path"], "doneAt": None}
+            subs[it["agent_thread_id"]] = {**sub, "doneAt": at if it.get("kind") == "completed" else None if it.get("kind") == "started" else sub.get("doneAt")}
 
 
 def codex_events(o: dict) -> list:
@@ -96,14 +101,15 @@ def codex_events(o: dict) -> list:
     if t != "event_msg" or p.get("type") != "item_completed" or not isinstance(p.get("item"), dict):
         return []
     it, ty = p["item"], p["item"].get("type")
-    cid = it.get("id")
+    cid = it.get("id") if isinstance(it.get("id"), str) else None
     if ty == "UserMessage":
         return [("task", _words(it.get("content")))]
     if ty == "AgentMessage":
         return [("say", _words(it.get("content")))]
     if ty == "CommandExecution":
         d = it.get("duration") if isinstance(it.get("duration"), dict) else {}
-        took = int((d.get("secs") or 0) * 1000 + (d.get("nanos") or 0) // 1_000_000) if d else None
+        secs, nanos = d.get("secs"), d.get("nanos") or 0
+        took = int(secs * 1000 + nanos // 1_000_000) if isinstance(secs, (int, float)) and isinstance(nanos, (int, float)) else None
         return [("call", cid, "exec", {"command": _command(it.get("command"))}, RUN_LABEL, None),
                 ("result", cid, it.get("exit_code") == 0, it.get("aggregated_output"), took)]
     if ty == "FileChange" and isinstance(it.get("changes"), dict):
@@ -117,7 +123,7 @@ def codex_events(o: dict) -> list:
         k, name = f"agent:{it.get('agent_thread_id')}", _name(it["agent_path"]).split("/")[-1]
         if it.get("kind") == "started":
             return [("call", k, "spawn_agent", {"description": name.replace("_", " ")}, f"Sub-agent {name.replace('_', ' ')}", None)]
-        return [("result", k, True, None)]
+        return [("result", k, it.get("kind") == "completed", None)]
     if ty in ("McpToolCall", "WebSearch"):
         name = "web_search" if ty == "WebSearch" else str(it.get("tool") or "mcp")
         inp = {"query": it.get("query")} if ty == "WebSearch" else {}
@@ -163,7 +169,7 @@ def thread_log(tid: str, env: Env) -> str | None:
     if not THREAD.match(tid):
         return None
     hits = glob.glob(os.path.join(glob.escape(os.path.join(env.home, ".codex", "sessions")), "*", "*", "*", f"rollout-*-{tid}.jsonl"))
-    return sorted(hits)[0] if hits else None
+    return hits[0] if len(hits) == 1 and _rollout(hits[0], env) else None  # two: never a guess
 
 
 def _nickname(meta: dict):
@@ -172,9 +178,11 @@ def _nickname(meta: dict):
     return meta.get("agent_nickname") or (spawn.get("agent_nickname") if isinstance(spawn, dict) else None)
 
 
+# Codex's rollouts are read whole (no tail): its sub-agents and counts are records near the start that transcripts.EARLY
+# doesn't keep, and a first read that skipped them would never come back for them.
 def _subs(session: str, env: Env, cache) -> list:
     """(id, title, log, state, done by its parent's word) for each sub-agent under a session, nested ones too."""
-    out, todo, seen = [], [read(session, cache, parse_codex, mtime_ms(session), tail=True)], set()
+    out, todo, seen = [], [read(session, cache, parse_codex, mtime_ms(session))], set()
     while todo:
         parent = todo.pop(0)
         for tid, sub in (parent.get("subs") or {}).items():
@@ -185,7 +193,8 @@ def _subs(session: str, env: Env, cache) -> list:
             st = read(log, cache, parse_codex, mtime_ms(log))
             name, nick = _name(sub["path"]), _nickname(first_meta(log))
             title = name.split("/")[-1].replace("_", " ")
-            out.append((name, f"{nick}: {title}" if isinstance(nick, str) and nick else title, log, st, sub["done"]))
+            done = sub.get("doneAt") is not None and sub["doneAt"] >= (st.get("turnAt") or 0)
+            out.append((name, f"{nick}: {title}" if isinstance(nick, str) and nick else title, log, st, done))
             todo.append(st)
     return out
 
@@ -196,7 +205,7 @@ def scan(a: dict, env: Env, cache: dict, dirty: Dirty) -> dict:
     if not session:
         return out
     top = a.get("top")
-    st = read(session, cache, parse_codex, mtime_ms(session), tail=True)
+    st = read(session, cache, parse_codex, mtime_ms(session))
     out = {**out, "session": session, "edited": edited(st, top, dirty, env.now - RECENT), **metrics(st, "recorded")}
     try:
         for sid, title, log, sub, done in _subs(session, env, cache):
