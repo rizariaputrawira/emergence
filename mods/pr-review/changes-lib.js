@@ -163,7 +163,8 @@ function joined(parts) {
     const before = parts.slice(0, i).flatMap((part) => part.rows).filter((r) => r.kind === "hunk").length;
     return rows.map((r) => ({ ...r, hunk: r.hunk + before }));
   };
-  return { status: parts.length > 1 ? "modified" : parts[0].status, binary, additions: sum("additions"), deletions: sum("deletions"),
+  const blobs = { old: parts[0].blobs?.old ?? null, new: parts.at(-1).blobs?.new ?? null }; // a picture's two sides (diff-pictures.js)
+  return { status: parts.length > 1 ? "modified" : parts[0].status, binary, additions: sum("additions"), deletions: sum("deletions"), blobs,
     rows: binary ? [] : parts.length > 1 ? parts.flatMap(numbered) : parts[0].rows };
 }
 

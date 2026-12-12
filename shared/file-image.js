@@ -64,6 +64,14 @@ export const imageFacts = (i) => [i.kind.toUpperCase(), i.width && `${i.width} Ã
 
 const why = (r) => (r.stderr || r.stdout || "").trim().split("\n").pop().replace(/^[a-z]+: /, "").replace(/^[^:]*: /, "");
 
+// A picture's size in px: sips for a raster one (it takes no "--": path is absolute), an SVG's own opening tag; null if
+// neither can tell.
+export async function measureImage(path, kind, exec) {
+  return kind === "svg"
+    ? svgSize((await exec("head", ["-c", String(SVG_HEAD), "--", path], T).catch(() => ({}))).stdout)
+    : exec("sips", ["-g", "pixelWidth", "-g", "pixelHeight", path], T).then((r) => (r.code ? null : sipsSize(r.stdout)), () => null);
+}
+
 // path -> { image: { kind, width, height, bytes, src (for image()), copy (to delete) } } | { error, image? } | null (not
 // a picture's name: read it as text). exec: Herdr's; home: appHome(); folder: the mod's, data/<mod>/pictures.
 export async function readImage(path, exec, home, folder) {
@@ -76,9 +84,7 @@ export async function readImage(path, exec, home, folder) {
   const [type, b, m] = (st.stdout ?? "").trim().split("|"), bytes = Number(b);
   if (type !== "Regular File" || !Number.isFinite(bytes)) return { error: "Not a regular file." }; // a FIFO would hang cp
   if (bytes > (kind === "svg" ? SVG_MAX : IMAGE_MAX)) return { error: "Too big to show here.", image: { kind, bytes } };
-  const dims = kind === "svg"
-    ? svgSize((await exec("head", ["-c", String(SVG_HEAD), "--", path], T).catch(() => ({}))).stdout)
-    : await exec("sips", ["-g", "pixelWidth", "-g", "pixelHeight", path], T).then((r) => (r.code ? null : sipsSize(r.stdout)), () => null);
+  const dims = await measureImage(path, kind, exec);
   if (!dims) return { error: "Can't read this picture.", image: { kind, bytes } };
   if (dims.width * dims.height > PIXELS_MAX) return { error: "Too big to show here.", image: { kind, ...dims, bytes } };
   const name = copyName(path, m, bytes, kind), dir = `${home}/${folder}`;

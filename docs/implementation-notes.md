@@ -592,6 +592,13 @@ file opens or it closes).
   commented on (GitHub only takes lines in the diff). Not for added, deleted or binary files.
   This branch's working tree file is read (`diff-view.js` `REGULAR_CAT`, an `sh -c` that gets the name only as `$1`)
   only if it's still a regular file, not a link, and its folder, with links resolved, is the repo's top or inside it.
+- Pictures: a binary file named as a PNG, JPEG, GIF or WebP (`diff-pictures.js`) shows its two versions side by side,
+  by the ids the diff's `index` line names (parseDiff's `blobs`; Changes' `joined` keeps them). Each is written from
+  `git --no-lazy-fetch cat-file blob <id>` (so a partial clone downloads nothing) straight into
+  `data/pr-review/pictures/<id>.<ext>` by an `sh -c` redirect, since exec's stdout is text; the working tree's side,
+  which Git hasn't stored, is the file on disk only if `git hash-object --no-filters` gives it that id. A copy is read
+  once and reused by its id; the folder keeps its newest 60. Another machine's repo, or a fork's PR never fetched,
+  says so instead.
   Else (swapped for a link, a pipe or a folder, or a folder made a link, even by `git switch`) nothing is shown or
   said, and a file deleted since the diff was read is now silent too, not an error. Limits: a hard link to a file
   outside is read (Git can't make one), and a swap between the check and the read isn't caught.

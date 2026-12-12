@@ -1,18 +1,21 @@
 // The changed files and their lines: the file tree, one file's diff (with the lines it leaves out) and find. They're
 // methods of PrReview, which main.js adds.
-import { div } from "gpui-kit";
+import { div, image } from "gpui-kit";
 import { v_flex, h_flex, Input, InputState, VirtualListScrollHandle } from "gpui-base";
-import { exec, shared, setShared } from "herdr";
+import { exec, shared, setShared, appHome } from "herdr";
 import { selectRange, anchorThreads, firstVisible, fileTree, shown, findAll, findTalk, gapBefore, hiddenRows, pairRows, wrapped } from "./lib.js";
-import { MONO, icon, tint, H, GUTTER, CH, WRAP_LINES, field, holds, git, shown as named } from "./ui.js"; // named: a name written out; lib.js's shown only widens tabs
+import { MONO, icon, tint, H, GUTTER, CH, WRAP_LINES, field, holds, git, SAFE, shown as named } from "./ui.js"; // named: a name written out; lib.js's shown only widens tabs
 import { SAFE_DIFF } from "./changes-lib.js";
 import { isViewed, setViewed, prKey, pending, withOwn, nextLine } from "./viewed.js";
+import { pictureRow, sidePicture } from "./diff-pictures.js";
+import { imageFacts, pictureSize, BACKDROP } from "./file-image.js";
 
 const VIEWED = "pr-review.viewed";
 const WROTE_MS = 1000; // the longest this copy shows its own Viewed change that shared(), a few draws behind, has yet to show
 const LINE_KEEP = 20; // the saved texts this copy remembers, to tell an older one shared() says again from another copy's
 const SPLIT_W = 800; // the diff's px for side by side: 44 characters of code a side
 const WIDE = /[^\u0000-\u10ff]/; // a unit wrapped() counts as two columns
+const PICS_KEPT = 40; // files whose pictures' answers a view remembers
 
 // A working tree file, read only if it's still a regular file in a folder inside the repo: a link or a pipe may have been
 // put there since the diff was read, or one of its folders made a link (even by git switch). Else it ends with
@@ -176,7 +179,9 @@ export const diffView = {
       push({ k: "thread", key: `th-${th.id}`, th, loose, measure, h: this.heights.get(measure) ?? (open ? H.thread : H.resolved) });
     };
     const { at, loose } = anchorThreads(f.rows, d.commit ? [] : (d.threads ?? []).filter((x) => x.path === f.path));
-    const note = f.binary ? "Binary file not shown." : f.rows.length ? null
+    const pics = pictureRow(f, this.picsGot(s, f), (this.diffW ?? 800) - (this.narrow ? 16 : GUTTER) - 24);
+    if (pics) push({ k: "pics", key: `pics-${fi}`, fi, pics, h: pics.h });
+    const note = pics ? null : f.binary ? "Binary file not shown." : f.rows.length ? null
       : { deleted: "Empty file deleted.", renamed: "Renamed without changes.", added: "Empty file added." }[f.status] ?? "No text changes.";
     if (note) push({ k: "note", key: `note-${fi}`, text: note, h: H.note });
     loose.forEach((th) => card(th, true));
@@ -195,6 +200,44 @@ export const diffView = {
     });
     if (this.tailLeft(f)) push({ k: "tail", key: `tail-${fi}`, h: H.hunk });
     return { items, tops, heights: items.map((x) => x.h), total: y + 24, range };
+  },
+
+  // ---- a changed picture: its two versions side by side (diff-pictures.js) ----
+
+  // This view's answers so far, by repo, paths and versions: its own map, never its prototype's (diffPane).
+  picsMap() { if (!Object.hasOwn(this, "pics")) this.pics = new Map(); return this.pics; },
+  picsKey(s, f) { return JSON.stringify([s.id?.machine ?? null, s.id?.repo, f.oldPath, f.path, f.blobs?.old ?? null, f.blobs?.new ?? null]); },
+  picsGot(s, f) { return this.picsMap().get(this.picsKey(s, f)) ?? {}; },
+
+  // Read once, when the row is first drawn (its first size): each side as it comes.
+  loadPics(s, f, p, cx) {
+    const map = this.picsMap(), key = this.picsKey(s, f);
+    if (map.has(key)) return;
+    map.set(key, {});
+    while (map.size > PICS_KEPT) map.delete(map.keys().next().value);
+    cx.spawn(async (cx) => {
+      for (const side of p.sides) {
+        const r = await sidePicture({ repo: s.id?.repo, machine: s.id?.machine, path: side.path, blob: side.blob, exec, home: appHome(), git: SAFE })
+          .catch((e) => ({ error: `Couldn't read it: ${e?.message ?? e}` }));
+        map.set(key, { ...(map.get(key) ?? {}), [side.key]: r ?? { error: "Not a picture." } });
+        cx.notify();
+      }
+    });
+  },
+
+  picsRow(t, s, d, it) {
+    const f = d.files[it.fi], got = this.picsGot(s, f), p = it.pics;
+    return h_flex().id(it.key).h(it.h).pl(this.narrow ? 16 : GUTTER).pr(24).py(12).gap(16).items_start()
+      .on_size_change((_size, cx) => this.loadPics(s, f, p, cx))
+      .children(p.sides.map((side) => {
+        const r = got[side.key], pic = r?.image?.src ? r.image : null, fit = pic && pictureSize(pic, p.w, p.tall);
+        return v_flex().id(`${it.key}-${side.key}`).w(p.w).flex_none().gap(6)
+          .child(h_flex().h(18).gap(8).items_center().text_size(11)
+            .child(div().flex_none().text_color(t.muted).child(side.label))
+            .child(div().min_w(0).truncate().text_color(t.dim).child(r?.image ? imageFacts(r.image) : "")))
+          .child(pic ? div().w(fit.width).h(fit.height).flex_none().rounded(4).overflow_hidden().bg(BACKDROP).child(image(pic.src).w(fit.width).h(fit.height))
+            : h_flex().h(36).items_center().text_size(12).text_color(t.muted).child(r ? r.error ?? "" : "Reading…"));
+      }));
   },
 
   // ---- the unchanged lines a diff leaves out ----
@@ -317,6 +360,7 @@ export const diffView = {
     if (it.k === "tail") return this.gapRow(t, s, d, d.files[d.fi], it, d.files[d.fi].rows.length, "");
     if (it.k === "row") return this.row(t, s, it);
     if (it.k === "pair") return this.pair(t, s, d, it);
+    if (it.k === "pics") return this.picsRow(t, s, d, it);
     if (it.k === "note") return h_flex().h(it.h).pl(this.narrow ? 16 : GUTTER).pr(16).items_center().text_size(12).text_color(t.muted).child(div().min_w(0).truncate().child(it.text));
     return this.measured(it, this.thread(t, s, it.th, it.loose));
   },

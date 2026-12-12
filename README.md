@@ -152,7 +152,9 @@ first one's conversation. Nothing you type there reaches the original.
 ![The Git panel's Pull requests tab, beside the agent's terminal](docs/images/prs.png)
 
 The **Git** button opens three tabs: **Changes**, **Git log** and **Pull requests**. `⌘⇧R` goes to Pull requests and
-`⌘⇧G` to Changes; pressed on its own tab, the key closes the panel.
+`⌘⇧G` to Changes; pressed on its own tab, the key closes the panel. In all three, a changed PNG, JPEG, GIF or WebP shows
+as its two pictures, before and after, side by side (for repos on this computer; a pull request's version you haven't
+fetched says so). An SVG's change stays a text diff.
 
 **Changes** shows the focused terminal's worktree's uncommitted files and their diffs, with find (`⌘F`). The picker at
 the top switches worktree and says who's working in each.
@@ -387,8 +389,9 @@ What it reads, and what it writes:
 - **Jump**'s `c:` in a repo with more than 1,000 commits writes its whole history (IDs, authors, dates, subjects) to
   one file per repo in your temp folder's `emergence-commits-<your user id>/` (only you can open it), rewritten when
   its branches or tags move.
-- **Git** Changes runs only `git rev-parse`, `status`, `diff` and `worktree list`, none of which asks Git to change
-  anything. Pull requests runs `git` and `gh` (or `glab`) in the focused repo. The Git log's window runs
+- **Git** Changes runs only `git rev-parse`, `status`, `diff` and `worktree list`, plus `cat-file` and `hash-object`
+  (without `-w`) for a changed picture, none of which asks Git to change anything. A picture's two versions are copied
+  to Herdr's `data/pr-review/pictures/` (the newest 60 kept) so Herdr can draw them. Pull requests runs `git` and `gh` (or `glab`) in the focused repo. The Git log's window runs
   `git merge-tree`, which can add unused objects to `.git`.
 - **Spaces** reads with `git status`, `rev-list` and the like. Delete runs `git worktree remove`, and the Git card
   runs `git merge-tree`, which can add unused objects to `.git`.
