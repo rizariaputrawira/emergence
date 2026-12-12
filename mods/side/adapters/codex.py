@@ -2,7 +2,7 @@
 (session_meta) names its id and, for a sub-agent's, its parent. A running Codex holds its own rollout and its
 sub-agents' open, so its session is the one of its own (no sub-agent's) that its codex process holds open: two of
 its own is no answer, never a guess. A side chat is `codex fork <thread id>`, Codex's own copy of the conversation,
-in its read-only sandbox (commands that would write fail)."""
+in its read-only sandbox: a command that would write stops and asks you first (checked live)."""
 from __future__ import annotations  # stock macOS python3 is 3.9: `str | None` must not evaluate at import
 
 import json

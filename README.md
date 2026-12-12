@@ -142,8 +142,8 @@ first one's conversation. Nothing you type there reaches the original.
 
 - `⌘⇧S` or the **Side** button opens the chat for the agent you're on, or starts one. `⌘⌥/` always starts a new one.
 - Works with Claude Code, Codex, OpenCode, pi and omp. OpenCode and pi may pick the folder's newest session.
-- It answers rather than edits: Claude Code starts in plan mode, Codex in its read-only sandbox, OpenCode uses its plan
-  agent, pi gets read-only tools, and omp asks before writing.
+- It answers rather than edits: Claude Code starts in plan mode, Codex in its read-only sandbox (it asks before writing),
+  OpenCode uses its plan agent, pi gets read-only tools, and omp asks before writing.
 - Up to six at once. Each keeps running after you close the panel, until you end it with ✕.
 
 ### Git (⌘⇧R)
