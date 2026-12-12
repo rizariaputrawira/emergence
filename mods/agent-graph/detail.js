@@ -8,11 +8,13 @@
 // ←/→ switch tabs, ↑/↓ move, Space opens, f goes to the next failed step, ↵ goes to its agent (the one filled button), Esc closes. subagents.py reads
 // the transcript when this opens and every 5 s while the sub-agent runs; nothing is cached.
 
-import { div } from "gpui-kit";
+import { div, image } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, TextView, Editor } from "gpui-base";
-import { run, exec, props, theme, setShared, home } from "herdr";
+import { run, exec, props, theme, setShared, home, appHome } from "herdr";
 import { subState, groupSteps, toolMix, stepStatus, RUN_BREATH, nextFailed, stepTarget, groupTarget, offset, took, tokens, costLabel, own, modelName, foldMarkdown, filePreview, historyHint } from "./lib.js";
 import { codeView } from "./code-view.js";
+import { readImage, fitImage, imageFacts } from "./file-image.js";
+import { windowSize } from "./window-fit.js";
 import { holdKeyboard, DIALOG, dialogButton } from "./dialog.js";
 import { detail as readDetail, step as readStep } from "./subagents.js";
 
@@ -35,7 +37,8 @@ export class Detail {
     this.sel = { overview: "task", steps: null, files: null }; // per tab, by id (a refresh keeps it)
     this.open = new Set(); // ids shown whole: task, result, a step group, a step
     this.stepInfo = {}; // call -> { input, output, ok } | "loading" | { error }
-    this.file = null; // the opened file: { id, info: "loading" | { error } | { text, more, code?: EditorState } }
+    this.file = null; // the opened file: { id, info: "loading" | { error, image? } | { text, more, code?: EditorState } | { image } }
+    this.copies = []; // pictures this window copied for Herdr to draw (file-image.js): deleted when another file opens, or it closes
     this.followed = true; // Steps follows the newest call while it runs, until you move
     this.scroll = { overview: ScrollHandle.new(), steps: ScrollHandle.new(), files: ScrollHandle.new() };
     this.cur = null; // the selected row as this draw found it (render): selected() walks the whole list, so never per row
@@ -65,6 +68,7 @@ export class Detail {
   async close() {
     this.closed = true;
     this.file?.info?.code?.release();
+    await this.dropCopies();
     this.dialog.closed();
   }
 
@@ -115,6 +119,11 @@ export class Detail {
     const file = (this.file = { id, info: "loading" });
     cx.spawn(async (cx) => {
       const path = id.slice(2);
+      await this.dropCopies();
+      const pic = await readImage(path, exec, appHome()); // a picture: drawn, not read as text (null: not one)
+      if (pic?.image?.copy) this.copies.push(pic.image.copy);
+      if (this.closed || this.file !== file) return this.dropCopies(); // closed, or another file opened meanwhile
+      if (pic) { this.file = { ...file, info: pic }; cx.notify(); return; }
       const r = await exec("head", ["-n", String(FILE.lines + 1), "--", path], { timeout: 5000 }).catch((e) => ({ code: 1, stderr: String(e) }));
       if (this.closed || this.file !== file) return; // closed, or another file opened meanwhile
       const why = (r.stderr || "").trim().split("\n").pop().replace(/^head: /, "").replace(`${path}: `, "");
@@ -122,6 +131,13 @@ export class Detail {
       this.file = { ...file, info: got.error || !got.text || /\.(md|markdown|mdx)$/i.test(path) ? got : { ...got, code: codeView(got.text, path) } };
       cx.notify();
     });
+  }
+
+  // Deletes the pictures this window copied: only its own (the panel's or another window's may be showing).
+  async dropCopies() {
+    const gone = this.copies;
+    this.copies = [];
+    if (gone.length) await exec("rm", ["-f", "--", ...gone], { timeout: 5000 }).catch(() => {});
   }
 
   loadStep(call, cx) {
@@ -297,7 +313,9 @@ export class Detail {
     if (!this.file) return v_flex().flex_1();
     const { id, info } = this.file, p = id.slice(2);
     const note = (text, c = t.dim) => v_flex().flex_1().items_center().justify_center().text_size(12).text_color(c).child(text);
-    const body = info === "loading" ? note("Reading…") : info.error ? note(info.error, t.muted) : !info.text ? note("Empty.")
+    const pic = info?.image;
+    const body = info === "loading" ? note("Reading…") : info.error ? note(info.error, t.muted) : pic ? this.picture(t, id, pic)
+      : !info.text ? note("Empty.")
       : info.code ? Editor.new(info.code).flex_1().min_h(0)
       : v_flex().id("dt-file-md").flex_1().min_h(0).px(16).py(12).overflow_y_scrollbar()
         .child(TextView.markdown(`fv-${id}-${info.text.length}`, info.text).raw_html(false).selectable(true).scrollable(false).w_full().text_size(13).text_color(t.foreground));
@@ -305,8 +323,17 @@ export class Detail {
       .child(h_flex().h(34).flex_none().px(12).gap(8).items_center().border_b(1).border_color(t.border)
         .child(div().flex_none().max_w(320).truncate().text_color(t.foreground).child(p.slice(p.lastIndexOf("/") + 1)))
         .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(stepTarget({ kind: "read", target: p }) ?? ""))
-        .when(Boolean(info.more), (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(`its first ${FILE.lines} lines`))))
+        .when(Boolean(info.more), (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(`its first ${FILE.lines} lines`)))
+        .when(Boolean(pic), (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(imageFacts(pic)))))
       .child(body);
+  }
+
+  // A picture, fitted to the file pane (the window's width less the list; its height less the rest), never enlarged.
+  picture(t, id, pic) {
+    const win = windowSize(), w = Math.max(680, Math.min(1000, Math.round(win.width * 0.9))); // main.js opens it this wide
+    const fit = fitImage(pic.width, pic.height, Math.max(120, w - 2 * DIALOG.pad - 260 - 8 - 32), Math.max(120, win.height * 0.9 - 260));
+    return v_flex().id(`dt-pic-${id}`).flex_1().min_h(0).items_center().justify_center().p(16).overflow_y_scrollbar()
+      .child(image(pic.src).w(fit.width).h(fit.height).flex_none());
   }
 
   files(t, d) {

@@ -92,3 +92,33 @@ test("f jumps from failure to failure, round to the first; the Steps tab counts 
   expect(stand.said.some((x) => /failed|f next failure/.test(x))).toBe(false); // none: no count, no key named
   expect(press()).toEqual(["steps", "c1"]); // and f does nothing
 });
+
+// The Files tab on a picture: drawn from the copy Herdr can read, with its facts; the copy goes when another file
+// opens or the window closes.
+test("a picture in Files shows itself and its facts, and its copy is deleted after", async () => {
+  const ran = [], tasks = [];
+  stand.herdr = { ...stand.herdr, appHome: () => "/app", exec: async (cmd, args) => {
+    ran.push([cmd, ...args]);
+    if (cmd === "stat") return { code: 0, stdout: "Regular File|78|5\n" };
+    if (cmd === "sips") return { code: 0, stdout: "pixelWidth: 4\npixelHeight: 4\n" };
+    if (cmd === "head") return { code: 0, stdout: "print('hi')\n" };
+    return { code: 0, stdout: "" };
+  } };
+  const cx = { focus_handle: () => handle, spawn: (f) => tasks.push(f({ sleep: async () => {}, notify() {}, spawn() {} })), timer: { after() {} }, notify() {} };
+  const view = new Detail(cx);
+  view.d = { running: false, startedAt: 0, steps: [], read: [], edited: [{ path: "/r/dot.png", rel: "dot.png" }, { path: "/r/a.py", rel: "a.py" }] };
+  view.tab = "files";
+  view.openFile(cx, "e:/r/dot.png");
+  await Promise.all(tasks);
+  const img = view.file.info.image;
+  expect(img).toMatchObject({ kind: "png", width: 4, height: 4, src: expect.stringMatching(/^data\/agent-graph\/pictures\/.+\.png$/) });
+  stand.said = [];
+  view.err = null; // its transcript (the stand-in exec has none): this is about the Files tab
+  view.render();
+  expect(stand.said).toContain("PNG · 4 × 4 · 78 B");
+  view.openFile(cx, "e:/r/a.py");
+  await Promise.all(tasks);
+  expect(ran).toContainEqual(["rm", "-f", "--", img.copy]); // the picture this window copied, not the folder
+  await view.close();
+  expect(ran.filter((c) => c[0] === "rm").length).toBe(1); // nothing left to delete
+});
