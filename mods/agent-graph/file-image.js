@@ -1,9 +1,11 @@
-// A picture a sub-agent touched, shown in its details' Files tab (detail.js). Herdr draws images only from its own
-// folder, so the file is checked (a regular file, not too big), measured (sips; an SVG's own text) and copied to
-// <appHome>/data/agent-graph/pictures under a name of its path and version; the window that copied it deletes it.
+// A picture file shown as a picture wherever the app shows a file: agent-graph's sub-agent Files tab, the Skills
+// library's files, a changed picture in Git and PR review. Herdr draws images only from its own folder, so the file is
+// checked (a regular file, not too big), measured (sips; an SVG's own text) and copied to <appHome>/<folder> (each mod's
+// own, data/<mod>/pictures) under a name of its path and version; whoever copied it deletes it (dropPictures).
+// Source of truth: shared/; copies are made by scripts/sync-shared.sh and checked in CI.
 
 export const IMAGE_MAX = 20 * 1048576; // past this, its facts but not the picture: decoding it would stall the window
-export const PICTURES = "data/agent-graph/pictures";
+const FOLDER = /^data\/[a-z0-9-]+\/pictures$/; // a mod's own folder in Herdr's home, never a path out of it
 const KINDS = { png: "png", jpg: "jpeg", jpeg: "jpeg", gif: "gif", webp: "webp", svg: "svg" };
 const SVG_HEAD = 65536; // an SVG's size is in its opening tag
 const T = { timeout: 5000 };
@@ -49,10 +51,11 @@ export const imageFacts = (i) => [i.kind.toUpperCase(), i.width && `${i.width} Ã
 const why = (r) => (r.stderr || r.stdout || "").trim().split("\n").pop().replace(/^[a-z]+: /, "").replace(/^[^:]*: /, "");
 
 // path -> { image: { kind, width, height, bytes, src (for image()), copy (to delete) } } | { error, image? } | null (not
-// a picture's name: read it as text). exec: Herdr's; home: appHome().
-export async function readImage(path, exec, home) {
+// a picture's name: read it as text). exec: Herdr's; home: appHome(); folder: the mod's, data/<mod>/pictures.
+export async function readImage(path, exec, home, folder) {
   const kind = imageKind(path);
   if (!kind) return null;
+  if (typeof folder !== "string" || !FOLDER.test(folder)) return { error: "No folder to show pictures from." };
   const st = await exec("stat", ["-f", "%HT|%z|%m", "--", path], T).catch((e) => ({ code: 1, stderr: String(e) }));
   if (st.code) return { error: `Couldn't read it: ${why(st) || "stat failed"}` };
   const [type, b, m] = (st.stdout ?? "").trim().split("|"), bytes = Number(b);
@@ -62,9 +65,14 @@ export async function readImage(path, exec, home) {
     ? svgSize((await exec("head", ["-c", String(SVG_HEAD), "--", path], T).catch(() => ({}))).stdout)
     : await exec("sips", ["-g", "pixelWidth", "-g", "pixelHeight", "--", path], T).then((r) => (r.code ? null : sipsSize(r.stdout)), () => null);
   if (!dims) return { error: "Can't read this picture.", image: { kind, bytes } };
-  const name = copyName(path, m, bytes, kind), dir = `${home}/${PICTURES}`;
+  const name = copyName(path, m, bytes, kind), dir = `${home}/${folder}`;
   await exec("mkdir", ["-p", dir], T).catch(() => ({}));
   const cp = await exec("cp", ["--", path, `${dir}/${name}`], T).catch((e) => ({ code: 1, stderr: String(e) }));
   if (cp.code) return { error: `Couldn't copy it to show: ${(cp.stderr || "").trim().split("\n").pop()}`, image: { kind, bytes } };
-  return { image: { kind, ...dims, bytes, src: `${PICTURES}/${name}`, copy: `${dir}/${name}` } };
+  return { image: { kind, ...dims, bytes, src: `${folder}/${name}`, copy: `${dir}/${name}` } };
+}
+
+// Deletes the copies a window or panel made (readImage's image.copy): only its own, since another may be showing its.
+export async function dropPictures(exec, copies) {
+  if (copies.length) await exec("rm", ["-f", "--", ...copies], T).catch(() => {});
 }

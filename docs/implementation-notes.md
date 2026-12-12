@@ -577,7 +577,8 @@ or a red "failed"; three or more of a kind in a row fold into "Run Â· 25 calls â
 reads its input and the first 40 lines of its output), Files (Edited, uncommitted marked, and Read; a 260px
 list with the selected file beside it as it is now, as PR review's tree and diff (the dialog opens up to 1000px
 wide for it), read with `head` when picked, never kept: code in `shared/code-view.js`, Markdown rendered; a PNG,
-JPEG, GIF, WebP or SVG as its picture, fitted and never enlarged: `file-image.js` checks it's a regular file under
+JPEG, GIF, WebP or SVG as its picture, fitted and never enlarged: `shared/file-image.js` (for any mod that shows a
+file, each copying to its own `data/<mod>/pictures`) checks it's a regular file under
 20 MB, measures it (`sips`, or an SVG's own tag), and copies it to `data/agent-graph/pictures` under a name of its
 path and version, since Herdr's `image()` reads only its own folder; the window deletes its own copies when another
 file opens or it closes).

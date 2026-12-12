@@ -1,7 +1,7 @@
 // A picture a sub-agent touched, in its details' Files tab (file-image.js): what counts as one, its size, the copy Herdr
 // can draw, and what the bar says.
 import { test, expect } from "bun:test";
-import { imageKind, svgSize, sipsSize, fitImage, copyName, imageFacts, readImage, IMAGE_MAX } from "./file-image.js";
+import { imageKind, svgSize, sipsSize, fitImage, copyName, imageFacts, readImage, dropPictures, IMAGE_MAX } from "./file-image.js";
 
 test("imageKind: PNG, JPEG, GIF, WebP and SVG by extension, any case; everything else isn't one", () => {
   expect(["a.png", "b.JPG", "c.jpeg", "d.gif", "e.webp", "f.svg"].map(imageKind)).toEqual(["png", "jpeg", "jpeg", "gif", "webp", "svg"]);
@@ -43,6 +43,8 @@ test("imageFacts: format, pixels and bytes", () => {
   expect(imageFacts({ kind: "jpeg", bytes: 30 * 1048576 })).toBe("JPEG · 30.0 MB");
 });
 
+const DIR = "data/agent-graph/pictures"; // each mod's own folder in Herdr's home
+
 // readImage with stand-in programs: calls is every command it ran.
 function programs(answers) {
   const calls = [];
@@ -53,7 +55,7 @@ function programs(answers) {
 test("readImage: a picture is checked, measured and copied where Herdr can draw it", async () => {
   const { calls, exec } = programs({ stat: () => ({ code: 0, stdout: "Regular File|78|1765000000\n" }),
     sips: () => ({ code: 0, stdout: "/r/dot.png\n  pixelWidth: 4\n  pixelHeight: 4\n" }) });
-  const got = await readImage("/r/dot.png", exec, "/app");
+  const got = await readImage("/r/dot.png", exec, "/app", DIR);
   const name = copyName("/r/dot.png", 1765000000, 78, "png");
   expect(got).toEqual({ image: { kind: "png", width: 4, height: 4, bytes: 78, src: `data/agent-graph/pictures/${name}`, copy: `/app/data/agent-graph/pictures/${name}` } });
   expect(calls.map((c) => c[0])).toEqual(["stat", "sips", "mkdir", "cp"]);
@@ -62,7 +64,7 @@ test("readImage: a picture is checked, measured and copied where Herdr can draw 
 
 test("readImage: an SVG is measured from its own text", async () => {
   const { exec } = programs({ stat: () => ({ code: 0, stdout: "Regular File|90|1\n" }), head: () => ({ code: 0, stdout: "<svg width='50' height='20'>" }) });
-  expect((await readImage("/r/c.svg", exec, "/app")).image).toMatchObject({ kind: "svg", width: 50, height: 20 });
+  expect((await readImage("/r/c.svg", exec, "/app", DIR)).image).toMatchObject({ kind: "svg", width: 50, height: 20 });
 });
 
 test("readImage: not a regular file, too big, unreadable or uncopyable says so and copies nothing", async () => {
@@ -75,12 +77,27 @@ test("readImage: not a regular file, too big, unreadable or uncopyable says so a
   ];
   for (const [answers, error] of cases) {
     const { calls, exec } = programs(answers);
-    const got = await readImage("/r/x.png", exec, "/app");
+    const got = await readImage("/r/x.png", exec, "/app", DIR);
     expect(got.error).toBe(error);
     if (error !== cases.at(-1)[1]) expect(calls.some((c) => c[0] === "cp")).toBe(false);
   }
 });
 
+test("readImage: its folder must be a folder of Herdr's data, named plainly", async () => {
+  for (const bad of ["../x", "/abs", "data/../../x", "", null, "data/a b"]) {
+    const { calls, exec } = programs({});
+    expect(await readImage("/r/dot.png", exec, "/app", bad)).toEqual({ error: "No folder to show pictures from." });
+    expect(calls).toEqual([]);
+  }
+});
+
+test("dropPictures: deletes only the copies it is given, in one rm", async () => {
+  const { calls, exec } = programs({});
+  await dropPictures(exec, []);
+  await dropPictures(exec, ["/app/data/skills/pictures/a.png", "/app/data/skills/pictures/b.svg"]);
+  expect(calls).toEqual([["rm", "-f", "--", "/app/data/skills/pictures/a.png", "/app/data/skills/pictures/b.svg"]]);
+});
+
 test("readImage: not a picture's name, null (the text view reads it)", async () => {
-  expect(await readImage("/r/a.py", async () => { throw new Error("ran"); }, "/app")).toBe(null);
+  expect(await readImage("/r/a.py", async () => { throw new Error("ran"); }, "/app", DIR)).toBe(null);
 });

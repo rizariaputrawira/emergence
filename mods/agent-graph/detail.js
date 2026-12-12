@@ -13,7 +13,7 @@ import { v_flex, h_flex, ScrollHandle, TextView, Editor } from "gpui-base";
 import { run, exec, props, theme, setShared, home, appHome } from "herdr";
 import { subState, groupSteps, toolMix, stepStatus, RUN_BREATH, nextFailed, stepTarget, groupTarget, offset, took, tokens, costLabel, own, modelName, foldMarkdown, filePreview, historyHint } from "./lib.js";
 import { codeView } from "./code-view.js";
-import { readImage, fitImage, imageFacts } from "./file-image.js";
+import { readImage, dropPictures, fitImage, imageFacts } from "./file-image.js";
 import { windowSize } from "./window-fit.js";
 import { holdKeyboard, DIALOG, dialogButton } from "./dialog.js";
 import { detail as readDetail, step as readStep } from "./subagents.js";
@@ -22,6 +22,7 @@ const TABS = ["overview", "steps", "files"];
 const FOLD = { task: 1200, result: 1600 }; // characters shown (whole lines, fences closed: lib foldMarkdown) until Space shows the rest
 const LIVE_MS = 5000;
 const FILE = { lines: 5000, chars: 1000000 }; // an opened file's start
+const PICTURES = "data/agent-graph/pictures"; // where its pictures are copied for Herdr to draw (file-image.js)
 const WORD = { read: "Read", edit: "Edit", run: "Run", search: "Search", web: "Web", agent: "Sub-agent", other: "Other" };
 const alpha = (c, a) => c.slice(0, 7) + Math.round(a * 255).toString(16).padStart(2, "0");
 const clock = (at) => { const x = new Date(at); return `${x.getHours()}:${String(x.getMinutes()).padStart(2, "0")}`; };
@@ -120,7 +121,7 @@ export class Detail {
     cx.spawn(async (cx) => {
       const path = id.slice(2);
       await this.dropCopies();
-      const pic = await readImage(path, exec, appHome()); // a picture: drawn, not read as text (null: not one)
+      const pic = await readImage(path, exec, appHome(), PICTURES); // a picture: drawn, not read as text (null: not one)
       if (pic?.image?.copy) this.copies.push(pic.image.copy);
       if (this.closed || this.file !== file) return this.dropCopies(); // closed, or another file opened meanwhile
       if (pic) { this.file = { ...file, info: pic }; cx.notify(); return; }
@@ -137,7 +138,7 @@ export class Detail {
   async dropCopies() {
     const gone = this.copies;
     this.copies = [];
-    if (gone.length) await exec("rm", ["-f", "--", ...gone], { timeout: 5000 }).catch(() => {});
+    await dropPictures(exec, gone);
   }
 
   loadStep(call, cx) {
