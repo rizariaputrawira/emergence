@@ -385,7 +385,8 @@ export default class Skills extends View {
     if (kind === "image") {
       const pic = await readImage(`${this.dir}/${path}`, exec, appHome(), PICTURES);
       if (pic?.image?.copy) this.copies.push(pic.image.copy);
-      if (this.closed || this.view !== view) return this.dropCopies(); // closed, or another file picked meanwhile
+      if (this.closed) return this.dropCopies();
+      if (this.view !== view) return; // another file picked meanwhile: its copy goes with the next pick or the window
       if (pic.error) return void (view.note = pic.image ? `${imageFacts(pic.image)} · ${pic.error}` : pic.error);
       return void (view.image = pic.image);
     }
