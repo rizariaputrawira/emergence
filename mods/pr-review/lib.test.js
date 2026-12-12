@@ -359,3 +359,10 @@ test("logRef: origin's copy of a PR's branch, else the local one, and of the two
   expect(logRef(ours(), [])).toBe(null);
   for (const fork of [true, null, undefined]) expect([fork, logRef(ours({ isCrossRepository: fork }), refs([L, "H"], [R, "H"]))]).toEqual([fork, null]);
 });
+
+test("parseDiff keeps the ids of a file's two versions from its index line (null where a side has none)", () => {
+  const text = ["diff --git a/img/a.png b/img/a.png", "index 1a2b3c4..5d6e7f8 100644", "Binary files a/img/a.png and b/img/a.png differ",
+    "diff --git a/n.png b/n.png", "new file mode 100644", "index 0000000..9abcdef", "Binary files /dev/null and b/n.png differ",
+    "diff --git a/d.svg b/d.svg", "deleted file mode 100644", "index 1234567..0000000", "--- a/d.svg", "+++ /dev/null", "@@ -1 +0,0 @@", "-<svg/>"].join("\n");
+  expect(parseDiff(text).map((f) => f.blobs)).toEqual([{ old: "1a2b3c4", new: "5d6e7f8" }, { old: null, new: "9abcdef" }, { old: "1234567", new: null }]);
+});

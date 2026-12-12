@@ -307,3 +307,11 @@ describe("a file's diff", () => {
     expect([said, matched.filter((line) => line.length > 20)]).toMatchObject([{ status: "added", additions: 1, rows: [{ kind: "hunk" }, { text: "hi" }] }, []]);
   });
 });
+
+test("drawnDiff keeps a changed file's two version ids, for a picture's two sides", () => {
+  const png = ["diff --git a/img/a.png b/img/a.png", "index 42b6fd1..163c19b 100644", "Binary files a/img/a.png and b/img/a.png differ", ""].join("\n");
+  expect(drawnDiff({ path: "img/a.png", letter: "M" }, { noIndex: false }, { code: 0, stdout: png, stderr: "" }).blobs).toEqual({ old: "42b6fd1", new: "163c19b" });
+  const swapped = ["diff --git a/x.png b/x.png", "deleted file mode 120000", "index 1111111..0000000", "--- a/x.png", "+++ /dev/null", "@@ -1 +0,0 @@", "-t",
+    "diff --git a/x.png b/x.png", "new file mode 100644", "index 0000000..2222222", "Binary files /dev/null and b/x.png differ", ""].join("\n");
+  expect(drawnDiff({ path: "x.png", letter: "T" }, { noIndex: false }, { code: 0, stdout: swapped, stderr: "" }).blobs).toEqual({ old: "1111111", new: "2222222" });
+});

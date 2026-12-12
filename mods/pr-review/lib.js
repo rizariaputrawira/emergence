@@ -41,7 +41,11 @@ export function parseDiff(text) {
     else if (hunk >= 0) continue; // "\ No newline at end of file", trailing blank
     else if (line.startsWith("new file mode")) f.status = "added";
     else if (line.startsWith("deleted file mode")) f.status = "deleted";
-    else if (/^(index \S+|new mode) 1[26]0000$/.test(line)) f.mode = line.slice(-6); // a link's or a submodule's: no file to read
+    else if (line.startsWith("index ")) { // its two versions' ids (all zeros: that side has none), for a picture's two sides
+      const m = /^index ([0-9a-f]{4,64})\.\.([0-9a-f]{4,64})/.exec(line), id = (x) => (/^0+$/.test(x) ? null : x);
+      if (m) f.blobs = { old: id(m[1]), new: id(m[2]) };
+      if (/ 1[26]0000$/.test(line)) f.mode = line.slice(-6); // a link's or a submodule's: no file to read
+    } else if (/^new mode 1[26]0000$/.test(line)) f.mode = line.slice(-6);
     else if (line.startsWith("rename from ")) { f.status = "renamed"; f.oldPath = unquote(line.slice(12)); }
     else if (line.startsWith("rename to ")) f.path = unquote(line.slice(10));
     else if (line.startsWith("Binary files") || line.startsWith("GIT binary patch")) f.binary = true;

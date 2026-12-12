@@ -595,6 +595,17 @@ file opens or it closes).
   Else (swapped for a link, a pipe or a folder, or a folder made a link, even by `git switch`) nothing is shown or
   said, and a file deleted since the diff was read is now silent too, not an error. Limits: a hard link to a file
   outside is read (Git can't make one), and a swap between the check and the read isn't caught.
+- Pictures: a binary file named as a PNG, JPEG, GIF or WebP (`diff-pictures.js`) shows its two versions side by side,
+  by the ids the diff's `index` line names (parseDiff's `blobs`; Changes' `joined` keeps them). Git runs with
+  `--no-replace-objects --no-lazy-fetch` (a repo's replace refs can't swap a version, a partial clone downloads
+  nothing); `rev-parse --verify <id>^{blob}` gives the whole id, which names the copy,
+  `data/pr-review/pictures/<whole id>.<ext>`. `cat-file blob` is written to a `.part-*` file by an `sh -c` redirect
+  (exec's stdout is text), kept only if `hash-object --no-filters` gives it that id, then renamed; a kept copy is
+  reused only if it still hashes to its id. So no repo can show its picture under another repo's id. The working
+  tree's side, which Git hasn't stored, is the file on disk only if `hash-object --no-filters` gives it the diff's id.
+  Past 20 MB (2 MB for an SVG) or 50 million pixels (`tooBig`), its facts but no picture. The folder keeps its newest
+  150: each view remembers 20 files' answers (two sides), for the three Git windows. Another machine's repo, or a
+  fork's PR never fetched, says so instead.
 - Outdated threads (a later push changed their line; GitHub gives `line: null`) are carried to the head: once per
   commit and head, `GET repos/<nwo>/compare/<originalCommit>...<head>` (`github.js` `compare`), and `lib.js`
   `carryLine` takes `originalLine` through that file's patch: an unchanged line to its new number, a deleted one to
