@@ -141,9 +141,9 @@ first one's conversation. Nothing you type there reaches the original.
 ![A side chat beside the agent it was started from](docs/images/side.png)
 
 - `⌘⇧S` or the **Side** button opens the chat for the agent you're on, or starts one. `⌘⌥/` always starts a new one.
-- Works with Claude Code, OpenCode, pi and omp (not Codex yet). OpenCode and pi may pick the folder's newest session.
-- It answers rather than edits: Claude Code starts in plan mode, OpenCode uses its plan agent, pi gets read-only tools,
-  and omp asks before writing.
+- Works with Claude Code, Codex, OpenCode, pi and omp. OpenCode and pi may pick the folder's newest session.
+- It answers rather than edits: Claude Code starts in plan mode, Codex in its read-only sandbox, OpenCode uses its plan
+  agent, pi gets read-only tools, and omp asks before writing.
 - Up to six at once. Each keeps running after you close the panel, until you end it with ✕.
 
 ### Git (⌘⇧R)
@@ -380,7 +380,7 @@ What it reads, and what it writes:
 - **Status bar** context reads the last 4 MB of the focused agent's session, two keys of `~/.claude/settings.json`,
   Claude Code's model catalog cache, and omp's `config.yml` and `models.db`, keeping numbers and model names only.
 - **Side chats** copy the conversation to Herdr's `data/side/chats/` (the last 20) for Claude Code, pi and omp, and
-  fork it with `opencode api` for OpenCode.
+  fork it with `opencode api` for OpenCode and `codex fork` (Codex's own copy of the session) for Codex.
 - **Excalidraw** reads and writes drawings in `~/.config/herdr-app/data/excalidraw`.
 - **Library** reads the skill folders above and `~/.claude/plugins/installed_plugins.json`.
 - **Jump**'s `c:` in a repo with more than 1,000 commits writes its whole history (IDs, authors, dates, subjects) to

@@ -250,6 +250,58 @@ class OpenCodeTest(unittest.TestCase):
         self.assertIn("HTTP 400", r["error"]["message"])
 
 
+class CodexTest(unittest.TestCase):
+    """Codex: the rollout its process holds open, past its sub-agents'; a side chat is `codex fork` of that session,
+    in Codex's read-only sandbox."""
+    TID = "01a26bc6-7654-7d12-b207-7b0aba25a24f"
+
+    def setUp(self):
+        import tempfile
+        self.home = os.path.realpath(tempfile.mkdtemp())
+        day = os.path.join(self.home, ".codex", "sessions", "2026", "12", "12")
+        os.makedirs(day)
+        self.main = os.path.join(day, f"rollout-2026-12-12T19-41-38-{self.TID}.jsonl")
+        self.sub = os.path.join(day, "rollout-2026-12-12T19-41-57-01a26bc6-c291.jsonl")
+        for path, tid, source in ((self.main, self.TID, "cli"), (self.sub, "01a26bc6-c291", {"subagent": {"thread_spawn": {"parent_thread_id": self.TID}}})):
+            with open(path, "w") as f:
+                f.write(json.dumps({"type": "session_meta", "payload": {"id": tid, "cwd": "/w", "source": source}}) + "\n")
+        self.tree = [side.Proc(100, ["-zsh"], "ttys005"), side.Proc(200, ["/opt/homebrew/bin/codex", "-m", "gpt-6-luna"], "ttys005"),
+                     side.Proc(300, ["npm", "exec", "@playwright/mcp"], "ttys005")]
+
+    def locate(self, files):
+        calls = []
+        out = "".join(f"p200\nn{f}\n" for f in files)
+        e = env(self.home, run=lambda argv: calls.append(argv) or (0, out), procs=lambda pid: self.tree)
+        return side.handle("locate", {"harness": "codex", "pid": 100, "cwd": "/w"}, e), calls
+
+    def test_locate_the_rollout_its_process_holds_open(self):
+        r, calls = self.locate([self.sub, self.main, "/dev/null"])
+        self.assertEqual(r["session"], {"harness": "codex", "id": self.TID, "file": self.main, "cwd": "/w"})
+        self.assertEqual(r["confidence"], "exact")
+        self.assertEqual(calls, [["lsof", "-nP", "-Fn", "-p", "200"]])  # only its codex process: an MCP server's files aren't its
+
+    def test_locate_none_or_two_of_its_own(self):
+        self.assertEqual(self.locate([])[0]["error"]["code"], "not-found")
+        other = self.main.replace(self.TID, "01a26bc6-0000")
+        with open(other, "w") as f:
+            f.write(json.dumps({"type": "session_meta", "payload": {"id": "01a26bc6-0000", "source": "cli"}}) + "\n")
+        self.assertEqual(self.locate([self.main, other])[0]["error"]["code"], "not-found")  # never a guess
+        self.assertEqual(self.locate([os.path.join(self.home, "rollout-x.jsonl")])[0]["error"]["code"], "not-found")
+
+    def test_copy_forks_it_read_only(self):
+        session = {"harness": "codex", "id": self.TID, "file": self.main, "cwd": "/w"}
+        r = side.handle("copy", {"session": session, "pid": 100}, env(self.home))
+        self.assertEqual(r["launch"], {"argv": ["codex", "fork", "--sandbox", "read-only", "-C", "/w", self.TID], "cwd": "/w"})
+        with open(self.main, "a") as f:  # the model its last turn used: the copy talks to the same one
+            for m in ("gpt-6.1-sol", "gpt-6-luna"):
+                f.write(json.dumps({"type": "turn_context", "payload": {"model": m, "effort": "high"}}) + "\n")
+            f.write(json.dumps({"type": "turn_context", "payload": {"model": "--yolo"}}) + "\n")  # not a model name: ignored
+        r = side.handle("copy", {"session": session, "pid": 100}, env(self.home))
+        self.assertEqual(r["launch"]["argv"], ["codex", "fork", "--sandbox", "read-only", "-m", "gpt-6-luna", "-C", "/w", self.TID])
+        bad = side.handle("copy", {"session": {**session, "id": "--dangerously-bypass-approvals-and-sandbox"}, "pid": 100}, env(self.home))
+        self.assertEqual(bad["error"]["code"], "bad-request")  # only a thread id goes into its argv
+
+
 PI_FIX = os.path.join(FIX, "pi-format", "session.jsonl")
 PI_SID = "01a1e1d5-0000-0000-0000-000000000001"
 PI_NAME = f"2026-11-16T00-49-57-417Z_{PI_SID}.jsonl"

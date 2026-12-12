@@ -19,7 +19,7 @@ import { NAMES, harnessOf, decide, noticeFor, tabsOf, started, claim, BANNER, wi
 import { slotView, show as showSlot } from "./slots.js";
 import { holder } from "./keyboard.js";
 
-const SUPPORTED = ["claude", "opencode", "pi", "omp"]; // harnesses with an adapter in side.py; codex comes next
+const SUPPORTED = ["claude", "codex", "opencode", "pi", "omp"]; // harnesses with an adapter in side.py
 const find = (n, id) => (n?.id === id ? n : (n?.children ?? []).map((c) => find(c, id)).find(Boolean));
 // The person's harness switches: only the ones they flipped (never switched = on). Shared, not localStorage: each copy
 // of a mod (key listener, popup) has its own store.
