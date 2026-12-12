@@ -122,3 +122,31 @@ test("a picture in Files shows itself and its facts, and its copy is deleted aft
   await view.close();
   expect(ran.filter((c) => c[0] === "rm").length).toBe(1); // nothing left to delete
 });
+
+// A slow read that another file's read overtook deletes nothing: the picture now shown is the other's.
+test("an outdated picture read leaves the shown picture's copy alone", async () => {
+  const ran = [], tasks = [];
+  let release;
+  const slow = new Promise((r) => (release = r));
+  stand.herdr = { ...stand.herdr, appHome: () => "/app", exec: async (cmd, args) => {
+    ran.push([cmd, ...args]);
+    if (cmd === "stat") return { code: 0, stdout: "Regular File|78|5\n" };
+    if (cmd === "sips") { if (args.at(-1) === "/r/a.png") await slow; return { code: 0, stdout: "pixelWidth: 4\npixelHeight: 4\n" }; }
+    return { code: 0, stdout: "" };
+  } };
+  const cx = { focus_handle: () => handle, spawn: (f) => tasks.push(f({ sleep: async () => {}, notify() {}, spawn() {} })), timer: { after() {} }, notify() {} };
+  const view = new Detail(cx);
+  view.d = { running: false, startedAt: 0, steps: [], read: [], edited: [{ path: "/r/a.png", rel: "a.png" }, { path: "/r/b.png", rel: "b.png" }] };
+  view.tab = "files";
+  await Promise.all(tasks.splice(0)); // the window's own first reads
+  view.openFile(cx, "e:/r/a.png", true); // read now, whatever the window had picked
+  view.openFile(cx, "e:/r/b.png");
+  await tasks[1]; // b's read
+  const shown = view.file.info.image.copy;
+  release();
+  await Promise.all(tasks);
+  expect(view.file.info.image.copy).toBe(shown);
+  expect(ran.filter((c) => c[0] === "rm").flat()).not.toContain(shown); // still on screen
+  await view.close();
+  expect(ran.filter((c) => c[0] === "rm").flat()).toContain(shown); // and gone with the window
+});

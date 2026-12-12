@@ -123,7 +123,8 @@ export class Detail {
       await this.dropCopies();
       const pic = await readImage(path, exec, appHome(), PICTURES); // a picture: drawn, not read as text (null: not one)
       if (pic?.image?.copy) this.copies.push(pic.image.copy);
-      if (this.closed || this.file !== file) return this.dropCopies(); // closed, or another file opened meanwhile
+      if (this.closed) return this.dropCopies();
+      if (this.file !== file) return; // another file opened meanwhile: its copy goes with the next open or the window
       if (pic) { this.file = { ...file, info: pic }; cx.notify(); return; }
       const r = await exec("head", ["-n", String(FILE.lines + 1), "--", path], { timeout: 5000 }).catch((e) => ({ code: 1, stderr: String(e) }));
       if (this.closed || this.file !== file) return; // closed, or another file opened meanwhile

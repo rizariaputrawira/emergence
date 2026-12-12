@@ -3,7 +3,7 @@
 import { test, expect } from "bun:test";
 import { mkdtempSync, writeFileSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { imageKind, svgSize, sipsSize, fitImage, pictureSize, copyName, imageFacts, readImage, dropPictures, IMAGE_MAX } from "./file-image.js";
+import { imageKind, svgSize, sipsSize, fitImage, pictureSize, copyName, imageFacts, readImage, dropPictures, IMAGE_MAX , SVG_MAX, PIXELS_MAX } from "./file-image.js";
 
 test("imageKind: PNG, JPEG, GIF, WebP and SVG by extension, any case; everything else isn't one", () => {
   expect(["a.png", "b.JPG", "c.jpeg", "d.gif", "e.webp", "f.svg"].map(imageKind)).toEqual(["png", "jpeg", "jpeg", "gif", "webp", "svg"]);
@@ -135,4 +135,19 @@ test("pictureSize: a raster picture is never enlarged; an SVG, a vector, grows t
   expect(pictureSize({ kind: "svg", width: 20, height: 20 }, 800, 600)).toEqual({ width: 160, height: 160 });
   expect(pictureSize({ kind: "svg", width: 20, height: 20 }, 100, 90)).toEqual({ width: 90, height: 90 });
   expect(pictureSize({ kind: "svg", width: 300, height: 150 }, 800, 600)).toEqual({ width: 800, height: 400 });
+});
+
+// A picture small on disk can be huge in pixels: Herdr would decode every one (40000 × 40000 is 6.4 GB). Nor is a big
+// SVG drawn: its text is parsed whole.
+test("readImage: too many pixels, or an SVG past SVG_MAX, says so and copies nothing", async () => {
+  const huge = programs({ stat: () => ({ code: 0, stdout: "Regular File|4700000|1\n" }), sips: () => ({ code: 0, stdout: "pixelWidth: 40000\npixelHeight: 40000\n" }) });
+  expect(await readImage("/r/bomb.png", huge.exec, "/app", DIR)).toEqual({ error: "Too big to show here.", image: { kind: "png", width: 40000, height: 40000, bytes: 4700000 } });
+  expect(huge.calls.some((c) => c[0] === "cp")).toBe(false);
+  const wide = programs({ stat: () => ({ code: 0, stdout: "Regular File|90|1\n" }), head: () => ({ code: 0, stdout: "<svg width='100000' height='100000'>" }) });
+  expect((await readImage("/r/w.svg", wide.exec, "/app", DIR)).error).toBe("Too big to show here.");
+  const big = programs({ stat: () => ({ code: 0, stdout: `Regular File|${SVG_MAX + 1}|1\n` }) });
+  expect((await readImage("/r/b.svg", big.exec, "/app", DIR)).error).toBe("Too big to show here.");
+  expect(big.calls.map((c) => c[0])).toEqual(["stat"]);
+  const ok = programs({ stat: () => ({ code: 0, stdout: "Regular File|9|1\n" }), sips: () => ({ code: 0, stdout: `pixelWidth: ${PIXELS_MAX / 1000}\npixelHeight: 1000\n` }) });
+  expect((await readImage("/r/ok.png", ok.exec, "/app", DIR)).image.copy).toBeTruthy(); // up to PIXELS_MAX is fine
 });
