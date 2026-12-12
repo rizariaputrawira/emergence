@@ -1,10 +1,11 @@
 import { test, expect } from "bun:test";
-import { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync, realpathSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync, realpathSync, readdirSync, chmodSync } from "node:fs";
+import { deflateSync } from "node:zlib";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gitEnv } from "../../shared/hostile-repo.js";
 import { parseDiff } from "./lib.js";
-import { sidePicture, keepNewest, pictureRow, PICTURES, KEEP } from "./diff-pictures.js";
+import { sidePicture, keepNewest, pictureRow, PICTURES, KEEP, REMEMBERED } from "./diff-pictures.js";
 
 const SAFE = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "safe.bareRepository=explicit"];
 // Two PNGs: 2 x 3 and 3 x 2 pixels.
@@ -25,7 +26,7 @@ function repo() {
   g("init", "-q"); writeFileSync(join(dir, "img/a.png"), TALL); g("add", "."); g("commit", "-qm", "tall");
   writeFileSync(join(dir, "img/a.png"), WIDE);
   const f = parseDiff(g("diff", "--no-color").stdout.toString())[0];
-  return { root, dir, home, exec, ran, f, done: () => rmSync(root, { recursive: true, force: true }) };
+  return { root, dir, home, exec, ran, f, g, done: () => rmSync(root, { recursive: true, force: true }) };
 }
 
 const side = (r, blob, more = {}) => sidePicture({ repo: r.dir, machine: null, path: "img/a.png", blob, exec: r.exec, home: r.home, git: SAFE, ...more });
@@ -35,7 +36,7 @@ test.skipIf(process.platform !== "darwin")("sidePicture: the old side from Git b
   try {
     expect(r.f.binary).toBe(true);
     const old = await side(r, r.f.blobs.old), now = await side(r, r.f.blobs.new);
-    expect(old.image).toMatchObject({ kind: "png", width: 2, height: 3, src: `${PICTURES}/${r.f.blobs.old}.png` });
+    expect(old.image).toMatchObject({ kind: "png", width: 2, height: 3, src: `${PICTURES}/${r.g("rev-parse", r.f.blobs.old).stdout.toString().trim()}.png` }); // by its whole id
     expect(now.image).toMatchObject({ kind: "png", width: 3, height: 2 });
     expect(existsSync(old.image.copy) && existsSync(now.image.copy)).toBe(true);
     expect(r.ran.find((c) => c.includes("cat-file") && c.includes("blob"))).toContain("--no-lazy-fetch"); // a partial clone downloads nothing
@@ -91,4 +92,45 @@ test("pictureRow: Before and After side by side, Added or Deleted alone, sized t
   expect(pictureRow(f("modified", { binary: false }), {}, 800)).toBe(null); // an SVG's text diff stays a text diff
   expect(pictureRow(f("modified", { mode: "120000" }), {}, 800)).toBe(null); // a link
   expect(pictureRow(f("modified", { blobs: undefined }), {}, 800)).toBe(null); // no index line: nothing to show, "Binary file not shown."
+});
+
+// Copies are shared by every repo, so each is named by the version's whole id and holds exactly that version: a repo
+// can't put its own picture under another repo's id.
+const full = (r, id) => r.g("rev-parse", id).stdout.toString().trim();
+
+test.skipIf(process.platform !== "darwin")("sidePicture: a repo's replace refs don't change the picture an id shows", async () => {
+  const r = repo();
+  try {
+    const wide = r.g("hash-object", "-w", "img/a.png").stdout.toString().trim();
+    r.g("replace", full(r, r.f.blobs.old), wide); // the tall version's id now reads as the wide one
+    const old = await side(r, r.f.blobs.old);
+    expect(old.image).toMatchObject({ width: 2, height: 3, src: `${PICTURES}/${full(r, r.f.blobs.old)}.png` });
+  } finally { r.done(); }
+});
+
+test.skipIf(process.platform !== "darwin")("sidePicture: a stored version whose bytes aren't its id's is refused, and leaves no copy", async () => {
+  const r = repo();
+  try {
+    const id = full(r, r.f.blobs.old), obj = join(r.dir, ".git/objects", id.slice(0, 2), id.slice(2));
+    chmodSync(obj, 0o644);
+    writeFileSync(obj, deflateSync(Buffer.concat([Buffer.from(`blob ${WIDE.length}\0`), WIDE]))); // the wide bytes under the tall id
+    const got = await side(r, r.f.blobs.old); // git's own check (rev-parse reads it whole) or ours, of the copy
+    expect(got.error).toBeTruthy();
+    expect(got.image?.src).toBeUndefined();
+    expect(existsSync(join(r.home, PICTURES)) ? readdirSync(join(r.home, PICTURES)) : []).toEqual([]);
+  } finally { r.done(); }
+});
+
+test.skipIf(process.platform !== "darwin")("sidePicture: a copy that isn't its version (cut short, or put there) is written again", async () => {
+  const r = repo();
+  try {
+    const id = full(r, r.f.blobs.old);
+    mkdirSync(join(r.home, PICTURES), { recursive: true });
+    for (const name of [id, r.f.blobs.old]) writeFileSync(join(r.home, PICTURES, `${name}.png`), WIDE); // by either id
+    expect((await side(r, r.f.blobs.old)).image).toMatchObject({ width: 2, height: 3 });
+  } finally { r.done(); }
+});
+
+test("KEEP holds every copy the three Git windows' views remember (two sides each)", () => {
+  expect(KEEP).toBeGreaterThanOrEqual(3 * 2 * REMEMBERED);
 });

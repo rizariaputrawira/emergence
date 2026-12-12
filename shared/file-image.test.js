@@ -3,7 +3,7 @@
 import { test, expect } from "bun:test";
 import { mkdtempSync, writeFileSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { imageKind, svgSize, sipsSize, fitImage, pictureSize, copyName, imageFacts, readImage, dropPictures, measureImage, IMAGE_MAX, SVG_MAX, PIXELS_MAX } from "./file-image.js";
+import { imageKind, svgSize, sipsSize, fitImage, pictureSize, copyName, imageFacts, readImage, dropPictures, measureImage, tooBig, IMAGE_MAX, SVG_MAX, PIXELS_MAX } from "./file-image.js";
 
 test("imageKind: PNG, JPEG, GIF, WebP and SVG by extension, any case; everything else isn't one", () => {
   expect(["a.png", "b.JPG", "c.jpeg", "d.gif", "e.webp", "f.svg"].map(imageKind)).toEqual(["png", "jpeg", "jpeg", "gif", "webp", "svg"]);
@@ -158,4 +158,9 @@ test("measureImage: a raster picture by sips, an SVG by its own tag; null if nei
   expect(await measureImage("/r/b.svg", "svg", exec)).toEqual({ width: 9, height: 4 });
   expect(calls).toEqual([["sips", "-g", "pixelWidth", "-g", "pixelHeight", "/r/a.webp"], ["head", "-c", "65536", "--", "/r/b.svg"]]);
   expect(await measureImage("/r/c.png", "png", async () => ({ code: 1, stdout: "" }))).toBe(null);
+});
+
+test("tooBig: past IMAGE_MAX bytes (SVG_MAX for an SVG), or once measured, past PIXELS_MAX pixels", () => {
+  expect([tooBig("png", IMAGE_MAX), tooBig("png", IMAGE_MAX + 1), tooBig("svg", SVG_MAX + 1)]).toEqual([false, true, true]);
+  expect([tooBig("png", 9, { width: 10000, height: 5000 }), tooBig("png", 9, { width: 10001, height: 5000 })]).toEqual([false, true]);
 });

@@ -391,7 +391,7 @@ What it reads, and what it writes:
   its branches or tags move.
 - **Git** Changes runs only `git rev-parse`, `status`, `diff` and `worktree list`, plus `cat-file` and `hash-object`
   (without `-w`) for a changed picture, none of which asks Git to change anything. A picture's two versions are copied
-  to Herdr's `data/pr-review/pictures/` (the newest 60 kept) so Herdr can draw them. Pull requests runs `git` and `gh` (or `glab`) in the focused repo. The Git log's window runs
+  to Herdr's `data/pr-review/pictures/` (the newest 150 kept) so Herdr can draw them. Pull requests runs `git` and `gh` (or `glab`) in the focused repo. The Git log's window runs
   `git merge-tree`, which can add unused objects to `.git`.
 - **Spaces** reads with `git status`, `rev-list` and the like. Delete runs `git worktree remove`, and the Git card
   runs `git merge-tree`, which can add unused objects to `.git`.

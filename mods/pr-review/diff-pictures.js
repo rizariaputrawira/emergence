@@ -3,11 +3,13 @@
 // gives that file the same id. Herdr draws only from its own folder, so each is copied to PICTURES under its id: a
 // version read once is read from there again, and the folder keeps its newest KEEP. Only this computer's repos.
 // No Herdr import: the caller gives exec, Herdr's home and Git's safe options (ui.js SAFE).
-import { imageKind, measureImage, readImage, pictureSize, IMAGE_MAX } from "./file-image.js";
+import { imageKind, measureImage, readImage, pictureSize, tooBig } from "./file-image.js";
 
 export const PICTURES = "data/pr-review/pictures";
-export const KEEP = 60;
+export const KEEP = 150;
+export const REMEMBERED = 20; // files whose pictures a view remembers (diff-view.js)
 const ID = /^[0-9a-f]{4,64}$/; // a Git object id, whole or shortened: never an option in argv
+const WHOLE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/; // SHA-1 or SHA-256
 const UP = /(^|\/)\.\.(\/|$)/;
 const T = { timeout: 15000 };
 const WRITE = 'out=$1; shift; "$@" > "$out" || { rm -f -- "$out"; exit 1; }'; // Git's bytes straight to the file: exec's stdout is text
@@ -34,21 +36,32 @@ export async function sidePicture({ repo, machine, path, blob, exec, home, git }
   if (!kind) return null;
   if (machine) return { error: "Pictures from another machine aren't shown here." };
   if (typeof blob !== "string" || !ID.test(blob)) return { error: "Git names no version for this side." };
-  const dir = `${home}/${PICTURES}`, copy = `${dir}/${blob}.${kind === "jpeg" ? "jpg" : kind}`, src = `${PICTURES}/${blob}.${kind === "jpeg" ? "jpg" : kind}`;
-  const run = (args) => exec("git", [...git, "--no-lazy-fetch", ...args], { cwd: repo, ...T }).catch((e) => ({ code: 1, stderr: String(e) }));
-  const size = await run(["cat-file", "-s", blob]);
+  // Never the repo's replace refs, and never a download: then the copy, named by the whole id, is used only if it hashes
+  // to that id. So no repo can put its own picture under an id another repo's diff names.
+  const opts = [...git, "--no-replace-objects", "--no-lazy-fetch"];
+  const run = (args) => exec("git", [...opts, ...args], { cwd: repo, ...T }).catch((e) => ({ code: 1, stderr: String(e) }));
+  const named = await run(["rev-parse", "--verify", "--quiet", `${blob}^{blob}`]), id = named.code ? "" : named.stdout.trim();
+  if (!WHOLE.test(id)) return fromDisk({ repo, path, blob, exec, home, git, kind });
+  const size = await run(["cat-file", "-s", id]);
   if (size.code) return fromDisk({ repo, path, blob, exec, home, git, kind });
   const bytes = Number(size.stdout.trim());
-  if (!(bytes <= IMAGE_MAX)) return { error: "Too big to show here.", image: { kind, bytes } };
-  const kept = await exec("test", ["-f", copy], T).catch(() => ({ code: 1 }));
-  if (kept.code) {
+  if (!Number.isFinite(bytes) || tooBig(kind, bytes)) return { error: "Too big to show here.", image: { kind, bytes } };
+  const ext = kind === "jpeg" ? "jpg" : kind, dir = `${home}/${PICTURES}`, copy = `${dir}/${id}.${ext}`, src = `${PICTURES}/${id}.${ext}`;
+  const sum = async (file) => { const h = await run(["hash-object", "--no-filters", "--", file]); return h.code ? null : h.stdout.trim(); };
+  if ((await sum(copy)) === id) await exec("touch", ["--", copy], T).catch(() => ({})); // read again: the newest
+  else {
     await exec("mkdir", ["-p", dir], T).catch(() => ({}));
-    const w = await exec("sh", ["-c", WRITE, "_", copy, "git", ...git, "--no-lazy-fetch", "cat-file", "blob", blob], { cwd: repo, ...T }).catch((e) => ({ code: 1, stderr: String(e) }));
-    if (w.code) return { error: `Couldn't read it from Git: ${(w.stderr || "").trim().split("\n").pop() || "it failed"}`, image: { kind, bytes } };
+    const part = `${copy}.part-${Math.random().toString(36).slice(2, 10)}`, drop = () => exec("rm", ["-f", "--", part], T).catch(() => ({}));
+    const w = await exec("sh", ["-c", WRITE, "_", part, "git", ...opts, "cat-file", "blob", id], { cwd: repo, ...T }).catch((e) => ({ code: 1, stderr: String(e) }));
+    if (w.code) { await drop(); return { error: `Couldn't read it from Git: ${(w.stderr || "").trim().split("\n").pop() || "it failed"}`, image: { kind, bytes } }; }
+    if ((await sum(part)) !== id) { await drop(); return { error: "Git's copy of this version doesn't match its id.", image: { kind, bytes } }; }
+    const mv = await exec("mv", ["-f", "--", part, copy], T).catch(() => ({ code: 1 }));
+    if (mv.code) { await drop(); return { error: "Couldn't copy it to show.", image: { kind, bytes } }; }
     await keepNewest(exec, dir);
-  } else await exec("touch", ["--", copy], T).catch(() => ({})); // read again: the newest
+  }
   const dims = await measureImage(copy, kind, exec);
-  return dims ? { image: { kind, ...dims, bytes, src, copy } } : { error: "Can't read this picture.", image: { kind, bytes } };
+  if (!dims) return { error: "Can't read this picture.", image: { kind, bytes } };
+  return tooBig(kind, bytes, dims) ? { error: "Too big to show here.", image: { kind, ...dims, bytes } } : { image: { kind, ...dims, bytes, src, copy } };
 }
 
 // The working tree's side: the file on disk, only if Git gives it the id the diff names (no filters run: they're the

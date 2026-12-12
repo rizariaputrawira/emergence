@@ -7,7 +7,7 @@ import { selectRange, anchorThreads, firstVisible, fileTree, shown, findAll, fin
 import { MONO, icon, tint, H, GUTTER, CH, WRAP_LINES, field, holds, git, SAFE, shown as named } from "./ui.js"; // named: a name written out; lib.js's shown only widens tabs
 import { SAFE_DIFF } from "./changes-lib.js";
 import { isViewed, setViewed, prKey, pending, withOwn, nextLine } from "./viewed.js";
-import { pictureRow, sidePicture } from "./diff-pictures.js";
+import { pictureRow, sidePicture, REMEMBERED } from "./diff-pictures.js";
 import { imageFacts, pictureSize, BACKDROP } from "./file-image.js";
 
 const VIEWED = "pr-review.viewed";
@@ -15,7 +15,6 @@ const WROTE_MS = 1000; // the longest this copy shows its own Viewed change that
 const LINE_KEEP = 20; // the saved texts this copy remembers, to tell an older one shared() says again from another copy's
 const SPLIT_W = 800; // the diff's px for side by side: 44 characters of code a side
 const WIDE = /[^\u0000-\u10ff]/; // a unit wrapped() counts as two columns
-const PICS_KEPT = 40; // files whose pictures' answers a view remembers
 
 // A working tree file, read only if it's still a regular file in a folder inside the repo: a link or a pipe may have been
 // put there since the diff was read, or one of its folders made a link (even by git switch). Else it ends with
@@ -214,7 +213,7 @@ export const diffView = {
     const map = this.picsMap(), key = this.picsKey(s, f);
     if (map.has(key)) return;
     map.set(key, {});
-    while (map.size > PICS_KEPT) map.delete(map.keys().next().value);
+    while (map.size > REMEMBERED) map.delete(map.keys().next().value);
     cx.spawn(async (cx) => {
       for (const side of p.sides) {
         const r = await sidePicture({ repo: s.id?.repo, machine: s.id?.machine, path: side.path, blob: side.blob, exec, home: appHome(), git: SAFE })
