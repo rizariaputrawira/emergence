@@ -83,9 +83,9 @@ test("⌘⇧S: the chat with the agent you're on, or one new chat; one press doe
   expect(await press()).toEqual(did(null, 1));
 });
 
-test("⌘⇧S where no chat can start (a shell, a chat itself, another machine, a harness off or not supported): none, nothing said", async () => {
+test("⌘⇧S where no chat can start (a shell, a chat itself, another machine, a harness off): none, nothing said", async () => {
   const places = [{ pane: { terminal: "t9", program: { key: "zsh" } } }, { pane: null }, { machine: "box" }, { choices: { claude: false } },
-    { pane: { terminal: "tC", program: { key: "codex" } } }];
+    { pane: { terminal: "tC", program: { key: "codex" } }, choices: { claude: true, codex: false } }]; // every harness has a side chat now
   for (const where of places) expect({ where, ...(await press(where)) }).toEqual({ where, ...did(null, 0) });
   chats = ["side-1"];
   values["side.tabs"] = { "side-1": { agent: "tA" } };
