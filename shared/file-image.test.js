@@ -3,7 +3,7 @@
 import { test, expect } from "bun:test";
 import { mkdtempSync, writeFileSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { imageKind, svgSize, sipsSize, fitImage, copyName, imageFacts, readImage, dropPictures, IMAGE_MAX } from "./file-image.js";
+import { imageKind, svgSize, sipsSize, fitImage, pictureSize, copyName, imageFacts, readImage, dropPictures, IMAGE_MAX } from "./file-image.js";
 
 test("imageKind: PNG, JPEG, GIF, WebP and SVG by extension, any case; everything else isn't one", () => {
   expect(["a.png", "b.JPG", "c.jpeg", "d.gif", "e.webp", "f.svg"].map(imageKind)).toEqual(["png", "jpeg", "jpeg", "gif", "webp", "svg"]);
@@ -127,4 +127,12 @@ test.skipIf(process.platform !== "darwin")("readImage: macOS's own programs read
     await dropPictures(exec, [png.image.copy, svg.image.copy]);
     expect(existsSync(png.image.copy)).toBe(false);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("pictureSize: a raster picture is never enlarged; an SVG, a vector, grows to fit, up to 8 times", () => {
+  expect(pictureSize({ kind: "png", width: 100, height: 100 }, 800, 600)).toEqual({ width: 100, height: 100 });
+  expect(pictureSize({ kind: "png", width: 2000, height: 1000 }, 800, 600)).toEqual({ width: 800, height: 400 });
+  expect(pictureSize({ kind: "svg", width: 20, height: 20 }, 800, 600)).toEqual({ width: 160, height: 160 });
+  expect(pictureSize({ kind: "svg", width: 20, height: 20 }, 100, 90)).toEqual({ width: 90, height: 90 });
+  expect(pictureSize({ kind: "svg", width: 300, height: 150 }, 800, 600)).toEqual({ width: 800, height: 400 });
 });

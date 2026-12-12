@@ -38,6 +38,18 @@ export function fitImage(w, h, maxW, maxH) {
   return { width: Math.max(1, Math.round(w * k)), height: Math.max(1, Math.round(h * k)) };
 }
 
+// How big to draw a picture in a box: a raster one never enlarged (it would blur), an SVG grown to fit, up to SVG_GROW
+// times, since a vector stays sharp and an icon's own size is tiny.
+const SVG_GROW = 8;
+export function pictureSize(pic, maxW, maxH) {
+  const k = pic.kind === "svg" ? SVG_GROW : 1;
+  return fitImage(pic.width * k, pic.height * k, maxW, maxH);
+}
+
+// Behind a picture, its own size: transparent and dark pictures (most charts and diagrams are drawn for a light page)
+// show on a near-black window.
+export const BACKDROP = "#f4f4f5";
+
 // The copy's name: one per file and version (path, mtime, size), so Herdr never shows a picture it kept from before.
 export function copyName(path, mtime, bytes, kind) {
   let h = 0x811c9dc5; // FNV-1a

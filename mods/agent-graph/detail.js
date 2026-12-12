@@ -13,7 +13,7 @@ import { v_flex, h_flex, ScrollHandle, TextView, Editor } from "gpui-base";
 import { run, exec, props, theme, setShared, home, appHome } from "herdr";
 import { subState, groupSteps, toolMix, stepStatus, RUN_BREATH, nextFailed, stepTarget, groupTarget, offset, took, tokens, costLabel, own, modelName, foldMarkdown, filePreview, historyHint } from "./lib.js";
 import { codeView } from "./code-view.js";
-import { readImage, dropPictures, fitImage, imageFacts } from "./file-image.js";
+import { readImage, dropPictures, pictureSize, imageFacts, BACKDROP } from "./file-image.js";
 import { windowSize } from "./window-fit.js";
 import { holdKeyboard, DIALOG, dialogButton } from "./dialog.js";
 import { detail as readDetail, step as readStep } from "./subagents.js";
@@ -329,12 +329,13 @@ export class Detail {
       .child(body);
   }
 
-  // A picture, fitted to the file pane (the window's width less the list; its height less the rest), never enlarged.
+  // A picture, fitted to the file pane (the window's width less the list; its height less the rest), on a light backdrop
+  // (file-image.js pictureSize: a raster one never enlarged).
   picture(t, id, pic) {
     const win = windowSize(), w = Math.max(680, Math.min(1000, Math.round(win.width * 0.9))); // main.js opens it this wide
-    const fit = fitImage(pic.width, pic.height, Math.max(120, w - 2 * DIALOG.pad - 260 - 8 - 32), Math.max(120, win.height * 0.9 - 260));
+    const fit = pictureSize(pic, Math.max(120, w - 2 * DIALOG.pad - 260 - 8 - 32), Math.max(120, win.height * 0.9 - 260));
     return v_flex().id(`dt-pic-${id}`).flex_1().min_h(0).items_center().justify_center().p(16).overflow_y_scrollbar()
-      .child(image(pic.src).w(fit.width).h(fit.height).flex_none());
+      .child(div().w(fit.width).h(fit.height).flex_none().rounded(4).overflow_hidden().bg(BACKDROP).child(image(pic.src).w(fit.width).h(fit.height)));
   }
 
   files(t, d) {
