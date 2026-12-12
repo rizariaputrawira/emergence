@@ -373,7 +373,7 @@ Emergence reads your session logs on your machine. Its mods use the network for 
 conversation to its model provider.
 
 What it reads, and what it writes:
-- **Agents** reads Claude Code's and omp's session logs, and caches only file paths, short labels and counts in
+- **Agents** reads Claude Code's, omp's and pi's session logs, and caches only file paths, short labels and counts in
   Herdr's `data/agent-graph/`. A sub-agent's full transcript is read only while its details are open, and never cached.
   The list reads each agent's context from the same sessions (numbers and the model's name only).
 - **Usage** reads session logs for counts, models, timestamps and, for `git commit` and `gh pr create` calls only,

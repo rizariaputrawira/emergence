@@ -38,6 +38,7 @@ class Env:
     git_status: Callable[[str], "str | None"]  # worktree top -> `git status --porcelain -z` stdout, None on failure
     penv: Callable[[int], str] = lambda pid: ""  # pid -> `ps eww` text (its command, then its environment)
     shells: Callable[[int], list] = lambda pid: []  # a Claude session's pid -> its background shells (shells_from)
+    started: Callable[[int], "int | None"] = lambda pid: None  # pid -> when it started (ms), None if unknown
 
 
 @dataclass(frozen=True)
@@ -207,7 +208,7 @@ def blank() -> dict:
 
 # Lines worth parsing: the rest (attachments, snapshots, Claude's api-request copies) are most of a log's bytes.
 KEYS = (b'"usage"', b'"tool_use"', b'"toolCall"', b'"tool_result"', b"bashEditDiff", b'"toolResult"', b'"session"', b"session_exit",
-        b"tool_execution_start")
+        b"tool_execution_start", b"session_info", b'"modelId"')
 # Before the tail cut: usage (totals), and a call sent to the background (its shell may still be open; its call's line,
 # with usage, is read already, so the shell keeps its name).
 EARLY = (b'"usage"', b"backgroundTaskId")

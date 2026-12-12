@@ -1166,5 +1166,135 @@ class ShellScanTest(Base):
         self.assertEqual(out, [])
 
 
+# pi: its sessions are ~/.pi/agent/sessions/--<cwd, / as ->--/<time>_<id>.jsonl, written in omp's shape; pi-subagents
+# runs each sub-agent in <session without .jsonl>/<runId>/run-<n>/session.jsonl. pi names its file nowhere but its
+# argv (--session), so a live pi's session is the one in its folder written since it started, if it's alone there.
+class PiTest(Base):
+    START = NOW - 30 * MIN
+
+    def folder(self, cwd=None):
+        return os.path.join(self.home, ".pi", "agent", "sessions", "--" + (cwd or self.wt).strip("/").replace("/", "-") + "--")
+
+    def session(self, name="2026-12-12T19-30-19-916Z_01abc.jsonl", mtime=NOW, sub=True):
+        path = os.path.join(self.folder(), name)
+        hello, scout = os.path.join(self.wt, "hello.py"), os.path.join(self.home, ".pi", "agent", "sessions", "x", "context.md")
+        jsonl(path, [
+            {"type": "session", "version": 3, "id": "01abc", "cwd": self.wt},
+            {"type": "model_change", "provider": "anthropic", "modelId": "claude-opus-5-5"},
+            call(NOW - 20 * MIN, "c1", "write", {"path": "hello.py", "content": "SECRET_CONTENT"}),
+            {"type": "message", "timestamp": iso(NOW - 20 * MIN), "message": {"role": "assistant", "stopReason": "toolUse", "content": [],
+             "usage": {"totalTokens": 1000, "cost": {"total": 0.25}}}},
+            oresult(NOW - 20 * MIN, "c1", "write"),
+            call(NOW - 10 * MIN, "c2", "subagent", {"agent": "scout", "task": "SECRET_TASK", "label": "read hello.py"}),
+            {**oresult(NOW - 9 * MIN, "c2", "subagent"), "message": {**oresult(NOW - 9 * MIN, "c2", "subagent")["message"],
+             "details": {"runId": "R1", "results": [{"agent": "scout", "sessionName": "scout: read hello.py"}]}}},
+            call(NOW - 2 * MIN, "c3", "subagent", {"agent": "worker", "task": "SECRET_TASK", "label": "sleep 60 test"}),
+        ], mtime=mtime)
+        if sub:
+            root = path[:-6]
+            jsonl(os.path.join(root, "R1", "run-0", "session.jsonl"), [
+                {"type": "session", "cwd": self.wt, "parentSession": path},
+                {"type": "session_info", "name": "subagent-scout-R1-1"},
+                call(NOW - 10 * MIN, "s1", "read", {"path": hello}), oresult(NOW - 10 * MIN, "s1", "read"),
+                call(NOW - 10 * MIN, "s2", "write", {"path": scout, "content": "SECRET"}), oresult(NOW - 10 * MIN, "s2", "write"),
+                {"type": "message", "timestamp": iso(NOW - 9 * MIN), "message": {"role": "assistant", "stopReason": "stop", "content": [{"type": "text", "text": "SECRET_SAY"}]}},
+            ], mtime=NOW - 9 * MIN)
+            jsonl(os.path.join(root, "R2", "run-0", "session.jsonl"), [
+                {"type": "session", "cwd": self.wt, "parentSession": path},
+                {"type": "session_info", "name": "subagent-worker-R2-1"},
+                call(NOW - MIN, "w1", "bash", {"command": "SECRET_CMD"}),
+                {"type": "message", "timestamp": iso(NOW - MIN), "message": {"role": "assistant", "stopReason": "toolUse", "content": []}},
+            ], mtime=NOW - MIN)
+        return path
+
+    def scan(self, reqs, argv=""):
+        e = tr.Env(home=self.home, app=os.path.join(self.home, "app"), now=NOW, procs=lambda pid: [tr.Proc(pid)],
+                   git_status=lambda top: None, penv=lambda pid: argv, started=lambda pid: self.START)
+        return sa.scan(reqs, e)["agents"], e
+
+    def req(self, address="t1", pid=7, cwd=None):
+        return {"address": address, "pid": pid, "harness": "pi", "top": self.wt, "cwd": cwd or self.wt}
+
+    def test_its_session_files_cost_model_and_sub_agents(self):
+        self.session("2026-12-11T09-00-00-000Z_old.jsonl", mtime=self.START - MIN, sub=False)  # before it started: not its
+        path = self.session()
+        agents, e = self.scan([self.req()])
+        a = agents["t1"]
+        self.assertEqual(a["session"], path)
+        self.assertEqual((a["tools"], a["cost"], a["costKind"]), (3, 0.25, "recorded"))
+        self.assertEqual([x["rel"] for x in a["edited"]], ["hello.py"])
+        subs = {s["id"]: s for s in a["subagents"]}
+        self.assertEqual({k: (s["title"], s["running"]) for k, s in subs.items()},
+                         {"R1/0": ("scout: read hello.py", False), "R2/0": ("worker: sleep 60 test", True)})
+        self.assertEqual([x["rel"] for x in subs["R1/0"]["edited"]], [])  # pi-subagents' own notes under ~/.pi: not its work
+        self.assertNotIn("SECRET", json.dumps(a))
+        d = sa.detail({**self.req(), "id": "R1/0"}, e)["detail"]
+        self.assertEqual((d["title"], d["running"], d["model"]), ("scout: read hello.py", False, None))
+        self.assertEqual([s["kind"] for s in d["steps"]], ["read", "edit"])
+        self.assertTrue(sa.detail({**self.req(), "id": "R2/0"}, e)["detail"]["running"])
+        self.assertIn("error", sa.detail({**self.req(), "id": "../R1"}, e))
+
+    def test_no_session_written_since_it_started_is_none(self):
+        self.session("2026-12-11T09-00-00-000Z_old.jsonl", mtime=self.START - MIN)
+        agents, _ = self.scan([self.req()])
+        self.assertNotIn("session", agents["t1"])
+
+    def test_two_pis_in_one_folder_are_not_guessed(self):
+        self.session()
+        agents, _ = self.scan([self.req("t1", 7), self.req("t2", 8)])
+        self.assertEqual(("session" in agents["t1"], "session" in agents["t2"]), (False, False))
+        self.assertTrue(agents["t1"]["unsure"])  # not an answer that it has ended: the panel keeps what it had
+
+    def test_a_session_another_pane_had_is_never_taken(self):
+        path = self.session()  # another pi wrote it and quit: this one, idle since it started, wrote nothing
+        agents, _ = self.scan([{**self.req(), "taken": [path]}])
+        self.assertNotIn("session", agents["t1"])
+
+    def test_a_session_argument_that_names_no_file_falls_back_to_its_folder(self):
+        path = self.session()
+        agents, _ = self.scan([self.req()], argv="pi fix the --session flag HOME=/x")
+        self.assertEqual(agents["t1"]["session"], path)
+
+    def test_background_and_parallel_runs(self):
+        path = self.session(sub=False)
+        launch = lambda cid, run_id: {**oresult(NOW - 3 * MIN, cid, "subagent"), "message": {**oresult(NOW - 3 * MIN, cid, "subagent")["message"],
+                                      "details": {"mode": "single", "runId": run_id, "results": []}}}
+        jsonl(path, [
+            call(NOW - 3 * MIN, "b1", "subagent", {"agent": "worker", "task": "SECRET_TASK", "async": True}),
+            launch("b1", "R3"),  # launched in the background: its result comes now, empty
+            call(NOW - 3 * MIN, "p1", "subagent", {"tasks": [{"agent": "scout", "task": "SECRET_A", "label": "look"}, {"agent": "worker", "task": "SECRET_B"}]}),
+            {**oresult(NOW - 2 * MIN, "p1", "subagent"), "message": {**oresult(NOW - 2 * MIN, "p1", "subagent")["message"],
+             "details": {"mode": "parallel", "runId": "R4", "results": [{"index": 0, "agent": "scout", "exitCode": 0, "sessionName": "scout: SECRET_A"},
+                                                                       {"index": 1, "agent": "worker", "exitCode": 0, "sessionName": "worker: SECRET_B"}]}}},
+        ])
+        root = path[:-6]
+        busy = {"type": "message", "timestamp": iso(NOW - MIN), "message": {"role": "assistant", "stopReason": "toolUse", "content": []}}
+        jsonl(os.path.join(root, "R3", "run-0", "session.jsonl"), [{"type": "session_info", "name": "subagent-worker-R3-1"},
+                                                                  call(NOW - MIN, "x1", "bash", {"command": "SECRET_CMD"}), busy], mtime=NOW - MIN)
+        for n, agent in enumerate(["scout", "worker"]):
+            jsonl(os.path.join(root, "R4", f"run-{n}", "session.jsonl"), [{"type": "session_info", "name": f"subagent-{agent}-R4-{n + 1}"},
+                  {"type": "message", "timestamp": iso(NOW - 2 * MIN), "message": {"role": "assistant", "stopReason": "stop", "content": []}}], mtime=NOW - 2 * MIN)
+        # a workflow call nests its tasks, and may give each task its own run, its result naming each one's log
+        jsonl(path, [call(NOW - 3 * MIN, "w1", "subagent", {"workflow": "parallel", "args": {"tasks": [
+                         {"agent": "worker", "task": "SECRET", "label": "count a"}, {"agent": "worker", "task": "SECRET", "label": "count b"}]}}),
+                     {**oresult(NOW - MIN, "w1", "subagent"), "message": {**oresult(NOW - MIN, "w1", "subagent")["message"], "details": {"mode": "single", "results": [
+                         {"index": 0, "exitCode": 0, "sessionFile": os.path.join(root, "RA", "run-0", "session.jsonl")},
+                         {"index": 0, "exitCode": 0, "sessionFile": os.path.join(root, "RB", "run-0", "session.jsonl")}]}}}])  # as pi writes it
+        for run_id in ("RA", "RB"):
+            jsonl(os.path.join(root, run_id, "run-0", "session.jsonl"), [{"type": "session_info", "name": f"subagent-worker-{run_id}-1"}, busy], mtime=NOW - MIN)
+        agents, _ = self.scan([self.req()])
+        subs = {s["id"]: (s["title"], s["running"]) for s in agents["t1"]["subagents"]}
+        self.assertEqual({k: v for k, v in subs.items() if k.startswith(("RA", "RB"))},
+                         {"RA/0": ("worker: count a", False), "RB/0": ("worker: count b", False)})
+        self.assertEqual({k: v for k, v in subs.items() if k.startswith(("R3", "R4"))},
+                         {"R3/0": ("worker", True), "R4/0": ("scout: look", False), "R4/1": ("worker", False)})
+        self.assertNotIn("SECRET", json.dumps(agents))
+
+    def test_its_session_argument_is_exact(self):
+        path = self.session()
+        agents, _ = self.scan([self.req("t1", 7), self.req("t2", 8)], argv=f"pi --session {path} HOME=/x")
+        self.assertEqual(agents["t1"]["session"], path)
+
+
 if __name__ == "__main__":
     unittest.main()

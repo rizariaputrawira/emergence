@@ -338,11 +338,20 @@ stdlib, tested by `test_subagents.py`; `transcripts.py` is the reading every har
 for each, gathered in its `HARNESS`: how to scan one, find a sub-agent's transcript, parse a line, turn it into
 events, name its tools' kinds, and say a transcript is gone. A new harness is a module and its row in
 `adapters/__init__.py`, its lines' marks in `transcripts.py` `KEYS`, and its name in lib.js `READ`, which
-`fixtures/harnesses.json` holds to the adapters in both languages' tests) takes the local claude and omp agents (`{address, pid, harness, top}`) and
+`fixtures/harnesses.json` holds to the adapters in both languages' tests) takes the local claude, omp and pi agents (`{address, pid, harness, top, cwd}`) and
 prints their sub-agents and recent edits: Claude by pid → `~/.claude/sessions/<pid>.json` (with a `parkedJobId`,
 the one `"kind": "bg"` record with that `jobId` instead, if its process is running) → `~/.claude/projects/*/
 <sessionId>/subagents/agent-<id>.jsonl` + `.meta.json`; omp by tty → `~/.omp/agent/terminal-sessions/<tty>` → the
-session's `<session>/<Task>.jsonl` (nested a level down; `__*` skipped). Edited = Edit/Write paths plus the files a
+session's `<session>/<Task>.jsonl` (nested a level down; `__*` and omp's change journal skipped; finished: a
+`session_exit`, or omp 19's `<Task>.md` beside it); pi by `--session` in its argv, else the one file in
+`~/.pi/agent/sessions/--<cwd>--/` written since it started, and only while no other pi in Herdr shares the folder (never
+the newest-file guess: pi holds no session file open), nor a session another pane had (running or ended: `taken`); a
+folder two pis share answers `unsure`, which keeps the agent running rather than ending it → pi-subagents'
+`<session>/<runId>/run-<n>/session.jsonl` (id `<runId>/<n>`), titled by the parent's `subagent` call (agent: label,
+a workflow's tasks under `args`; never the task's text), finished once a result entry names its log (`sessionFile`)
+or its own last answer has come (a background launch returns at once, empty: not an end); read with omp's parser
+(pi's shape), its model from `model_change.modelId`, its notes under `~/.pi` not counted as edits. The details
+window gets the session its scan found. Edited = Edit/Write paths plus the files a
 Bash call changed (`bashEditDiff`), omp's edit/write paths; uncommitted from `git --no-optional-locks -c safe.bareRepository=explicit status --porcelain -z` (no index.lock while agents commit; the option: "A repo's committed Git folder" below). Each log
 is read from a byte offset kept in `data/agent-graph/subagents-3.json`, with its totals; a first read takes the
 whole log, skipping lines that hold nothing it counts (an agent's own transcript: only usage lines before its last

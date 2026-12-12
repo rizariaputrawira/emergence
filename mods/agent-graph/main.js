@@ -253,7 +253,7 @@ export default class AgentGraph extends View {
     if (n.shell) return this.openShell(n, (i) => this.git.get(key(i.machine, i.cwd))?.v?.top ?? null);
     if (!n.sub) return this.focusAgent(n);
     const owners = [...this.items(), ...endedItems(this.sessions, this.subs, 0)];
-    const req = detailRequest(n, owners, (i) => this.git.get(key(i.machine, i.cwd))?.v?.top ?? null);
+    const req = detailRequest(n, owners, (i) => this.git.get(key(i.machine, i.cwd))?.v?.top ?? null, this.subs ?? {});
     if (!req) return this.focusAgent(n);
     this.handoff = true; // the dialog takes the keyboard: the side panel mustn't (close's emergence.back)
     this.dismiss();

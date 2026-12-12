@@ -23,6 +23,7 @@ import re
 import subprocess
 import sys
 import time
+from collections import Counter
 
 from adapters import HARNESSES
 from adapters.claude import shell_detail as claude_shell
@@ -208,7 +209,10 @@ def scan(req, env: Env) -> dict:
     except (OSError, ValueError):
         old = {}
     cache, dirty, agents = Cache(old), Dirty(env), {}
+    folders = Counter((a.get("harness"), a.get("cwd")) for a in req if isinstance(a, dict) and a.get("pid"))
     for a in req:
+        if isinstance(a, dict) and a.get("pid") and folders[(a.get("harness"), a.get("cwd"))] > 1:
+            a = {**a, "shared": True}  # another of its harness in its folder: a session found by folder could be either's
         h = harness_of(a) if isinstance(a, dict) else None
         if not h or not a.get("address"):
             continue
@@ -268,8 +272,15 @@ def real_env() -> Env:
         out = run(["lsof", "-a", "-d", "1", "-Fpn", "-p", ",".join(map(str, kids))])[1] if kids else ""
         return shells_from(long_ps[0], out, pid)
 
+    def started(pid: int):
+        out = run(["env", "LC_ALL=C", "ps", "-o", "lstart=", "-p", str(pid)])[1].strip()
+        try:
+            return int(time.mktime(time.strptime(out, "%a %b %d %H:%M:%S %Y")) * 1000)
+        except ValueError:
+            return None
+
     return Env(home=home, app=os.environ.get("HERDR_APP_HOME") or os.path.join(home, ".config", "herdr-app"),
-               now=now, procs=procs, git_status=git_status, penv=penv, shells=shells)
+               now=now, procs=procs, git_status=git_status, penv=penv, shells=shells, started=started)
 
 
 def main(argv: list) -> None:
