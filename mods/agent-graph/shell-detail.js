@@ -6,7 +6,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, TextView } from "gpui-base";
 import { run, props, theme, setShared } from "herdr";
-import { ago } from "./lib.js";
+import { ago, shellOutputHead } from "./lib.js";
 import { holdKeyboard, DIALOG, dialogButton } from "./dialog.js";
 import { shell as readShell } from "./subagents.js";
 
@@ -14,7 +14,6 @@ const LIVE_MS = 5000;
 // A code block whose fence is longer than any run of backticks in the text, so the text can't close it (a shell's
 // output is anyone's: a page it fetched, a file it printed).
 const code = (text) => { const f = "`".repeat(Math.max(6, ...(text.match(/`+/g) ?? []).map((r) => r.length + 1))); return `${f}\n${text}\n${f}`; };
-const size = (n) => (n < 1024 ? `${n} B` : n < 1048576 ? `${Math.floor(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`);
 
 export class ShellDetail {
   constructor(cx) {
@@ -77,7 +76,7 @@ export class ShellDetail {
   // The end of its output, scrolled to its newest line.
   output(t, now) {
     const d = this.d;
-    const head = !d ? "Output" : `${d.more ? "Its last lines" : "Output"} · ${size(d.bytes)}${d.outputAt ? ` · output ${ago(d.outputAt, now)} ago` : ""}`;
+    const head = shellOutputHead(d, now);
     return v_flex().flex_1().min_h(0).gap(6)
       .child(div().flex_none().text_size(12).font_medium().text_color(t.muted).child(head))
       .child(!d ? div().text_size(12).text_color(t.dim).child("Reading…")

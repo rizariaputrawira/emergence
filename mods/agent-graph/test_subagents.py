@@ -1002,8 +1002,8 @@ class ShellDetailTest(Base):
 
     def test_one_line_longer_than_what_is_read(self):
         self.claude()
-        out = self.ask(output=b"x" * (claude.SHELL_BYTES + 5000) + b"\n")["shell"]
-        self.assertEqual((len(out["output"]), out["more"]), (claude.SHELL_BYTES - 1, True))  # its end, not "nothing yet"
+        out = self.ask(output=b"x" * (tr.SHELL_BYTES + 5000) + b"\n")["shell"]
+        self.assertEqual((len(out["output"]), out["more"]), (tr.SHELL_BYTES - 1, True))  # its end, not "nothing yet"
         out = self.ask(output=b"".join(b"%d%%\r" % (i % 100) for i in range(60000)))["shell"]  # a progress bar, no newline
         self.assertTrue(out["output"].endswith("%"), out["output"][-20:])
 
@@ -1017,7 +1017,7 @@ class ShellDetailTest(Base):
         self.assertEqual(self.ask(task="bother")["error"]["code"], "gone")  # not one of its session's open shells now
         for bad in ("../x", "", None, "a" * 40):
             self.assertEqual(self.ask(task=bad)["error"]["code"], "bad-request", bad)
-        self.assertEqual(self.ask(req={"pid": 100, "harness": "omp", "top": self.wt, "task": "bdev1"})["error"]["code"], "unsupported")
+        self.assertEqual(self.ask(req={"pid": 100, "harness": "pi", "top": self.wt, "task": "bdev1"})["error"]["code"], "unsupported")  # pi has none
         self.assertEqual(self.ask(req={"pid": 999, "harness": "claude", "top": self.wt, "task": "bdev1"})["error"]["code"], "no-session")
 
     def test_shell_flag_answers_json(self):
@@ -1361,7 +1361,7 @@ def tokens(at, total):
     return cx(at, "token_count", info={"total_token_usage": {"input_tokens": total - 10, "cached_input_tokens": 5, "output_tokens": 10, "total_tokens": total}})
 
 
-class CodexTest(Base):
+class CodexBase(Base):
     def rollout(self, tid, lines, mtime=NOW):
         path = os.path.join(self.home, ".codex", "sessions", "2026", "12", "12", f"rollout-2026-12-12T19-41-38-{tid}.jsonl")
         jsonl(path, lines, mtime=mtime)
@@ -1424,6 +1424,9 @@ class CodexTest(Base):
     def req(self, **kw):
         return {"address": "t1", "pid": 7, "harness": "codex", "top": self.wt, "cwd": self.wt, **kw}
 
+
+
+class CodexTest(CodexBase):
     def test_its_rollout_tokens_edits_and_sub_agents(self):
         path = self.session()
         a = sa.scan([self.req()], self.env())["agents"]["t1"]
@@ -1497,6 +1500,128 @@ class CodexTest(Base):
         self.assertEqual((st["input"], st["ok"], st["output"]), ("cat hello.py", True, "SECRET_OUTPUT"))
         for bad in ("../S1", "nope", "inspect_hello/../sleep_sixty"):
             self.assertIn("error", sa.detail({**self.req(), "id": bad}, e))
+
+
+def minute(at):
+    return at // 60_000 * 60_000
+
+
+class OmpShellTest(Base):
+    """omp's background services: units in its daemon's database (~/.omp/run/daemon/daemon.db) its session owns."""
+    UNIT = "77db292c-ddbf-4243-9f0b-662566cb861b"
+
+    def setUp(self):
+        super().setUp()
+        sdir = os.path.join(self.home, ".omp", "agent", "sessions", "-repo")
+        session = os.path.join(sdir, "2026-12-12T19-30-19-977Z_01a26bbc-1cc9.jsonl")
+        jsonl(session, [{"type": "session", "id": "01a26bbc-1cc9", "cwd": self.wt}])
+        ptr = os.path.join(self.home, ".omp", "agent", "terminal-sessions", "ttys009")
+        os.makedirs(os.path.dirname(ptr))
+        with open(ptr, "w") as f:
+            f.write(f"{self.wt}\n{session}\n")
+        daemon = os.path.join(self.home, ".omp", "run", "daemon")
+        os.makedirs(daemon)
+        import sqlite3
+        con = sqlite3.connect(os.path.join(daemon, "daemon.db"))
+        con.execute("create table units (id text primary key, kind text, label text, snapshot text, owner text, updated_at integer)")
+        unit = lambda uid, kind, owner, state, label="parity-ticker": con.execute("insert into units values (?,?,?,?,?,?)", (
+            uid, kind, label, json.dumps({"id": uid, "kind": kind, "state": state, "pids": [123] if state == "ready" else [],
+                                          "startedAt": NOW - 20 * MIN, "owner": owner, "label": label,
+                                          "command": "/x/omp __omp_worker_shell_process --source /x/shell.sh -- SECRET_CMD loop"}), owner, NOW))
+        unit(self.UNIT, "proc", "01a26bbc-1cc9", "ready")
+        unit("u2", "proc", "01a26bbc-1cc9", "exited")
+        unit("u3", "proc", "someone-else", "ready")
+        unit("u4", "mcp", "01a26bbc-1cc9", "ready", "mcp plaud")
+        con.commit()
+        con.close()
+        out = os.path.join(daemon, "units", self.UNIT, "output.log")
+        os.makedirs(os.path.dirname(out))
+        with open(out, "w") as f:
+            f.write("SECRET_OUT 1\nSECRET_OUT 2\n")
+        os.utime(out, ((NOW - 2 * MIN) / 1000, (NOW - 2 * MIN) / 1000))
+
+    def env(self):
+        procs = lambda pid: [tr.Proc(7, None), tr.Proc(8, "ttys009")] if pid == 7 else []
+        return env(self.home, procs)
+
+    def test_its_sessions_running_services_are_its_shells(self):
+        out = sa.scan([{"address": "t2", "pid": 7, "harness": "omp", "top": self.wt}], self.env())["agents"]["t2"]
+        self.assertEqual(out["shells"], [{"id": self.UNIT, "label": "parity-ticker", "by": None, "startedAt": NOW - 20 * MIN,
+                                          "outputAt": minute(NOW - 2 * MIN), "overran": False, "byDone": False}])
+        self.assertNotIn("SECRET", json.dumps(out))
+
+    def test_no_daemon_no_shells(self):
+        os.remove(os.path.join(self.home, ".omp", "run", "daemon", "daemon.db"))
+        out = sa.scan([{"address": "t2", "pid": 7, "harness": "omp", "top": self.wt}], self.env())["agents"]["t2"]
+        self.assertEqual(out["shells"], [])
+
+    def test_its_window_command_and_output(self):
+        ask = lambda task: sa.shell({"pid": 7, "harness": "omp", "top": self.wt, "task": task}, self.env())
+        sh = ask(self.UNIT)["shell"]
+        self.assertEqual((sh["command"], sh["output"], sh["startedAt"], sh["more"]), ("SECRET_CMD loop", "SECRET_OUT 1\nSECRET_OUT 2", NOW - 20 * MIN, False))
+        self.assertEqual(ask("u2")["error"]["code"], "gone")  # exited
+        self.assertEqual(ask("u3")["error"]["code"], "gone")  # another session's
+        self.assertEqual(ask("../x")["error"]["code"], "bad-request")
+
+
+def exec_call(at, cid, js):
+    return ri(at, "custom_tool_call", call_id=cid, name="exec", input=js)
+
+
+def exec_out(at, cid, **result):
+    return ri(at, "custom_tool_call_output", call_id=cid, output=[
+        {"type": "input_text", "text": "Script completed\nWall time 0.4 seconds\nOutput:\n"}, {"type": "input_text", "text": json.dumps(result)}])
+
+
+class CodexShellTest(CodexBase):
+    """Codex's background commands: an exec_command that yields with a session_id and no exit_code is still running,
+    until a CommandExecution record with that process_id says it ended. Codex keeps no output file: its window shows
+    the last output Codex read from it."""
+    LOOP = 'for i in $(seq 1 180); do echo SECRET_TICK $i; sleep 5; done'
+
+    def session(self):
+        path = super().session()
+        lines = [
+            exec_call(NOW - 20 * MIN, "b1", f'const r = await tools.exec_command({{cmd:{json.dumps(self.LOOP)},yield_time_ms:250}});\ntext(JSON.stringify(r));\n'),
+            exec_out(NOW - 20 * MIN, "b1", chunk_id="a", session_id=43396, output="SECRET_TICK 1\n"),
+            exec_call(NOW - 19 * MIN, "b2", 'const r = await tools.exec_command({cmd:"npm run dev",yield_time_ms:250});'),
+            exec_out(NOW - 19 * MIN, "b2", session_id=500, output="SECRET_DEV\n"),
+            cmd(NOW - 15 * MIN, "exec-b2", "npm run dev"),
+            exec_call(NOW - 3 * MIN, "p1", 'const r = await tools.write_stdin({session_id:43396,chars:"",yield_time_ms:1000});'),
+            exec_out(NOW - 3 * MIN, "p1", output="SECRET_TICK 9\n"),
+        ]
+        lines[4]["payload"]["item"]["process_id"] = "500"
+        with open(path, "a") as f:
+            f.write("".join(json.dumps(x) + "\n" for x in lines))
+        with open(self.s2, "a") as f:
+            f.write(json.dumps(exec_call(NOW - MIN, "w1", 'await tools.exec_command({cmd:"sleep 300",yield_time_ms:100});')) + "\n")
+            f.write(json.dumps(exec_out(NOW - MIN, "w1", session_id=777, output="")) + "\n")
+        os.utime(path, (NOW / 1000, NOW / 1000))
+        return path
+
+    def test_its_commands_still_running_are_its_shells(self):
+        self.session()
+        a = sa.scan([self.req()], self.env())["agents"]["t1"]
+        shells = {s["id"]: s for s in a["shells"]}
+        self.assertEqual(sorted(shells), ["43396", "777"])  # 500 ended
+        self.assertEqual(shells["43396"], {"id": "43396", "label": tr.RUN_LABEL, "by": None, "startedAt": NOW - 20 * MIN,
+                                           "outputAt": minute(NOW - 3 * MIN), "overran": False, "byDone": False})
+        self.assertEqual((shells["777"]["label"], shells["777"]["by"]), ("sleep", "Wegener: sleep sixty"))
+        self.assertNotIn("SECRET", json.dumps(a["shells"]))
+
+    def test_an_ended_codex_has_no_shells(self):
+        path = self.session()
+        a = sa.scan([{"address": "ended:x", "session": path, "harness": "codex", "top": self.wt}], self.env(lambda pid: []))["agents"]["ended:x"]
+        self.assertEqual(a["shells"], [])
+
+    def test_its_window_command_and_the_output_codex_read(self):
+        self.session()
+        ask = lambda task: sa.shell({**self.req(), "task": task}, self.env())
+        sh = ask("43396")["shell"]
+        self.assertEqual((sh["command"], sh["output"], sh["startedAt"], sh["read"]), (self.LOOP, "SECRET_TICK 9", NOW - 20 * MIN, True))
+        self.assertEqual(ask("777")["shell"]["by"], "Wegener: sleep sixty")
+        self.assertEqual(ask("500")["error"]["code"], "gone")
+        self.assertEqual(ask("x/1")["error"]["code"], "bad-request")
 
 
 if __name__ == "__main__":

@@ -3,7 +3,7 @@ import protocol from "./fixtures/detail.json"; // subagents.py --detail as test_
 import harnesses from "./fixtures/harnesses.json"; // the harnesses it has an adapter for, pinned there too
 import { buildTree, layout, prChip, prsByBranch, mrsAsPRs, parseRevParse, cleanTitle, SIZE, mix, sidebarCursor, openOnActive, filterCounts, activeNudge, graphTerminals,
   RANK, subItems, subState, ago, harnessOf, subRequests, overlaps, conflictsOf, metered, own, addUp, money, tokens, costLabel, metricLine,
-  summary, fold, foldables, isFolded, refold, worktreeOwners, worktreeNote, GONE, detailRequest, took, modelName, costNote, READ, groupSteps, toolMix, stepStatus, nextFailed, offset, stepTarget, groupTarget, historySince, filePreview, historyHint, ctxFigure, ctxDue, ctxRequests, shellItems, shellLine, shellsLine, shellRequest, shellWriting, writingShells } from "./lib.js";
+  summary, fold, foldables, isFolded, refold, worktreeOwners, worktreeNote, GONE, detailRequest, took, modelName, costNote, READ, groupSteps, toolMix, stepStatus, nextFailed, offset, stepTarget, groupTarget, historySince, filePreview, historyHint, ctxFigure, ctxDue, ctxRequests, shellItems, shellLine, shellsLine, shellRequest, SHELLS, shellOutputHead, shellWriting, writingShells } from "./lib.js";
 
 const GIT = {
   "/r/app": { top: "/r/app", common: "/r/app/.git", branch: "main" },
@@ -722,13 +722,18 @@ test("ctxRequests: each local agent the scan found a session for, by that sessio
     { address: "t2", harness: "omp", session: "/h/.omp/agent/s.jsonl", cwd: null, pid: null }]);
 });
 
-test("shellRequest: a shell row asks its agent's session for it by task id; only a local Claude agent that's running", () => {
+test("shellRequest: a shell row asks its agent's session for it by task id; only a local agent that's running, of a harness with shells", () => {
   const row = { id: "t1#~shells#b1", owner: "t1", shell: { id: "b1" } }, top = () => "/repo";
   const agent = { id: "t1", pid: 42, harness: "claude", machine: null, top: null };
   expect(shellRequest(row, [agent], top)).toEqual({ pid: 42, harness: "claude", top: "/repo", task: "b1" });
   expect(shellRequest(row, [{ ...agent, machine: "box" }], top)).toBe(null); // another machine's: not read from here
   expect(shellRequest(row, [{ ...agent, pid: null }], top)).toBe(null); // ended: its shells went with it
-  expect(shellRequest(row, [{ ...agent, harness: "omp" }], top)).toBe(null);
+  expect(shellRequest(row, [{ ...agent, harness: "omp" }], top)).toEqual({ pid: 42, harness: "omp", top: "/repo", task: "b1" }); // its services
+  expect(shellRequest(row, [{ ...agent, harness: "codex" }], top)).toEqual({ pid: 42, harness: "codex", top: "/repo", task: "b1" });
+  expect(shellRequest(row, [{ ...agent, harness: "pi" }], top)).toBe(null); // pi has no background shells
+  expect(SHELLS).toEqual(["claude", "codex", "omp"]);
+  expect([shellOutputHead(null, 0), shellOutputHead({ bytes: 2048, outputAt: 0 }, 60000), shellOutputHead({ more: true, bytes: 10, read: true, outputAt: 0 }, 120000)])
+    .toEqual(["Output", "Output · 2 KB · output 1m ago", "The last output its agent read · 10 B · read 2m ago"]); // Codex keeps no output file
   expect(shellRequest({ id: "t1", owner: "t1" }, [agent], top)).toBe(null); // not a shell
 });
 
