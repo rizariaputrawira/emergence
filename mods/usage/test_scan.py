@@ -258,7 +258,7 @@ class ScanTest(unittest.TestCase):
         r = self.by_id()
         self.assertEqual(r["ghost"]["req"], ghost["r"][0]["req"])  # pruned session kept, old counts
         saved = self.saved(path)
-        self.assertEqual(saved["v"], 8)
+        self.assertEqual(saved["v"], scan.CACHE_VERSION)
         for k, e in saved["files"].items():
             self.assertEqual(e["st"] is None, k == "/gone/ghost.jsonl", k)  # every live source was re-parsed
             for rec in e["r"]:
@@ -646,6 +646,24 @@ class CommitLogTest(unittest.TestCase):
                          [("1a2b3c4", "feat/x", True, "/wd", (T + 1) * 1000), (None, None, False, "/cwd", (T + 3) * 1000)])
         self.assertTrue(r["logComplete"])
         self.assertFalse(scan.codex_record(row, None)[0]["logComplete"])
+
+    def test_codex_code_mode_counts_its_commands_failures_and_commits(self):
+        """Codex 0.172+: every command goes through one `exec` code-mode call; what ran is its item_completed records."""
+        path = os.path.join(self.d, "cm.jsonl")
+        item = lambda sec, it: {"timestamp": iso(sec), "type": "event_msg", "payload": {"type": "item_completed", "item": it}}
+        run = lambda sec, i, cmd, code, out="": item(sec, {"type": "CommandExecution", "id": i, "command": ["/bin/zsh", "-lc", cmd],
+                                                           "cwd": "file:///wd", "status": "completed", "exit_code": code, "aggregated_output": out})
+        wrap = lambda sec, i: {"timestamp": iso(sec), "type": "response_item", "payload": {"type": "custom_tool_call", "name": "exec", "call_id": i,
+                                                                                         "input": "await tools.exec_command({cmd:\"x\"})"}}
+        jsonl(path, [wrap(T + 1, "x1"), run(T + 1, "e1", "pwd", 0),
+                     wrap(T + 2, "x2"), run(T + 2, "e2", "python3 -c 'import sys; sys.exit(3)'", 3),
+                     wrap(T + 3, "x3"), run(T + 3, "e3", "git commit -m x", 0, "[feat/x 1a2b3c4] x\n 1 file changed"),
+                     item(T + 4, {"type": "FileChange", "id": "f1", "status": "completed", "changes": {"/wd/a.md": {"type": "update"}}}),
+                     {"timestamp": iso(T + 5), "type": "response_item", "payload": {"type": "function_call", "name": "spawn_agent", "call_id": "s1", "arguments": "{}"}}])
+        r = scan.codex_record(("c9", T * 1000, (T + 9) * 1000, "cli", "gpt", None, 5, "/cwd"), path)[0]
+        self.assertEqual((r["tools"], r["toolErr"], r["commits"]), (5, 1, 1))  # 3 commands, a patch, a spawn: never the exec wrapper
+        self.assertEqual((r["tc"]["bash"], r["tc"]["edit"], r["tc"]["agent"], r["tc"]["other"]), (3, 1, 1, 0))
+        self.assertEqual([(e["sha"], e["ok"]) for e in r["commitLog"]], [("1a2b3c4", True)])
 
     def test_codex_exit_code_wins_over_its_text(self):  # S2
         out = json.dumps({"output": "hook: exited with code 1 once\n[main 1a2b3c4] x", "metadata": {"exit_code": 0}})

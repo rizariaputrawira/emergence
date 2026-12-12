@@ -26,7 +26,8 @@ from commits import Log, commit_calls
 from pin import carry, pin_cache
 import repos as repo_memory
 
-CACHE_VERSION = 8  # 5: skills per session; 6: commits from the transcript; 7: not mentions of one; 8: commit logs
+CACHE_VERSION = 9  # 5: skills per session; 6: commits from the transcript; 7: not mentions of one; 8: commit logs;
+# 9: Codex code mode's commands, failures and commits
 EFFORTS = {"off", "minimal", "low", "medium", "high", "xhigh", "max"}
 # Envelope timestamp. JSON escapes quotes inside strings, so this only matches structural keys.
 TS = re.compile(rb'"timestamp":"(\d{4}-[^"]+)"')
@@ -286,7 +287,9 @@ def parse_claude(path, sub):
 
 CODEX_KEYS = (b'"type":"token_count"', b'"type":"function_call"', b'"type":"custom_tool_call"',
               b'"type":"local_shell_call"', b'"type":"web_search_call"', b'"type":"turn_aborted"',
-              b'"type":"compacted"')
+              b'"type":"compacted"', b'"type":"item_completed"')
+CODEX_WRAPPER = "exec"  # Codex 0.172+ code mode: one call runs a script of tool calls; its item_completed records say what ran
+CODEX_SHELL = {"shell", "exec_command", "local_shell", "apply_patch"}  # without code mode, these calls are the commands themselves
 CODEX_EXIT = re.compile(r"(?:exit code:?|exited with code) (-?\d+)", re.I)
 CODEX_TOOLS = ("function_call", "custom_tool_call", "local_shell_call", "web_search_call")
 
@@ -327,7 +330,7 @@ def codex_record(row, path):
     if lines is None:
         r["logComplete"] = False  # no rollout, so no results to read
         return [r]
-    usage, r["commits"], log = None, 0, Log()
+    usage, r["commits"], log, items, shell = None, 0, Log(), 0, []
     for line in lines:
         if not any(k in line for k in CODEX_KEYS) and not log.waits(line):
             continue
@@ -342,8 +345,16 @@ def codex_record(row, path):
             if u and u != usage:  # token_count repeats between requests; a change = one request
                 r["req"] += 1
                 usage = u
+        elif pt == "item_completed" and isinstance(p.get("item"), dict):
+            items += codex_item(r, None if shell else log, p["item"], cwd, ms(o.get("timestamp")))
         elif pt in CODEX_TOOLS:
-            add_tool(r, p.get("name") or pt[:-5])  # local_shell_call -> local_shell, web_search_call -> web_search
+            name = p.get("name") or pt[:-5]  # local_shell_call -> local_shell, web_search_call -> web_search
+            if name == CODEX_WRAPPER and pt == "custom_tool_call":
+                continue
+            if name in CODEX_SHELL:
+                shell.append(name)  # counted at the end, unless item records counted the commands already
+            else:
+                add_tool(r, name)
             try:
                 args = json.loads(p.get("arguments") or "{}")
             except (TypeError, ValueError):
@@ -359,6 +370,8 @@ def codex_record(row, path):
             r["aborts"] += 1
         elif pt == "compacted":
             r["compactions"] += 1
+    for name in shell if not items else []:
+        add_tool(r, name)
     log.into(r)
     if usage:
         cached, cw = usage.get("cached_input_tokens") or 0, usage.get("cache_write_input_tokens") or 0
@@ -368,6 +381,32 @@ def codex_record(row, path):
         if model:
             r["models"] = {model: r["tok"]}
     return [r]
+
+
+def codex_item(r, log, it, cwd, t):
+    """One item_completed record: a command (its exit code, and its commits), a file change, an MCP call or a web
+    search counts as a tool call. 1 when it was a command or a file change (the work the calls' records then leave
+    out), else 0. log None: the commands' own calls were read already (no code mode), so their commits were too."""
+    ty, cid = it.get("type"), it.get("id") if isinstance(it.get("id"), str) else None
+    if ty == "CommandExecution":
+        add_tool(r, "exec_command")
+        code = it.get("exit_code")
+        r["toolErr"] += isinstance(code, int) and code != 0
+        where = it.get("cwd") if isinstance(it.get("cwd"), str) else None
+        where = where[len("file://"):] if where and where.startswith("file://") else where or cwd
+        if log is not None:
+            r["commits"] += git_commits(it.get("command"))
+            log.call(cid, it.get("command"), where, t)
+            log.result(cid, it.get("aggregated_output") if isinstance(it.get("aggregated_output"), str) else "",
+                       isinstance(code, int) and code != 0)
+        return 1
+    if ty == "FileChange":
+        add_tool(r, "apply_patch")
+        r["toolErr"] += it.get("status") == "failed"
+        return 1
+    if ty in ("McpToolCall", "WebSearch"):
+        add_tool(r, "web_search" if ty == "WebSearch" else str(it.get("tool") or "mcp"))
+    return 0
 
 
 def scan_codex(home, cache, seen):
