@@ -90,7 +90,8 @@ Every agent in one tree: repo → worktree (with its PR) → agent → sub-agent
 
 Click a sub-agent (or ↵) for **what it did**: an **Overview** (task, result, run time, tokens, model, cost, kinds of
 work), its **Steps** on a timeline (failures in red, counted on the tab; f jumps to the next; Space shows a step's command and output), and its **Files**,
-edited or read, with the selected one shown as it is now. **Go to agent** (↵) jumps to the agent that started it.
+edited or read, with the selected one shown as it is now (a PNG, JPEG, GIF, WebP or SVG as its picture). **Go to agent** (↵)
+jumps to the agent that started it.
 
 When an agent ends, its sub-agents stay under an **· ended** card for Settings' Sub-agent history (1 day, 3 days or
 1 week). Transcripts are read when you open them and never stored.

@@ -576,7 +576,12 @@ label or a command's program ("git status", never its arguments), its target (a 
 or a red "failed"; three or more of a kind in a row fold into "Run · 25 calls ▸", a failure never; Space on a call
 reads its input and the first 40 lines of its output), Files (Edited, uncommitted marked, and Read; a 260px
 list with the selected file beside it as it is now, as PR review's tree and diff (the dialog opens up to 1000px
-wide for it), read with `head` when picked, never kept: code in `shared/code-view.js`, Markdown rendered).
+wide for it), read with `head` when picked, never kept: code in `shared/code-view.js`, Markdown rendered; a PNG,
+JPEG, GIF, WebP or SVG as its picture on a light backdrop, fitted (a raster one never enlarged, an SVG up to 8×):
+`shared/file-image.js` (for any mod that shows a file, each copying to its own `data/<mod>/pictures`) checks it's a
+regular file under 20 MB, measures it (`sips`, or an SVG's own tag), and copies it to `data/agent-graph/pictures`
+under a name of its path and version, since Herdr's `image()` reads only its own folder; the window deletes its own copies when another
+file opens or it closes).
 
 ## PR threads and live updates
 
