@@ -1,16 +1,18 @@
 // Library: every agent skill on this machine (and in the focused repo), plus installed Claude Code plugins
 // and the skills they ship; searchable, readable. Palette popup (mod.open:skills) and side panel.
 // Window role (props.role === "window"): SKILL.md, references and scripts of one skill (or a plugin's files).
-import { View, div, svg } from "gpui-kit";
+import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextView, Editor, ScrollHandle } from "gpui-base";
 import { codeView } from "./code-view.js";
-import { exec, home, focused, spaces, theme, props, layout, run, openOverlay, closeOverlay, readTextFile, nextCommand, shared, setShared } from "herdr";
+import { readImage, dropPictures, pictureSize, imageFacts, BACKDROP } from "./file-image.js";
+import { exec, home, appHome, focused, spaces, theme, props, layout, run, openOverlay, closeOverlay, readTextFile, nextCommand, shared, setShared } from "herdr";
 import { holder } from "./keyboard.js";
 import { parseFrontMatter, mergeSkills, pickPlugins, rankSkills, fileKind, parseListing, resolveLink, formatSize } from "./lib.js";
 import { windowSize, centerAt, zoom } from "./window-fit.js";
 
 const ORDER = ["Agents", "Claude", "OpenCode", "Codex", "Project"];
 const MAX = 1048576; // readTextFile's limit
+const PICTURES = "data/skills/pictures"; // where its pictures are copied for Herdr to draw (file-image.js)
 const icon = (name) => svg(`mods/skills/${name}.svg`);
 const tilde = (p) => (p.startsWith(home()) ? `~${p.slice(home().length)}` : p);
 const stop = (_e, cx) => cx.stop_propagation();
@@ -339,6 +341,8 @@ export default class Skills extends View {
   // Closing (by hand, ⌘W or a replacing open) frees the shared slot this window held; closed for good (not replaced),
   // the keyboard goes back to the side panel showing (emergence.back, as every panel's window or popup does).
   async close() {
+    this.closed = true;
+    await this.dropCopies();
     if (this.dir && shared("skills.window") === this.overlay) { setShared("skills.window", null); setShared("emergence.back", Date.now()); }
   }
 
@@ -376,7 +380,15 @@ export default class Skills extends View {
     this.code?.release();
     this.code = null;
     const view = (this.view = { path, text: null, note: null });
+    await this.dropCopies();
     if (!f) return void (view.note = "This file is gone.");
+    if (kind === "image") {
+      const pic = await readImage(`${this.dir}/${path}`, exec, appHome(), PICTURES);
+      if (pic?.image?.copy) this.copies.push(pic.image.copy);
+      if (this.closed || this.view !== view) return this.dropCopies(); // closed, or another file picked meanwhile
+      if (pic.error) return void (view.note = pic.image ? `${imageFacts(pic.image)} · ${pic.error}` : pic.error);
+      return void (view.image = pic.image);
+    }
     if (kind === "asset") return void (view.note = `${formatSize(f.size)} · binary asset, not previewed.`);
     if (f.size > MAX) return void (view.note = `${formatSize(f.size)} · larger than 1 MB, not shown.`);
     let text = null;
@@ -386,6 +398,13 @@ export default class Skills extends View {
     else if (text.includes("\0")) view.note = `${formatSize(f.size)} · binary file, not previewed.`;
     else if (kind === "md") { const fm = parseFrontMatter(text); view.text = fm.body; view.meta = fm.meta; }
     else this.code = codeView(text, path);
+  }
+
+  // Deletes the pictures this window copied: only its own (another window may be showing its).
+  async dropCopies() {
+    const gone = this.copies ?? [];
+    this.copies = [];
+    await dropPictures(exec, gone);
   }
 
   // The window's right and bottom edges, as in pr-review: ax / ay is 1 when that edge moves.
@@ -428,9 +447,9 @@ export default class Skills extends View {
       strip.push(h_flex().id(`f-${f.path}`).mx(6).h(32).px(12).gap(8).items_center().rounded(6).cursor_pointer()
         .when(on, (el) => el.bg(t.selected)).when(!on, (el) => el.hover((s) => s.bg(t.hover)))
         .on_click((_e, cx) => { this.show(f.path, cx); cx.notify(); })
-        .child(icon(kind === "md" ? "doc" : kind === "asset" ? "asset" : "code").size(14).flex_none().text_color(on ? t.foreground : t.dim))
+        .child(icon(kind === "md" ? "doc" : kind === "asset" || kind === "image" ? "asset" : "code").size(14).flex_none().text_color(on ? t.foreground : t.dim))
         .child(div().flex_1().min_w(0).truncate().text_size(13).text_color(on ? t.foreground : t.muted).child(label))
-        .when(kind === "asset", (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(formatSize(f.size)))));
+        .when(kind === "asset" || kind === "image", (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(formatSize(f.size)))));
     }
 
     const v = this.view, fileInfo = files.find((f) => f.path === cur);
@@ -440,6 +459,15 @@ export default class Skills extends View {
     else if (v.note) content = v_flex().flex_1().items_center().justify_center().gap(4)
       .child(div().text_size(13).text_color(t.muted).child(v.note))
       .child(div().text_size(11).text_color(t.dim).child(cur));
+    else if (v.image) {
+      const fit = pictureSize(v.image, Math.max(120, this.W - 232 - 48), Math.max(120, this.H - 40 - 32 - 48));
+      content = v_flex().flex_1().min_w(0).min_h(0)
+        .child(h_flex().h(32).flex_none().px(16).gap(8).items_center().border_b(1).border_color(t.border)
+          .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(cur))
+          .child(div().text_size(11).text_color(t.dim).child(imageFacts(v.image))))
+        .child(v_flex().id(`sk-pic-${cur}`).flex_1().min_h(0).items_center().justify_center().p(24)
+          .child(div().w(fit.width).h(fit.height).flex_none().rounded(4).overflow_hidden().bg(BACKDROP).child(image(v.image.src).w(fit.width).h(fit.height))));
+    }
     else if (this.code) content = v_flex().flex_1().min_w(0).min_h(0)
       .child(h_flex().h(32).flex_none().px(16).gap(8).items_center().border_b(1).border_color(t.border)
         .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(cur))
