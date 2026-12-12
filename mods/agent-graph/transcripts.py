@@ -212,7 +212,7 @@ KEYS = (b'"usage"', b'"tool_use"', b'"toolCall"', b'"tool_result"', b"bashEditDi
         b"tool_execution_start", b"session_info", b'"modelId"',
         # Codex: its records (item_completed, token_count, turns) and its model's own calls and their outputs
         b'"session_meta"', b'"turn_context"', b'"item_completed"', b'"token_count"', b'"task_started"', b'"task_complete"',
-        b'"turn_aborted"', b'"function_call', b'"custom_tool_call', b'"local_shell_call')
+        b'"turn_aborted"', b'"thread_settings_applied"', b'"command_sessions"', b'"function_call', b'"custom_tool_call', b'"local_shell_call')
 # Before the tail cut: usage (totals), and a call sent to the background (its shell may still be open; its call's line,
 # with usage, is read already, so the shell keeps its name).
 EARLY = (b'"usage"', b"backgroundTaskId")

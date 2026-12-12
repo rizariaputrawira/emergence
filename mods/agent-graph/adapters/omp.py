@@ -194,7 +194,10 @@ def shell_detail(req: dict, env: Env, lines: int) -> dict:
     session = omp_session(req, env) if req.get("pid") else None
     if not session:
         return error("no-session", "Its agent's session isn't running any more.")
-    u = next((x for x in services(session, env) if x["id"] == task), None)
+    try:
+        u = next((x for x in services(session, env) if x["id"] == task), None)
+    except (sqlite3.Error, OSError) as ex:
+        return error("unreadable", f"omp's list of its services can't be read: {type(ex).__name__}")
     if not u:
         return error("gone", "This shell has ended.")
     log = os.path.join(_daemon(env), "units", task, "output.log")

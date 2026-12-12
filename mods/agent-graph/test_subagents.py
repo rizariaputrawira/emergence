@@ -1563,6 +1563,12 @@ class OmpShellTest(Base):
         self.assertEqual(ask("u3")["error"]["code"], "gone")  # another session's
         self.assertEqual(ask("../x")["error"]["code"], "bad-request")
 
+    def test_its_window_when_the_daemon_database_cant_be_read(self):
+        with open(os.path.join(self.home, ".omp", "run", "daemon", "daemon.db"), "wb") as f:
+            f.write(b"not a database" * 100)
+        r = sa.shell({"pid": 7, "harness": "omp", "top": self.wt, "task": self.UNIT}, self.env())
+        self.assertEqual(r["error"]["code"], "unreadable")  # said plainly, not an internal error
+
 
 def exec_call(at, cid, js):
     return ri(at, "custom_tool_call", call_id=cid, name="exec", input=js)
@@ -1622,6 +1628,68 @@ class CodexShellTest(CodexBase):
         self.assertEqual(ask("777")["shell"]["by"], "Wegener: sleep sixty")
         self.assertEqual(ask("500")["error"]["code"], "gone")
         self.assertEqual(ask("x/1")["error"]["code"], "bad-request")
+
+    def states(self, at, **sessions):
+        """Codex's own record of its command sessions: Running, Exited, or None once collected."""
+        return {"timestamp": iso(at), "type": "world_state", "payload": {"full": False, "state": {"command_sessions": {
+            "sessions": {sid: (None if v is None else {"status": v}) for sid, v in sessions.items()}}}}}
+
+    def add(self, path, lines):
+        with open(path, "a") as f:
+            f.write("".join(json.dumps(x) + "\n" for x in lines))
+        os.utime(path, (NOW / 1000, NOW / 1000))
+
+    def test_a_forks_copy_of_its_parents_running_command_is_not_its_shell(self):
+        path = self.session()
+        with open(self.s1) as f:  # the fork's copy of the parent's history holds the start of 43396
+            rows = [json.loads(x) for x in f]
+        copied = [exec_call(NOW - 20 * MIN, "b1", f'const r = await tools.exec_command({{cmd:{json.dumps(self.LOOP)},yield_time_ms:250}});'),
+                  exec_out(NOW - 20 * MIN, "b1", session_id=43396, output="SECRET_TICK 1\n")]
+        rows = rows[:3] + copied + rows[3:6] + [cx(NOW - 10 * MIN, "thread_settings_applied")] + rows[6:]
+        with open(self.s1, "w") as f:
+            f.write("".join(json.dumps(x) + "\n" for x in rows))
+        os.utime(self.s1, ((NOW - 9 * MIN) / 1000, (NOW - 9 * MIN) / 1000))
+        a = sa.scan([self.req()], self.env())["agents"]["t1"]
+        self.assertEqual(sorted((s["id"], s["by"] or "") for s in a["shells"]), [("43396", ""), ("777", "Wegener: sleep sixty")])
+        self.add(path, [cmd(NOW - MIN, "exec-b1", self.LOOP)])  # it ended: only the parent's rollout says so
+        with open(path) as f:
+            rows = [json.loads(x) for x in f]
+        rows[-1]["payload"]["item"]["process_id"] = "43396"
+        with open(path, "w") as f:
+            f.write("".join(json.dumps(x) + "\n" for x in rows))
+        os.utime(path, (NOW / 1000, NOW / 1000))
+        a = sa.scan([self.req()], self.env())["agents"]["t1"]
+        self.assertEqual([s["id"] for s in a["shells"]], ["777"])
+        self.assertEqual(sa.shell({**self.req(), "task": "43396"}, self.env())["error"]["code"], "gone")
+
+    def test_codexs_own_record_says_which_commands_run(self):
+        path = self.session()
+        self.add(path, [
+            self.states(NOW - 20 * MIN, **{"43396": "Running"}),
+            # a script that prints only part of the answer: its session's id isn't in it
+            exec_call(NOW - 5 * MIN, "q1", 'const r = await tools.exec_command({cmd:"npm run serve",yield_time_ms:250});\ntext(JSON.stringify({output:r.output}));'),
+            exec_out(NOW - 5 * MIN, "q1", output="SECRET_SERVE\n"),
+            self.states(NOW - 5 * MIN, **{"600": "Running"}),
+            self.states(NOW - 4 * MIN, **{"43396": "Exited"}),
+        ])
+        shells = {s["id"]: s for s in sa.scan([self.req()], self.env())["agents"]["t1"]["shells"]}
+        self.assertEqual(sorted(shells), ["600", "777"])  # 43396 exited, though nothing polled it
+        self.assertEqual((shells["600"]["label"], shells["600"]["startedAt"]), ("npm run", NOW - 5 * MIN))
+        sh = sa.shell({**self.req(), "task": "600"}, self.env())["shell"]
+        self.assertEqual((sh["command"], sh["startedAt"]), ("npm run serve", NOW - 5 * MIN))
+        self.assertEqual(sa.shell({**self.req(), "task": "43396"}, self.env())["error"]["code"], "gone")
+        self.add(path, [self.states(NOW - MIN, **{"600": None})])  # collected
+        self.assertEqual([s["id"] for s in sa.scan([self.req()], self.env())["agents"]["t1"]["shells"]], ["777"])
+
+    def test_a_poll_that_read_nothing_isnt_output(self):
+        path = self.session()
+        self.add(path, [exec_call(NOW - MIN, "p2", 'const r = await tools.write_stdin({session_id:43396,chars:"",yield_time_ms:1000});'),
+                        exec_out(NOW - MIN, "p2", output=""),
+                        {"not": "a call"}, ["call_id"], "call_id"])  # lines that aren't records
+        shells = {s["id"]: s for s in sa.scan([self.req()], self.env())["agents"]["t1"]["shells"]}
+        self.assertEqual(shells["43396"]["outputAt"], minute(NOW - 3 * MIN))
+        sh = sa.shell({**self.req(), "task": "43396"}, self.env())["shell"]
+        self.assertEqual((sh["output"], sh["outputAt"]), ("SECRET_TICK 9", minute(NOW - 3 * MIN)))
 
 
 if __name__ == "__main__":
