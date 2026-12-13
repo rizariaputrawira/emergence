@@ -168,12 +168,14 @@ export function filterCounts(items) {
 // ---- In-process sub-agents: Claude Code's Task/Agent and omp's task (subagents.py reads their logs) ----
 
 export { harnessOf } from "./harness.js"; // shared/harness.js: subagents.py's harness
-export const READ = ["claude", "omp"]; // the harnesses it has an adapter for (fixtures/harnesses.json); pi, Codex, OpenCode: not yet
+export const READ = ["claude", "omp", "pi"]; // the harnesses it has an adapter for (fixtures/harnesses.json); Codex, OpenCode: not yet
 
-// What subagents.py is asked about: this computer's claude and omp agents (remote machines: not yet), with their git top;
-// and the agents that have ended (trackSessions), by the session remembered while they ran.
+// What subagents.py is asked about: this computer's agents it reads (remote machines: not yet), with their git top and
+// folder (a pi's session is found by its folder, never one another pane had: taken); and the agents that have ended
+// (trackSessions), by the session remembered while they ran.
 export const subRequests = (items, top, sessions = {}) => [
-  ...items.filter((i) => !i.machine && i.agent && i.pid && READ.includes(i.harness)).map((i) => ({ address: i.id, pid: i.pid, harness: i.harness, top: top(i) })),
+  ...items.filter((i) => !i.machine && i.agent && i.pid && READ.includes(i.harness)).map((i) => ({ address: i.id, pid: i.pid, harness: i.harness, top: top(i), cwd: i.cwd ?? null,
+    ...(i.harness === "pi" ? { taken: Object.values(sessions).filter((e) => e.harness === "pi" && e.address !== i.id).map((e) => e.session) } : {}) })),
   ...Object.values(sessions).filter((e) => e.endedAt != null).map((e) => ({ address: `ended:${e.session}`, session: e.session, harness: e.harness, top: e.top ?? null, kind: e.kind ?? null })),
 ];
 
@@ -211,7 +213,8 @@ export function trackSessions(prev, items, scan, top, now, since) {
     if (sessions[s]) continue;
     // still running only if its agent couldn't be read this time (no answer, or an error); an answer with no session
     // means no Claude there now, though Herdr may keep its report on the terminal
-    const running = e.endedAt == null && live.has(e.address) && (!scan?.[e.address] || !!scan[e.address].error);
+    // (or unsure: another pi shares its folder, so it can't say which session is its)
+    const running = e.endedAt == null && live.has(e.address) && (!scan?.[e.address] || !!scan[e.address].error || !!scan[e.address].unsure);
     const endedAt = e.endedAt ?? (running ? null : now);
     if (endedAt != null && endedAt < since) { save = true; continue; }
     sessions[s] = { ...e, endedAt };
@@ -382,13 +385,16 @@ export const graphTerminals = (terminals, sideSlots) => terminals.filter((x) => 
 
 // ---- A sub-agent's details (the dialog a sub-agent card opens: detail.js) ----
 
-// What subagents.py --detail needs to find one sub-agent: its agent's pid and harness, the worktree top, its id.
+// What subagents.py --detail needs to find one sub-agent: its agent's pid and harness, the worktree top, its id (scan:
+// subagents.py's last answer, by agent).
 // null: not one it reads (a history card, another machine, a harness it doesn't read).
-export function detailRequest(card, items, top) {
+export function detailRequest(card, items, top, scan = {}) {
   const o = card?.sub && items.find((i) => i.id === card.owner);
   if (!o || o.machine || !READ.includes(o.harness)) return null;
   if (o.session && !o.pid) return { session: o.session, harness: o.harness, top: o.top ?? top(o), id: card.sub.id }; // an ended agent (endedItems)
-  return o.pid ? { pid: o.pid, harness: o.harness, top: top(o), id: card.sub.id } : null;
+  if (!o.pid) return null;
+  const session = o.harness === "pi" ? scan[o.id]?.session : null; // a pi: the session its scan found (found by folder: the same one)
+  return { pid: o.pid, harness: o.harness, top: top(o), cwd: o.cwd ?? null, ...(session ? { session } : {}), id: card.sub.id };
 }
 
 // A shell row's window request: its agent's session, by the shell's task id. Only a local Claude agent that's running

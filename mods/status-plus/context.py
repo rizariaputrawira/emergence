@@ -350,7 +350,9 @@ def codex_locate(req: dict, env) -> dict:
 def pi_models() -> str | None:
     """pi-ai's generated model list for the pi on PATH: the copy pi loads, its own node_modules first."""
     pi = shutil.which("pi")
-    pkg = pi and os.path.dirname(os.path.dirname(os.path.realpath(pi)))  # <package>/dist/cli.js
+    pkg = pi and os.path.dirname(os.path.realpath(pi))  # <package>/dist/cli.js, or (pi 0.7x) <package>/dist/bundle/cli.js
+    while pkg and not os.path.isfile(os.path.join(pkg, "package.json")) and os.path.dirname(pkg) != pkg:
+        pkg = os.path.dirname(pkg)
     hits = pkg and (glob.glob(os.path.join(pkg, "node_modules", "*", "pi-ai", "dist", "models.generated.js"))
                     + glob.glob(os.path.join(os.path.dirname(pkg), "pi-ai", "dist", "models.generated.js")))
     return hits[0] if hits else None
@@ -369,7 +371,20 @@ def pi_window(path, provider, model) -> int | None:
     block = re.search(rf'^ {{4}}"{re.escape(provider)}": \{{\n(.*?)^ {{4}}\}}', text, re.M | re.S)
     entry = block and re.search(rf'^ {{8}}"{re.escape(model)}": \{{\n(.*?)^ {{8}}\}}', block.group(1), re.M | re.S)
     m = entry and re.search(r"^ {12}contextWindow: (\d+),", entry.group(1), re.M)
-    return int(m.group(1)) if m else None
+    return int(m.group(1)) if m else pi_data_window(path, provider, model)
+
+
+def pi_data_window(path, provider: str, model: str) -> int | None:
+    """pi-ai 0.7x keeps each provider's models as providers/data/<provider>.json beside models.generated.js:
+    {api: {"chat:<id>": {id, type, contextWindow}}}. A chat model's window, else None."""
+    if not re.match(r"^[A-Za-z0-9_.-]+$", provider) or provider.startswith("."):
+        return None
+    data = _json(os.path.join(os.path.dirname(path), "providers", "data", provider + ".json"))
+    for group in data.values() if isinstance(data, dict) else []:
+        for m in group.values() if isinstance(group, dict) else []:
+            if isinstance(m, dict) and m.get("id") == model and m.get("type", "chat") == "chat" and isinstance(m.get("contextWindow"), int):
+                return m["contextWindow"]
+    return None
 
 
 def pi_point(home: str, cwd, window) -> tuple:
@@ -507,15 +522,20 @@ def numbers(req: dict, path, env, environ=None) -> dict:
             "window": window, "estimate": h == "claude", "source": why, "set_by": set_by}
 
 
+GIVEN_ROOTS = {"omp": (".omp", "agent"), "pi": (".pi", "agent")}  # where a session path agent-graph names must be
+
+
 def given_file(h, session, home: str):
-    """A session as agent-graph's scan names it -> its file: Claude Code's by its id, omp's by its path, only under
-    ~/.omp/agent. None for anything else."""
+    """A session as agent-graph's scan names it -> its file: Claude Code's by its id, omp's and pi's by their path,
+    only under ~/.omp/agent and ~/.pi/agent. None for anything else."""
     if not isinstance(session, str):
         return None
     if h == "claude":
         return claude_file(home, session) if SESSION_ID.match(session) else None
-    root = os.path.realpath(os.path.join(home, ".omp", "agent")) + os.sep
-    return session if h == "omp" and session.endswith(".jsonl") and os.path.realpath(session).startswith(root) else None
+    if h not in GIVEN_ROOTS:
+        return None
+    root = os.path.realpath(os.path.join(home, *GIVEN_ROOTS[h])) + os.sep
+    return session if session.endswith(".jsonl") and os.path.realpath(session).startswith(root) and os.path.isfile(session) else None
 
 
 def listed_environ(r: dict, env) -> dict:

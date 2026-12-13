@@ -274,7 +274,29 @@ test("harnessOf / subRequests: local claude and omp agents with a pid, with thei
     { id: "t3", machine: null, agent: true, pid: 12, harness: "codex", cwd: "/r/app" },
     { id: "t4", machine: null, agent: true, pid: null, harness: "omp", cwd: "/r/app" },
   ];
-  expect(subRequests(items, (i) => GIT[i.cwd]?.top ?? null)).toEqual([{ address: "t1", pid: 10, harness: "claude", top: "/r/app" }]);
+  expect(subRequests(items, (i) => GIT[i.cwd]?.top ?? null)).toEqual([{ address: "t1", pid: 10, harness: "claude", top: "/r/app", cwd: "/r/app/src" }]);
+});
+
+test("subRequests / detailRequest: a pi is asked about with its folder (its session is found there); two pis in one", () => {
+  const items = [
+    { id: "t5", machine: null, agent: true, pid: 20, harness: "pi", cwd: "/r/a" },
+    { id: "t6", machine: null, agent: true, pid: 21, harness: "pi", cwd: "/r/b" },
+    { id: "t7", machine: null, agent: true, pid: 22, harness: "pi", cwd: "/r/b" },
+  ];
+  const sessions = { "/s/old": { session: "/s/old", harness: "pi", address: "t9", endedAt: 5 }, "/s/t5": { session: "/s/t5", harness: "pi", address: "t5", endedAt: null } };
+  expect(subRequests(items, () => null, sessions).slice(0, 3).map((r) => [r.address, r.cwd, r.taken])).toEqual([
+    ["t5", "/r/a", ["/s/old"]], ["t6", "/r/b", ["/s/old", "/s/t5"]], ["t7", "/r/b", ["/s/old", "/s/t5"]]]); // never another pane's
+  const card = (owner) => ({ id: `${owner}#R1/0`, owner, sub: { id: "R1/0" }, machine: null });
+  expect(detailRequest(card("t5"), items, () => null, { t5: { session: "/s/t5" } })) // the session its scan found: the same one
+    .toEqual({ pid: 20, harness: "pi", top: null, cwd: "/r/a", session: "/s/t5", id: "R1/0" });
+  expect(detailRequest(card("t6"), items, () => null, {})).toEqual({ pid: 21, harness: "pi", top: null, cwd: "/r/b", id: "R1/0" });
+});
+
+test("trackSessions: a pi its scan is unsure of (another pi in its folder) is still running, not ended", () => {
+  const items = [{ id: "t5", machine: null, agent: true, pid: 20, harness: "pi", cwd: "/r/a" }];
+  const was = trackSessions({}, items, { t5: { session: "/s/t5" } }, () => null, 1, 0).sessions;
+  expect(trackSessions(was, items, { t5: { unsure: true } }, () => null, 2, 0).sessions["/s/t5"].endedAt).toBeNull();
+  expect(trackSessions(was, items, { t5: {} }, () => null, 2, 0).sessions["/s/t5"].endedAt).toBe(2);
 });
 
 test("overlaps: two live agents or running sub-agents with the same uncommitted file in 15 min", () => {
@@ -412,8 +434,8 @@ test("worktreeNote: where an isolated sub-agent worked, and whether that worktre
 test("detailRequest: a sub-agent card asks subagents.py about itself through its agent's pid; local Claude and omp", () => {
   const items = [{ id: "t1", pid: 42, harness: "claude", machine: null, cwd: "/r/app" }, { id: "t2", pid: 7, harness: "omp", machine: null, cwd: "/r/app" }];
   const card = (owner) => ({ id: `${owner}#a1`, owner, sub: { id: "a1" }, machine: null });
-  expect(detailRequest(card("t1"), items, () => "/r/app")).toEqual({ pid: 42, harness: "claude", top: "/r/app", id: "a1" });
-  expect(detailRequest(card("t2"), items, () => "/r/app")).toEqual({ pid: 7, harness: "omp", top: "/r/app", id: "a1" });
+  expect(detailRequest(card("t1"), items, () => "/r/app")).toEqual({ pid: 42, harness: "claude", top: "/r/app", cwd: "/r/app", id: "a1" });
+  expect(detailRequest(card("t2"), items, () => "/r/app")).toEqual({ pid: 7, harness: "omp", top: "/r/app", cwd: "/r/app", id: "a1" });
   expect(detailRequest({ id: "t1#~earlier", owner: "t1", history: 3 }, items, () => null)).toBeNull();
   expect(detailRequest(card("gone"), items, () => null)).toBeNull();
 });
@@ -603,7 +625,7 @@ test("a terminal that shows a background session, then its own again: each keeps
     const open = subItems(all, scan, since).filter((s) => s.sub).map((s) => detailRequest(s, all, top));
     return { open, cost: metered(all, scan).reduce((sum, i) => sum + (i.m?.cost ?? 0), 0) };
   };
-  const live = (id) => ({ pid: 5, harness: "claude", top: "/r", id }), ended = (session, id) => ({ session, harness: "claude", top: "/r", id });
+  const live = (id) => ({ pid: 5, harness: "claude", top: "/r", cwd: "/r", id }), ended = (session, id) => ({ session, harness: "claude", top: "/r", id });
   const own = trackSessions({}, items, { t1: A }, top, now, since).sessions;
   const shown = trackSessions(own, items, { t1: B }, top, now + 1, since);
   expect([shown.save, shown.sessions.SA.endedAt, shown.sessions.SB.endedAt]).toEqual([true, now + 1, null]);

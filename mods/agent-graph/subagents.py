@@ -23,12 +23,13 @@ import re
 import subprocess
 import sys
 import time
+from collections import Counter
 
 from adapters import HARNESSES
 from adapters.claude import shell_detail as claude_shell
 from transcripts import (
     RUN_LABEL, STALE, V, blank, Cache, Dirty, edited, Env, error, first_line, Harness, load, metrics, ms,
-    mtime_ms, procs_from, shell_candidates, shells_from, bash_target,
+    lstart_ms, mtime_ms, procs_from, shell_candidates, shells_from, bash_target,
 )
 
 CACHE = "subagents-3.json"  # -3: entries carry background task ids (shells); -2: metrics; the first version's had none
@@ -156,7 +157,13 @@ def detail(req, env: Env) -> dict:
     mt, st = mtime_ms(log), blank()
     task = result = handback = model = first = last = None
     steps, calls, reads = [], {}, {}
+    begins, own = meta.get("begins"), "begins" not in meta  # a log that opens with a copy of its parent's history
     for o in _lines(log):
+        if not own:
+            own = begins(o)
+            if not own:  # the copy: only its model counts
+                model = next((e[1] for e in h.events(o) if e[0] == "model" and e[1]), model)
+                continue
         at = ms(o.get("timestamp"), mt)
         h.parse(o, st, at)
         evs = h.events(o)
@@ -208,7 +215,10 @@ def scan(req, env: Env) -> dict:
     except (OSError, ValueError):
         old = {}
     cache, dirty, agents = Cache(old), Dirty(env), {}
+    folders = Counter((a.get("harness"), a.get("cwd")) for a in req if isinstance(a, dict) and a.get("pid"))
     for a in req:
+        if isinstance(a, dict) and a.get("pid") and folders[(a.get("harness"), a.get("cwd"))] > 1:
+            a = {**a, "shared": True}  # another of its harness in its folder: a session found by folder could be either's
         h = harness_of(a) if isinstance(a, dict) else None
         if not h or not a.get("address"):
             continue
@@ -268,8 +278,11 @@ def real_env() -> Env:
         out = run(["lsof", "-a", "-d", "1", "-Fpn", "-p", ",".join(map(str, kids))])[1] if kids else ""
         return shells_from(long_ps[0], out, pid)
 
+    def started(pid: int):
+        return lstart_ms(run(["env", "LC_ALL=C", "ps", "-o", "lstart=", "-p", str(pid)])[1])
+
     return Env(home=home, app=os.environ.get("HERDR_APP_HOME") or os.path.join(home, ".config", "herdr-app"),
-               now=now, procs=procs, git_status=git_status, penv=penv, shells=shells)
+               now=now, procs=procs, git_status=git_status, penv=penv, shells=shells, started=started)
 
 
 def main(argv: list) -> None:

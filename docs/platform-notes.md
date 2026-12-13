@@ -4,6 +4,15 @@ Herdr's manual is `~/.config/herdr-app/AGENTS.md`; types are `herdr.d.ts` and `g
 These are Herdr behaviours we hit that the manual gets wrong or leaves out. They're from 0.1.15, except for the list below. Each was seen live, unless it says otherwise.
 These notes are from Herdr 0.1.18: that a hidden column counts as not shown; what `layout.hide` does; commands after `layout.show`; `min` in `layout()`; hiding the section that has the keyboard; an `Input`'s `focus` event in the sidebar; whether a tooltip that's showing takes new text; missed `on_hover` departures and `HoverCard`; `Popup` and `openOverlay` cards; covered windows; `viewport_size()` outside a draw; `overlay.close` on a mod's own window; toasts in `herdr-app status`; `exec`'s `timeout`; and an error in a repeating timer.
 
+## Every harness, every feature
+
+Anything that reads or shows what agents do (cards, sub-agents, steps, shells, files, cost, context) is built for
+Claude Code, Codex, pi and omp together, never for Claude Code first. Each harness has its own reader
+(`mods/agent-graph/adapters/`, status-plus `context.py`); a feature isn't done until all four answer it, or until the
+UI says plainly that a harness has no such thing (pi has no background shells). Check it live with all four: the same
+small task in each, in throwaway repos, and a picture of the panel. What each one writes, and the traps, are in
+`implementation-notes.md` (the sub-agent reader).
+
 ## Sizes and zoom
 
 - `on_size_change` reports real px (zoom applied), not the logical px the manual says: divide by `settings().zoom`.

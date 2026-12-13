@@ -360,6 +360,19 @@ class PiTest(unittest.TestCase):
                {"type": "message", "message": {"role": "toolResult", "content": SECRET}}])
         self.assertEqual(context.scan(f, "pi"), (71347, ["openai-codex", "gpt-5.5"], None))
 
+    def test_window_from_pi_ais_per_provider_data(self):
+        # pi-ai 0.7x: models.generated.js imports each provider's list, kept as providers/data/<provider>.json
+        data = os.path.join(self.home, "providers", "data", "anthropic.json")
+        os.makedirs(os.path.dirname(data))
+        with open(self.models, "w") as f:
+            f.write('import { ANTHROPIC_MODELS } from "./providers/anthropic.models.js";\nexport const MODELS = {\n    "anthropic": ANTHROPIC_MODELS,\n};\n')
+        write_json = lambda d: open(data, "w").write(json.dumps(d))
+        write_json({"anthropic-messages": {"chat:claude-opus-5-5": {"id": "claude-opus-5-5", "type": "chat", "contextWindow": 1000000},
+                                           "image:claude-opus-5-5": {"id": "claude-opus-5-5", "type": "image", "contextWindow": 5}}})
+        self.assertEqual(context.pi_window(self.models, "anthropic", "claude-opus-5-5"), 1000000)
+        self.assertIsNone(context.pi_window(self.models, "anthropic", "claude-opus-4-1"))
+        self.assertIsNone(context.pi_window(self.models, "../anthropic", "claude-opus-5-5"))  # a provider is a file name, no more
+
     def test_window_from_the_providers_block_of_pis_model_list(self):
         self.assertEqual(context.pi_window(self.models, "openai-codex", "gpt-5.5"), 272000)
         self.assertIsNone(context.pi_window(self.models, "openai-codex", "gpt-5.4"))  # no window: never the next model's
@@ -463,6 +476,25 @@ class ReadTest(unittest.TestCase):
         self.assertEqual(json.loads(r.stdout), {"harness": "claude", "error": "no ~/.claude/sessions/<pid>.json under this pane"})
 
 
+class PiModelsTest(unittest.TestCase):
+    """Where pi-ai's model list is, from the pi on PATH: pi's own node_modules, beside it, from dist/cli.js or (pi 0.7x)
+    dist/bundle/cli.js."""
+    def test_found_from_either_entry_point(self):
+        for entry in (("dist", "cli.js"), ("dist", "bundle", "cli.js")):
+            with self.subTest(entry=entry):
+                root = os.path.realpath(tempfile.mkdtemp())
+                pkg = os.path.join(root, "@earendil-works", "pi-coding-agent")
+                cli = os.path.join(pkg, *entry)
+                models = os.path.join(pkg, "node_modules", "@earendil-works", "pi-ai", "dist", "models.generated.js")
+                for f in (cli, models):
+                    os.makedirs(os.path.dirname(f), exist_ok=True)
+                    open(f, "w").close()
+                with open(os.path.join(pkg, "package.json"), "w") as f:
+                    f.write("{}")
+                with unittest.mock.patch.object(context.shutil, "which", return_value=cli):
+                    self.assertEqual(context.pi_models(), models)
+
+
 class BatchTest(unittest.TestCase):
     """The Agents list's: every agent at once, by the session agent-graph's scan found."""
     def setUp(self):
@@ -493,6 +525,15 @@ class BatchTest(unittest.TestCase):
         other = {**req, "pid": 300, "session": "not-this-pane"}
         jl(os.path.join(self.home, ".claude", "projects", "p", "not-this-pane.jsonl"), [claude_turn(1000)])
         self.assertNotEqual(context.batch([other], env)["t1"]["set_by"], context.ENV_KEY)  # that pid's Claude shows another session
+
+    def test_pi_by_its_file_as_agent_graph_found_it(self):
+        pi = os.path.join(self.home, ".pi", "agent", "sessions", "--r--", "2026-12-12T19-30-19-916Z_01a.jsonl")
+        jl(pi, [pi_turn(71347)])
+        out = context.batch([{"address": "t3", "harness": "pi", "session": pi, "cwd": None}], self.env)
+        self.assertEqual((out["t3"]["harness"], out["t3"]["used"]), ("pi", 71347))
+        outside = os.path.join(self.home, "elsewhere.jsonl")
+        jl(outside, [pi_turn(1)])
+        self.assertEqual(context.batch([{"address": "t3", "harness": "pi", "session": outside}], self.env), {})  # only under ~/.pi/agent
 
     def test_a_session_that_isnt_a_file_here_gives_nothing(self):
         outside = os.path.join(self.home, "elsewhere.jsonl")
