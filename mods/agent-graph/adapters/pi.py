@@ -52,7 +52,7 @@ def pi_session(a: dict, env: Env) -> str | None:
     s = _session_arg(env.penv(pid).split("\n")[0])
     if s:
         path = s if os.path.isabs(s) else os.path.join(cwd, s)
-        hits = [path] if path.endswith(".jsonl") and os.path.isfile(path) else glob.glob(os.path.join(folder(env, cwd), f"*_{glob.escape(s)}*.jsonl"))
+        hits = [path] if path.endswith(".jsonl") and os.path.isfile(path) else glob.glob(os.path.join(glob.escape(folder(env, cwd)), f"*_{glob.escape(s)}*.jsonl"))
         hits = [h for h in hits if os.path.realpath(h).startswith(root)]
         if len(hits) == 1:
             return hits[0]
@@ -113,12 +113,16 @@ def parse_pi(o: dict, st: dict, at: int) -> None:
                 st.setdefault("over", {})[key] = True
 
 
+def _run_of(log: str):
+    """.../<runId>/run-<n>/session.jsonl -> (runId, n); anything else, None."""
+    run, rid = os.path.basename(os.path.dirname(log)), os.path.basename(os.path.dirname(os.path.dirname(log)))
+    return (rid, int(run[4:])) if RUN.match(rid) and re.match(r"^run-\d+$", run) else None
+
+
 def _key(log, run_id, index: int) -> str | None:
     """A result entry's sub-agent id: from its log's path (.../<runId>/run-<n>/session.jsonl), else runId/index."""
-    if isinstance(log, str) and log.endswith("/session.jsonl"):
-        run, rid = os.path.basename(os.path.dirname(log)), os.path.basename(os.path.dirname(os.path.dirname(log)))
-        if RUN.match(rid) and re.match(r"^run-\d+$", run):
-            return f"{rid}/{int(run[4:])}"
+    if isinstance(log, str) and log.endswith("/session.jsonl") and _run_of(log):
+        return "%s/%d" % _run_of(log)
     if isinstance(log, str) and log.endswith(".jsonl") and os.path.basename(os.path.dirname(os.path.dirname(log))) == "forks":
         rid, files = os.path.basename(os.path.dirname(log)), _forks(os.path.dirname(log))
         if RUN.match(rid) and log in files:
@@ -148,9 +152,8 @@ def _runs(session: str) -> list:
     and a forked one's <session>/forks/<runId>/<file>.jsonl (its index: its place among that run's files)."""
     out = []
     for log in sorted(glob.glob(os.path.join(glob.escape(session[:-6]), "*", "run-*", "session.jsonl"))):
-        run_id, run = os.path.basename(os.path.dirname(os.path.dirname(log))), os.path.basename(os.path.dirname(log))
-        if RUN.match(run_id) and re.match(r"^run-\d+$", run):
-            out.append((f"{run_id}/{int(run[4:])}", run_id, int(run[4:]), log, False))
+        if r := _run_of(log):
+            out.append((f"{r[0]}/{r[1]}", r[0], r[1], log, False))
     for run_dir in sorted(glob.glob(os.path.join(glob.escape(session[:-6]), "forks", "*", ""))):
         run_id = os.path.basename(os.path.dirname(run_dir))
         if RUN.match(run_id):

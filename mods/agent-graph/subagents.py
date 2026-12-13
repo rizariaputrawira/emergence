@@ -29,7 +29,7 @@ from adapters import HARNESSES
 from adapters.claude import shell_detail as claude_shell
 from transcripts import (
     RUN_LABEL, STALE, V, blank, Cache, Dirty, edited, Env, error, first_line, Harness, load, metrics, ms,
-    mtime_ms, procs_from, shell_candidates, shells_from, bash_target,
+    lstart_ms, mtime_ms, procs_from, shell_candidates, shells_from, bash_target,
 )
 
 CACHE = "subagents-3.json"  # -3: entries carry background task ids (shells); -2: metrics; the first version's had none
@@ -279,11 +279,7 @@ def real_env() -> Env:
         return shells_from(long_ps[0], out, pid)
 
     def started(pid: int):
-        out = run(["env", "LC_ALL=C", "ps", "-o", "lstart=", "-p", str(pid)])[1].strip()
-        try:
-            return int(time.mktime(time.strptime(out, "%a %b %d %H:%M:%S %Y")) * 1000)
-        except ValueError:
-            return None
+        return lstart_ms(run(["env", "LC_ALL=C", "ps", "-o", "lstart=", "-p", str(pid)])[1])
 
     return Env(home=home, app=os.environ.get("HERDR_APP_HOME") or os.path.join(home, ".config", "herdr-app"),
                now=now, procs=procs, git_status=git_status, penv=penv, shells=shells, started=started)

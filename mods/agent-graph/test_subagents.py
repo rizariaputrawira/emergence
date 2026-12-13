@@ -1314,6 +1314,13 @@ class PiTest(Base):
                          {"R3/0": ("worker", True), "R4/0": ("scout: look", False), "R4/1": ("worker", False)})
         self.assertNotIn("SECRET", json.dumps(agents))
 
+    def test_a_session_id_in_a_folder_with_glob_characters(self):
+        self.wt = os.path.join(self.home, "w[1]")  # a folder named like a glob pattern
+        os.makedirs(self.wt)
+        path = self.session()
+        agents, _ = self.scan([self.req("t1", 7), self.req("t2", 8)], argv="pi --session 01abc HOME=/x")  # two pis: no newest-file guess
+        self.assertEqual(agents["t1"]["session"], path)
+
     def test_its_session_argument_is_exact(self):
         path = self.session()
         agents, _ = self.scan([self.req("t1", 7), self.req("t2", 8)], argv=f"pi --session {path} HOME=/x")
