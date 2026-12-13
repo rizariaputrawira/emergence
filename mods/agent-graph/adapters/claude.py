@@ -10,7 +10,7 @@ import sys
 from functools import partial
 
 from transcripts import (
-    RECENT, RUN_LABEL, STALE, _abs, bash_target, Dirty, edited, Env, error, first_line, Harness, load, metrics, mtime_ms, _parts,
+    output_at, output_tail, RECENT, RUN_LABEL, STALE, _abs, bash_target, Dirty, edited, Env, error, first_line, Harness, load, metrics, mtime_ms, _parts,
     _pend, PENDING, read, subagent, _text,
 )
 
@@ -156,16 +156,6 @@ def _background(st: dict, o: dict, label) -> None:
         bg.pop(next(iter(bg)))
 
 
-def output_at(path: str) -> int | None:
-    """When a shell last wrote: its output file's mtime, to the minute (a shell writing all the time would otherwise change
-    the scan's answer, and redraw the panel, every run), None while it's empty or gone."""
-    try:
-        st = os.stat(path)
-    except OSError:
-        return None
-    return int(st.st_mtime) // 60 * 60_000 if st.st_size > 0 else None  # to the minute: what the row shows
-
-
 def open_shells(live: list, named: dict, now: int) -> list:
     """The session's shells (Env.shells), each named by the transcript line that sent it to the background (named: task
     id -> {label, overran, by, byDone}). A shell no line names counts only once it's UNNAMED old: younger, it may be
@@ -179,29 +169,6 @@ def open_shells(live: list, named: dict, now: int) -> list:
                     "startedAt": s.started, "outputAt": output_at(s.out), "overran": bool(n and n["overran"]),
                     "byDone": bool(n and n["byDone"])})
     return out
-
-
-SHELL_BYTES = 64 << 10  # an opened shell's output: read from this far before its end
-CONTROL = re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b\[[0-?]*[ -/]*[@-~]|\x1b[@-_]|[\x00-\x08\x0b-\x1f\x7f]")
-
-
-def output_tail(path: str, lines: int) -> tuple:
-    """(text, more, bytes): the last `lines` lines of a shell's output as plain text: colours, titles and other terminal
-    codes dropped, a line redrawn with \\r (a progress bar) as it was last drawn. more: earlier output isn't shown."""
-    try:
-        size = os.path.getsize(path)
-        with open(path, "rb") as f:
-            f.seek(max(0, size - SHELL_BYTES))
-            raw = f.read(SHELL_BYTES)
-    except OSError:
-        return "", False, 0
-    rows = raw.decode("utf-8", errors="replace").split("\n")
-    if rows and rows[-1] == "":
-        rows = rows[:-1]
-    if size > SHELL_BYTES and len(rows) > 1:
-        rows = rows[1:]  # the first is cut (one line longer than what's read keeps its end)
-    rows = [next((x for x in reversed([CONTROL.sub("", p) for p in r.split("\r")]) if x), "") for r in rows]
-    return "\n".join(rows[-lines:]), size > SHELL_BYTES or len(rows) > lines, size
 
 
 def background_call(log: str, task: str) -> dict | None:
@@ -406,4 +373,5 @@ def locate(req: dict, sid: str, env: Env) -> dict:
 
 KINDS = {"read": "read", "edit": "edit", "multiedit": "edit", "write": "edit", "notebookedit": "edit", "bash": "run",
          "grep": "search", "glob": "search", "ls": "search", "task": "agent", "agent": "agent"}
-HARNESS = Harness(scan, locate, parse_claude, claude_events, "Its transcript is gone: Claude Code keeps them about 30 days.", KINDS)
+HARNESS = Harness(scan, locate, parse_claude, claude_events, "Its transcript is gone: Claude Code keeps them about 30 days.", KINDS,
+                  shell_detail)

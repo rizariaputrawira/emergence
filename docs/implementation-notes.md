@@ -360,7 +360,14 @@ finished: the parent's `completed` record or its own `task_complete`). What it d
 records (CommandExecution, FileChange, a sub-agent started), its tokens from the last `token_count` (the thread's
 totals), its edits from FileChange (files a shell command writes aren't recorded). A fork's copied history has no
 `item_completed` records, and a turn starting or ending clears the calls in flight, so the copy counts for nothing.
-Codex records no cost, and encrypts the task it gives a sub-agent: its details show no task. Edited = Edit/Write paths plus the files a
+Codex records no cost, and encrypts the task it gives a sub-agent: its details show no task.
+Background shells (`shells` in a live agent's answer; `--shell` opens one through its harness's `Harness.shell`):
+Claude Code's are its Bash calls' snapshot shells writing `tasks/<id>.output`; omp's are the `proc` units its daemon
+keeps in `~/.omp/run/daemon/daemon.db` (read-only), owned by the session's id (its file name after the time) and not
+exited, their output in `units/<id>/output.log`, their label omp's own; Codex's are exec sessions: a call whose answer
+names a `session_id` and no exit is running until a CommandExecution with that `process_id` says it ended (the
+rollout keeps only labels and times; its window reads the command and the last output Codex read from the rollout,
+since Codex keeps no output file). pi has no background shells. Edited = Edit/Write paths plus the files a
 Bash call changed (`bashEditDiff`), omp's edit/write paths; uncommitted from `git --no-optional-locks -c safe.bareRepository=explicit status --porcelain -z` (no index.lock while agents commit; the option: "A repo's committed Git folder" below). Each log
 is read from a byte offset kept in `data/agent-graph/subagents-3.json`, with its totals; a first read takes the
 whole log, skipping lines that hold nothing it counts (an agent's own transcript: only usage lines before its last

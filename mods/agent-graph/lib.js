@@ -399,10 +399,16 @@ export function detailRequest(card, items, top, scan = {}) {
 
 // A shell row's window request: its agent's session, by the shell's task id. Only a local Claude agent that's running
 // (subagents.py --shell reads the shells open under its process now).
+export const SHELLS = ["claude", "codex", "omp"]; // harnesses with background shells: Claude's Bash calls, omp's services, Codex's exec sessions (pi has none)
 export function shellRequest(card, items, top) {
   const o = card?.shell && items.find((i) => i.id === card.owner);
-  return o && !o.machine && o.harness === "claude" && o.pid ? { pid: o.pid, harness: "claude", top: top(o), task: card.shell.id } : null;
+  return o && !o.machine && SHELLS.includes(o.harness) && o.pid ? { pid: o.pid, harness: o.harness, top: top(o), task: card.shell.id } : null;
 }
+
+// Its window's output heading. read: the output is what its agent last read of it (Codex keeps no output file).
+export const shellSize = (n) => (n < 1024 ? `${n} B` : n < 1048576 ? `${Math.floor(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`);
+export const shellOutputHead = (d, now) => !d ? "Output"
+  : `${d.read ? "The last output its agent read" : d.more ? "Its last lines" : "Output"} · ${shellSize(d.bytes)}${d.outputAt != null ? ` · ${d.read ? "read" : "output"} ${ago(d.outputAt, now)} ago` : ""}`;
 
 // "45s", "6m 26s", "1h 13m".
 export function took(ms) {

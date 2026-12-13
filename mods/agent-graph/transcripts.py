@@ -212,7 +212,7 @@ KEYS = (b'"usage"', b'"tool_use"', b'"toolCall"', b'"tool_result"', b"bashEditDi
         b"tool_execution_start", b"session_info", b'"modelId"',
         # Codex: its records (item_completed, token_count, turns) and its model's own calls and their outputs
         b'"session_meta"', b'"turn_context"', b'"item_completed"', b'"token_count"', b'"task_started"', b'"task_complete"',
-        b'"turn_aborted"', b'"function_call', b'"custom_tool_call', b'"local_shell_call')
+        b'"turn_aborted"', b'"thread_settings_applied"', b'"command_sessions"', b'"function_call', b'"custom_tool_call', b'"local_shell_call')
 # Before the tail cut: usage (totals), and a call sent to the background (its shell may still be open; its call's line,
 # with usage, is read already, so the shell keeps its name).
 EARLY = (b'"usage"', b"backgroundTaskId")
@@ -252,6 +252,39 @@ def read(path: str, cache: Cache, parse, mtime: int, tail: bool = False, final: 
         st = {**st, "n": {**st["n"], "msgs": {}, "calls": {}}}
     cache[path] = {"off": e["off"] + end, "st": st}
     return st
+
+
+def output_at(path: str) -> int | None:
+    """When a shell last wrote: its output file's mtime, to the minute (a shell writing all the time would otherwise change
+    the scan's answer, and redraw the panel, every run), None while it's empty or gone."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return int(st.st_mtime) // 60 * 60_000 if st.st_size > 0 else None  # to the minute: what the row shows
+
+
+SHELL_BYTES = 64 << 10  # an opened shell's output: read from this far before its end
+CONTROL = re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b\[[0-?]*[ -/]*[@-~]|\x1b[@-_]|[\x00-\x08\x0b-\x1f\x7f]")
+
+
+def output_tail(path: str, lines: int) -> tuple:
+    """(text, more, bytes): the last `lines` lines of a shell's output as plain text: colours, titles and other terminal
+    codes dropped, a line redrawn with \\r (a progress bar) as it was last drawn. more: earlier output isn't shown."""
+    try:
+        size = os.path.getsize(path)
+        with open(path, "rb") as f:
+            f.seek(max(0, size - SHELL_BYTES))
+            raw = f.read(SHELL_BYTES)
+    except OSError:
+        return "", False, 0
+    rows = raw.decode("utf-8", errors="replace").split("\n")
+    if rows and rows[-1] == "":
+        rows = rows[:-1]
+    if size > SHELL_BYTES and len(rows) > 1:
+        rows = rows[1:]  # the first is cut (one line longer than what's read keeps its end)
+    rows = [next((x for x in reversed([CONTROL.sub("", p) for p in r.split("\r")]) if x), "") for r in rows]
+    return "\n".join(rows[-lines:]), size > SHELL_BYTES or len(rows) > lines, size
 
 
 def porcelain(out: str) -> list:
@@ -320,6 +353,7 @@ class Harness(NamedTuple):
     events: Callable  # (line) -> its events
     gone: str  # what to say when a sub-agent's transcript is gone
     kinds: dict  # its tools' names, lower-cased -> read | edit | run | search | web | agent
+    shell: "Callable | None" = None  # (req, env, lines) -> one open background shell, for its window; None: it has none
 
     def kind(self, tool: str) -> str:
         """What a call of this tool does; one it doesn't list is web if it's named so, else other. Whatever its case:

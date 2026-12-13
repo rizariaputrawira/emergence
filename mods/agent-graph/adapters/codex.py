@@ -11,13 +11,26 @@ import re
 import shlex
 import sys
 
-from transcripts import RECENT, RUN_LABEL, STALE, _abs, Cache, Dirty, edited, Env, error, Harness, metrics, mtime_ms, _pend, read, subagent
+from transcripts import (
+    bash_target, ms, RECENT, RUN_LABEL, STALE, _abs, Cache, Dirty, edited, Env, error, Harness, metrics, mtime_ms, _pend, read,
+    subagent,
+)
 
 FIRST = 4 << 20  # a rollout's first line, its session_meta, carries Codex's instructions: tens of KB
 TOOLS = {"CommandExecution", "FileChange", "McpToolCall", "WebSearch", "ImageGeneration"}  # items that are its work
 LABELS = {"exec": RUN_LABEL, "exec_command": RUN_LABEL, "shell": RUN_LABEL, "local_shell": RUN_LABEL,
           "spawn_agent": "Starting a sub-agent", "wait_agent": "Waiting for a sub-agent", "wait": "Waiting for a sub-agent",
           "apply_patch": "Editing files"}
+BACKGROUND = 50  # background commands (and the calls that may start one) remembered per rollout
+SESSION = re.compile(r"^\d{1,12}$")  # Codex's exec session number: a shell's id
+# the lines a shell's window reads: calls, their answers, commands' ends, Codex's session states, and where a fork's
+# copy of its parent's history starts and ends
+HISTORY = (b'"call_id"', b'"process_id"', b'"command_sessions"', b'"session_meta"', b'"thread_settings_applied"', b'"turn_aborted"',
+           b'"task_started"')
+CMD = re.compile(r"""\bcmd\s*:\s*("(?:[^"\\]|\\.)*")""")  # code mode: tools.exec_command({cmd:"…", …})
+SESSION_ARG = re.compile(r"\bsession_id\s*:\s*(\d{1,12})")  # code mode: tools.write_stdin({session_id:N, …})
+RUNNING = re.compile(r"Process running with session ID (\d{1,12})")  # its plain-text answer, without code mode
+KEYWORDS = {"for", "while", "until", "if", "case", "select", "{", "(", "[[", "function"}  # a loop names no program
 THREAD = re.compile(r"^[A-Za-z0-9-]{1,64}$")  # a thread id (a UUID): the end of its rollout's name, never a glob or path
 
 
@@ -46,11 +59,129 @@ def _name(agent_path) -> str:
     return agent_path[len("/root/"):] if isinstance(agent_path, str) and agent_path.startswith("/root/") else ""
 
 
+def exec_call(p: dict) -> dict | None:
+    """A call that may start or poll a background command: {cmd, sid} (sid: the session it polls), else None."""
+    name, raw = str(p.get("name") or ""), p.get("input") if isinstance(p.get("input"), str) else p.get("arguments")
+    if not isinstance(raw, str):
+        return None
+    if name in ("exec_command", "write_stdin"):  # without code mode: JSON arguments
+        try:
+            args = json.loads(raw)
+        except ValueError:
+            return None
+        args = args if isinstance(args, dict) else {}
+        sid = args.get("session_id")
+        return {"cmd": args.get("cmd") if isinstance(args.get("cmd"), str) else None, "sid": str(sid) if isinstance(sid, int) else None}
+    if name != "exec" or not ("exec_command" in raw or "write_stdin" in raw):
+        return None
+    m, s = CMD.search(raw), SESSION_ARG.search(raw)
+    try:
+        cmd = json.loads(m.group(1)) if m and "exec_command" in raw else None
+    except ValueError:
+        cmd = None
+    return {"cmd": cmd if isinstance(cmd, str) else None, "sid": s.group(1) if s and "write_stdin" in raw else None}
+
+
+def exec_result(out) -> tuple:
+    """(session, exited, output) of a call's answer: the exec session it names, whether it says the command exited, and
+    the output in it."""
+    texts = [out] if isinstance(out, str) else [x.get("text") for x in (out if isinstance(out, list) else []) if isinstance(x, dict) and isinstance(x.get("text"), str)]
+    sid, exited, output = None, False, None
+    for t in texts:
+        try:
+            o = json.loads(t)
+        except ValueError:
+            o = None
+        if isinstance(o, dict):
+            sid = str(o["session_id"]) if isinstance(o.get("session_id"), int) else sid
+            exited = exited or "exit_code" in o
+            output = o.get("output") if isinstance(o.get("output"), str) else output
+        else:
+            m = RUNNING.search(t)
+            sid = m.group(1) if m else sid
+            exited = exited or "Process exited with code" in t
+    return sid, exited, output
+
+
+def shell_label(cmd) -> str:
+    prog = bash_target(cmd)
+    return prog if prog and prog not in KEYWORDS else RUN_LABEL
+
+
+def copied(o: dict, st: dict) -> bool:
+    """Whether a rollout line is a fork's copy of its parent's history: from its second session_meta until its own turn
+    begins (thread_settings_applied, or the task_started after the copy's turn_aborted). The copy carries the
+    parent's calls but not their ends, which only the parent's rollout records."""
+    t, pt = o.get("type"), _payload(o).get("type")
+    if t == "session_meta":
+        st["metas"] = st.get("metas", 0) + 1
+        st["copy"] = st["metas"] > 1
+    elif t == "event_msg" and st.get("copy"):
+        if pt == "thread_settings_applied" or (pt == "task_started" and st["copy"] == "end"):
+            st["copy"] = False
+        elif pt == "turn_aborted":
+            st["copy"] = "end"
+    return bool(st.get("copy"))
+
+
+def sessions_state(o: dict) -> dict:
+    """Codex's own record of its exec sessions (a world_state line): {session: "Running" | "Exited" | None}, {} if the
+    line isn't one. None: collected, so ended."""
+    state = _payload(o).get("state") if o.get("type") == "world_state" else None
+    cs = state.get("command_sessions") if isinstance(state, dict) else None
+    got = cs.get("sessions") if isinstance(cs, dict) else None
+    return {str(k): (v.get("status") if isinstance(v, dict) else None) for k, v in got.items()} if isinstance(got, dict) else {}
+
+
+def _states(o: dict, st: dict, at: int) -> None:
+    """Codex's word on which sessions run, whatever the script printed: a session it says runs that no answer named
+    takes the latest command started; one it says ended or collected goes."""
+    bg = st.setdefault("bg", {})
+    for sid, status in sessions_state(o).items():
+        if status != "Running":
+            bg.pop(sid, None)
+        elif sid not in bg:
+            bg[sid] = {"label": st.get("lastLabel") or RUN_LABEL, "at": at, "out": at}
+            while len(bg) > BACKGROUND:
+                bg.pop(next(iter(bg)))
+
+
+def _background(p: dict, st: dict, at: int, cid) -> None:
+    """A call that started a command that is still running (its answer names an exec session and no exit), a poll of
+    one, or its end: st["bg"] {session: {label, at, out}}, the calls that may start one in st["execs"]."""
+    pt, execs, bg = str(p.get("type") or ""), st.setdefault("execs", {}), st.setdefault("bg", {})
+    if not pt.endswith("_output"):
+        call = exec_call(p)
+        if call and cid:
+            execs[cid] = {"label": shell_label(call["cmd"]) if call["cmd"] else None, "sid": call["sid"]}
+            if call["cmd"] and not call["sid"]:
+                st["lastLabel"] = execs[cid]["label"]
+            while len(execs) > BACKGROUND:
+                execs.pop(next(iter(execs)))
+        return
+    call = execs.pop(cid, None)
+    if not call:
+        return
+    sid, exited, output = exec_result(p.get("output"))
+    sid = sid or call["sid"]
+    if not sid:
+        return
+    if exited:
+        bg.pop(sid, None)
+    elif call["label"] and not call["sid"]:  # started, still running
+        bg[sid] = {"label": call["label"], "at": at, "out": at}
+        while len(bg) > BACKGROUND:
+            bg.pop(next(iter(bg)))
+    elif sid in bg and output:  # a poll that read more of it
+        bg[sid] = {**bg[sid], "out": at}
+
+
 def parse_codex(o: dict, st: dict, at: int) -> None:
     """One rollout line: its id and folder (its first session_meta: a fork's copy of its parent's comes after), files
     changed, calls in flight (a new or ended turn has none: a fork's copied calls never got their output), token
     totals, turns started and done, and the sub-agents it started."""
     t, p = o.get("type"), _payload(o)
+    copy = copied(o, st)
     if t == "session_meta" and not st.get("id"):
         st["id"], st["cwd"] = p.get("id"), p.get("cwd") or st.get("cwd")
     elif t == "turn_context" and isinstance(p.get("model"), str):
@@ -58,6 +189,8 @@ def parse_codex(o: dict, st: dict, at: int) -> None:
     elif t == "response_item":
         pt = str(p.get("type") or "")
         cid = p.get("call_id") if isinstance(p.get("call_id"), str) else None
+        if not copy:
+            _background(p, st, at, cid)
         if pt.endswith("_output"):
             st["pending"].pop(cid, None)
         elif pt in ("function_call", "custom_tool_call", "local_shell_call"):
@@ -65,6 +198,8 @@ def parse_codex(o: dict, st: dict, at: int) -> None:
             _pend(st, cid, LABELS.get(name, name))
     elif t == "event_msg":
         _event(p, st, at)
+    elif t == "world_state" and not copy:  # a fork's copy holds its parent's states too
+        _states(o, st, at)
 
 
 def _event(p: dict, st: dict, at: int) -> None:
@@ -83,6 +218,8 @@ def _event(p: dict, st: dict, at: int) -> None:
     elif pt == "item_completed" and isinstance(p.get("item"), dict):
         it, ty = p["item"], p["item"].get("type")
         st["n"]["tools"] += ty in TOOLS or (ty == "SubAgentActivity" and it.get("kind") == "started")
+        if ty == "CommandExecution" and isinstance(it.get("process_id"), str):
+            st.setdefault("bg", {}).pop(it["process_id"], None)  # it ended
         if ty == "FileChange" and isinstance(it.get("changes"), dict):
             for path, ch in it["changes"].items():
                 for f in (path, (ch or {}).get("move_path") if isinstance(ch, dict) else None):
@@ -201,20 +338,97 @@ def _subs(session: str, env: Env, cache) -> list:
 
 def scan(a: dict, env: Env, cache: dict, dirty: Dirty) -> dict:
     session = codex_session(a, env)
-    out = {"edited": [], "subagents": [], **metrics(None, None)}
+    out = {"edited": [], "subagents": [], "shells": [], **metrics(None, None)}
     if not session:
         return out
     top = a.get("top")
     st = read(session, cache, parse_codex, mtime_ms(session))
     out = {**out, "session": session, "edited": edited(st, top, dirty, env.now - RECENT), **metrics(st, "recorded")}
+    shells = [_shell(k, v, None, False) for k, v in (st.get("bg") or {}).items()]
     try:
         for sid, title, log, sub, done in _subs(session, env, cache):
             mt = mtime_ms(log)
             running = not (done or sub.get("done")) and env.now - mt < STALE
             out["subagents"].append(subagent(sid, title, sub, running, None, top, mt, dirty, "recorded"))
+            shells += [_shell(k, v, title, not running) for k, v in (sub.get("bg") or {}).items()]
     except (OSError, ValueError) as ex:
         print(f"subagents: {session}: {type(ex).__name__}: {ex}", file=sys.stderr)
-    return out
+    # a live Codex's only: its commands end with it
+    return {**out, "shells": sorted(shells, key=lambda x: x["startedAt"]) if a.get("pid") else []}
+
+
+def _shell(sid: str, b: dict, by, by_done: bool) -> dict:
+    """A background command still running, as the panel's shells: outputAt is when Codex last read output from it (it
+    keeps no output file), to the minute."""
+    return {"id": sid, "label": b["label"], "by": by, "startedAt": b["at"], "outputAt": b["out"] // 60_000 * 60_000,
+            "overran": False, "byDone": by_done}
+
+
+def shell_detail(req: dict, env: Env, lines: int) -> dict:
+    """One background command, for its window: its command and the last output Codex read from it (Codex keeps no
+    output file). Read from its rollouts on demand, never cached."""
+    task = req.get("task")
+    if not isinstance(task, str) or not SESSION.match(task):
+        return error("bad-request", "expected {pid, harness, top, task}")
+    session = codex_session(req, env) if req.get("pid") else None
+    if not session:
+        return error("no-session", "Its agent's session isn't running any more.")
+    logs = [(session, None)] + [(log, title) for _, title, log, _, _ in _subs(session, env, Cache({}))]
+    for log, by in logs:
+        found = _history(log, task)
+        if found:
+            text = "\n".join((found["output"] or "").rstrip("\n").split("\n")[-lines:])
+            out = {"id": task, "startedAt": found["at"], "outputAt": found["out"] // 60_000 * 60_000, "output": text, "read": True,
+                   "more": (found["output"] or "").count("\n") > lines, "bytes": len((found["output"] or "").encode())}
+            return out if req.get("command") is False else {**out, "command": found["cmd"], "by": by}
+    return error("gone", "This shell has ended.")
+
+
+def _history(log: str, task: str) -> dict | None:
+    """A background command in one rollout: {cmd, at, out, output}, None if it isn't there or has ended. Read as the
+    card is: never from a fork's copy of its parent's history, and Codex's own session states win."""
+    st, execs, found, last = {}, {}, None, None
+    with open(log, "rb") as f:
+        for line in f:
+            if not any(k in line for k in HISTORY):
+                continue
+            try:
+                o = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(o, dict):
+                continue
+            p, t, at = _payload(o), o.get("type"), ms(o.get("timestamp"), 0)
+            if copied(o, st):
+                continue
+            if t == "world_state":
+                states = sessions_state(o)
+                if task in states and states[task] != "Running":
+                    found = None
+                elif states.get(task) == "Running" and not found:
+                    found = {"cmd": last, "at": at, "out": at, "output": None}
+                continue
+            if t == "event_msg" and isinstance(p.get("item"), dict) and p["item"].get("process_id") == task:
+                found = None  # it ended
+            if t != "response_item" or not isinstance(p.get("call_id"), str):
+                continue
+            if not str(p.get("type") or "").endswith("_output"):
+                call = exec_call(p)
+                if call:
+                    execs[p["call_id"]] = call
+                    last = call["cmd"] if call["cmd"] and not call["sid"] else last
+                continue
+            call = execs.pop(p["call_id"], None)
+            sid, exited, output = exec_result(p.get("output")) if call else (None, False, None)
+            if not call or (sid or call["sid"]) != task:
+                continue
+            if exited:
+                found = None
+            elif call["cmd"] and not call["sid"]:
+                found = {"cmd": call["cmd"], "at": at, "out": at, "output": output}
+            elif found and output:
+                found = {**found, "out": at, "output": output}
+    return found
 
 
 def locate(req: dict, sid: str, env: Env) -> dict:
@@ -230,4 +444,4 @@ def locate(req: dict, sid: str, env: Env) -> dict:
 
 KINDS = {"exec": "run", "exec_command": "run", "shell": "run", "local_shell": "run", "apply_patch": "edit",
          "spawn_agent": "agent", "web_search": "web"}
-HARNESS = Harness(scan, locate, parse_codex, codex_events, "Its rollout is gone.", KINDS)
+HARNESS = Harness(scan, locate, parse_codex, codex_events, "Its rollout is gone.", KINDS, shell_detail)

@@ -5,14 +5,17 @@ from __future__ import annotations  # stock macOS python3 is 3.9: `str | None` m
 import json
 import os
 import re
+import sqlite3
 import sys
+from urllib.request import pathname2url
 
 from transcripts import (
-    RECENT, RUN_LABEL, STALE, _abs, Dirty, edited, Env, error, first_line, Harness, metrics, mtime_ms, _parts, _pend,
+    output_at, output_tail, RECENT, RUN_LABEL, STALE, _abs, Dirty, edited, Env, error, first_line, Harness, metrics, mtime_ms, _parts, _pend,
     read, subagent, _text,
 )
 
 EDIT_HEAD = re.compile(r"^\[(.+?)#\w+\]")  # omp's edit input starts with [<path>#<hash>]
+UNIT = re.compile(r"^[A-Za-z0-9-]{1,64}$")  # a daemon unit's id (a UUID)
 
 
 def omp_path(name: str, args: dict) -> str | None:
@@ -142,16 +145,78 @@ def journal(log: str) -> bool:
     return False
 
 
+def _daemon(env: Env) -> str:
+    return os.path.join(env.home, ".omp", "run", "daemon")
+
+
+def services(session: str, env: Env) -> list:
+    """The background services a session started that are running now: omp's daemon keeps each as a `proc` unit in
+    ~/.omp/run/daemon/daemon.db, owned by the session's id (its file's name after the time), its output in
+    units/<id>/output.log. [{id, label, startedAt, command}]; none without a daemon."""
+    base = os.path.basename(session)[:-6]
+    owner, db = base.split("_", 1)[1] if "_" in base else None, os.path.join(_daemon(env), "daemon.db")
+    if not owner or not os.path.isfile(db):
+        return []
+    con = sqlite3.connect(f"file:{pathname2url(db)}?mode=ro", uri=True)
+    try:
+        rows = con.execute("select id, label, snapshot from units where kind = 'proc' and owner = ?", (owner,)).fetchall()
+    finally:
+        con.close()
+    out = []
+    for uid, label, snap in rows:
+        try:
+            u = json.loads(snap)
+        except (TypeError, ValueError):
+            continue
+        if isinstance(u, dict) and UNIT.match(str(uid)) and u.get("state") != "exited" and u.get("pids"):
+            cmd = u.get("command") if isinstance(u.get("command"), str) else None
+            out.append({"id": uid, "label": first_line(label) or RUN_LABEL, "startedAt": u.get("startedAt") if isinstance(u.get("startedAt"), int) else None,
+                        "command": cmd.split(" -- ", 1)[1] if cmd and " -- " in cmd else cmd})
+    return out
+
+
+def _shells(session: str, env: Env) -> list:
+    try:  # the shells are extra: a daemon database that can't be read never costs the agent its sub-agents
+        units = services(session, env)
+    except (sqlite3.Error, OSError) as ex:
+        print(f"subagents: omp services: {type(ex).__name__}: {ex}", file=sys.stderr)
+        return []
+    return [{"id": u["id"], "label": u["label"], "by": None, "startedAt": u["startedAt"],
+             "outputAt": output_at(os.path.join(_daemon(env), "units", u["id"], "output.log")), "overran": False, "byDone": False}
+            for u in units]
+
+
+def shell_detail(req: dict, env: Env, lines: int) -> dict:
+    """One running service of the agent's session, for its window: its command and the end of its output log."""
+    task = req.get("task")
+    if not isinstance(task, str) or not UNIT.match(task):
+        return error("bad-request", "expected {pid, harness, top, task}")
+    session = omp_session(req, env) if req.get("pid") else None
+    if not session:
+        return error("no-session", "Its agent's session isn't running any more.")
+    try:
+        u = next((x for x in services(session, env) if x["id"] == task), None)
+    except (sqlite3.Error, OSError) as ex:
+        return error("unreadable", f"omp's list of its services can't be read: {type(ex).__name__}")
+    if not u:
+        return error("gone", "This shell has ended.")
+    log = os.path.join(_daemon(env), "units", task, "output.log")
+    text, more, size = output_tail(log, lines)
+    out = {"id": task, "startedAt": u["startedAt"], "outputAt": output_at(log), "output": text, "more": more, "bytes": size}
+    return out if req.get("command") is False else {**out, "command": u["command"], "by": None}
+
+
 def scan(a: dict, env: Env, cache: dict, dirty: Dirty) -> dict:
     """An omp agent: its tty -> ~/.omp/agent/terminal-sessions/<tty> (line 2: the session file) -> task sub-agents
     as <session without .jsonl>/<Task>.jsonl, nested ones a level down (<Task>/<Task.Sub>.jsonl); __* are omp's own."""
     session = omp_session(a, env)
-    out = {"edited": [], "subagents": [], **metrics(None, None)}
+    out = {"edited": [], "subagents": [], "shells": [], **metrics(None, None)}
     if not session:
         return out
     top = a.get("top")
     st = read(session, cache, parse_omp, mtime_ms(session), tail=True)
-    out = {**out, "session": session, "edited": edited(st, top, dirty, env.now - RECENT), **metrics(st, "recorded")}
+    out = {**out, "session": session, "edited": edited(st, top, dirty, env.now - RECENT), **metrics(st, "recorded"),
+           "shells": _shells(session, env) if a.get("pid") else []}
     root = session[:-6]
     for d, _, files in os.walk(root):
         for name in files:
@@ -183,4 +248,4 @@ def locate(req: dict, sid: str, env: Env) -> dict:
 
 KINDS = {"read": "read", "edit": "edit", "write": "edit", "bash": "run", "grep": "search", "glob": "search",
          "find": "search", "ls": "search", "fetch": "web", "task": "agent"}
-HARNESS = Harness(scan, locate, parse_omp, omp_events, "Its transcript is gone.", KINDS)
+HARNESS = Harness(scan, locate, parse_omp, omp_events, "Its transcript is gone.", KINDS, shell_detail)

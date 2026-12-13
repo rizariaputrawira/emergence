@@ -27,7 +27,6 @@ import time
 from collections import Counter
 
 from adapters import HARNESSES
-from adapters.claude import shell_detail as claude_shell
 from transcripts import (
     RUN_LABEL, STALE, V, blank, Cache, Dirty, edited, Env, error, first_line, Harness, load, metrics, ms,
     lstart_ms, mtime_ms, procs_from, shell_candidates, shells_from, bash_target,
@@ -136,12 +135,13 @@ def step(req, env: Env) -> dict:
 
 
 def shell(req, env: Env) -> dict:
-    """One open background shell, for its window: {shell: {id, command, by, startedAt, outputAt, output, more, bytes}}: its command and the end of its output (SHELL_LINES). Claude Code's only. Read on demand, printed, never cached."""
+    """One open background shell, for its window: {shell: {id, command, by, startedAt, outputAt, output, more, bytes}}: its command and the end of its output (SHELL_LINES). Claude Code's, omp's and Codex's. Read on demand, printed, never cached."""
     if not isinstance(req, dict):
         return error("bad-request", "expected {pid, harness, top, task}")
-    if req.get("harness") != "claude":
-        return error("unsupported", "Only Claude Code's shells are read.")
-    out = claude_shell(req, env, SHELL_LINES)
+    h = harness_of(req)
+    if not h or not h.shell:
+        return error("unsupported", "Its agent has no background shells Emergence reads.")
+    out = h.shell(req, env, SHELL_LINES)
     return out if "error" in out else {"v": V, "shell": {**out, "command": _cut(out["command"])} if "command" in out else out}
 
 
