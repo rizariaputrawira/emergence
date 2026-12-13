@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.7.0 (2026-12-13)
+
+- **Works with Claude Code, Codex, pi and omp:** the README says what Emergence reads from each harness, with Herdr's icon for each ([#181](https://github.com/shoaibkhanz/emergence/pull/181)).
+- **pi agents in the Agents graph:** a pi agent shows its steps, cost and edited files, and its pi-subagents runs as sub-agent cards with live steps. The Agents list reads its context too ([#178](https://github.com/shoaibkhanz/emergence/pull/178)).
+- **Codex agents in the Agents graph:** a Codex agent shows its steps, tokens and edited files, and its sub-agents, nested ones too ([#179](https://github.com/shoaibkhanz/emergence/pull/179)).
+- **Background shells for omp and Codex:** the shells card, Claude Code's only until now, shows omp's and Codex's background commands, each with its command and the end of its output. pi has no background shells ([#180](https://github.com/shoaibkhanz/emergence/pull/180)).
+- **Side chats for Codex:** ⌘⇧S on a Codex agent opens Codex's own fork of the conversation, read-only, on the model its last turn used ([#174](https://github.com/shoaibkhanz/emergence/pull/174)).
+- **Pictures in a sub-agent's Files tab:** a PNG, JPEG, GIF, WebP or SVG is drawn as a picture, with its format, size and bytes ([#175](https://github.com/shoaibkhanz/emergence/pull/175)).
+- **Changed pictures, before and after:** in Changes, the Git log and Pull requests, a changed PNG, JPEG, GIF or WebP shows Before and After side by side instead of "Binary file not shown." ([#176](https://github.com/shoaibkhanz/emergence/pull/176)).
+- **Pictures in Skills:** a skill's PNG, JPEG, GIF, WebP or SVG shows as its picture ([#177](https://github.com/shoaibkhanz/emergence/pull/177)).
+- **Fixes:** Usage counts what Codex runs through code mode (its commands, their failures and its commits) instead of one "other" tool ([#173](https://github.com/shoaibkhanz/emergence/pull/173)); an idle omp 19 agent no longer stays on Active with its finished sub-agents shown as working ([#172](https://github.com/shoaibkhanz/emergence/pull/172)).
+- **Under the hood:** one picture reader is shared by every mod that shows a file; it reads only regular files up to 20 MB (an SVG up to 2 MB) and 50 million pixels, and keeps its copies in Herdr's own folder. A changed picture's two versions are read from Git by their whole id and checked against it. Usage's cache moves to version 9, so its first scan after updating reads each session once more.
+
 ## v0.6.1 (2026-12-12)
 
 - **Background shells in the Agents graph:** shells a Claude Code agent left running (`run_in_background`, or a command moved to the background after its time limit) fold into a dashed "7 shells" card under it, named from the call that started them: how long each has been open, when it last wrote, which sub-agent started it, and whether it ran past its time limit. An idle agent with open shells stays on Active. Works with zsh, bash and sh ([#169](https://github.com/shoaibkhanz/emergence/pull/169)).
