@@ -8,6 +8,23 @@ leaving Herdr.
 
 ![Twelve parts of Emergence: the Inbox, agent graph, sub-agent steps, Jump, side chats, the Git panel, usage, harness comparison, CPU by agent, Excalidraw, the skills library and settings](docs/images/overview.png)
 
+## Works with Claude Code, Codex, pi and omp
+
+![Claude Code, Codex, pi and omp, each with the icon Herdr shows for it](docs/images/harnesses.png)
+
+Every part that reads an agent's work reads all four, from their own local logs:
+
+| | Claude Code | Codex | pi | omp |
+|---|---|---|---|---|
+| [Agents](#agents-a): sub-agents, their steps and edits | Task and Agent | spawn_agent | pi-subagents, forks too | task |
+| Background shells | Bash calls | exec sessions | none in pi | services |
+| Cost | estimated, or the API's | tokens only: Codex records no cost | its own figure | its own figure |
+| Context left, in the status bar and the Agents list | ✓ | ✓ | ✓ | ✓ |
+| [Side chats](#side-chats-s) | plan mode | read-only sandbox | read-only tools | asks before writing |
+| [Usage](#usage-u) | ✓ | ✓ | ✓ | ✓ |
+
+OpenCode works in side chats and Usage too. The [Inbox](#sidebar) and [Jump](#jump-e) work with any agent Herdr knows.
+
 ## Install
 
 Tell your Herdr agent:
