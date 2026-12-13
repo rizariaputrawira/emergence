@@ -338,7 +338,7 @@ stdlib, tested by `test_subagents.py`; `transcripts.py` is the reading every har
 for each, gathered in its `HARNESS`: how to scan one, find a sub-agent's transcript, parse a line, turn it into
 events, name its tools' kinds, and say a transcript is gone. A new harness is a module and its row in
 `adapters/__init__.py`, its lines' marks in `transcripts.py` `KEYS`, and its name in lib.js `READ`, which
-`fixtures/harnesses.json` holds to the adapters in both languages' tests) takes the local claude, omp and pi agents (`{address, pid, harness, top, cwd}`) and
+`fixtures/harnesses.json` holds to the adapters in both languages' tests) takes the local claude, omp, pi and Codex agents (`{address, pid, harness, top, cwd}`) and
 prints their sub-agents and recent edits: Claude by pid → `~/.claude/sessions/<pid>.json` (with a `parkedJobId`,
 the one `"kind": "bg"` record with that `jobId` instead, if its process is running) → `~/.claude/projects/*/
 <sessionId>/subagents/agent-<id>.jsonl` + `.meta.json`; omp by tty → `~/.omp/agent/terminal-sessions/<tty>` → the
@@ -352,7 +352,15 @@ folder two pis share answers `unsure`, which keeps the agent running rather than
 a workflow's tasks under `args`; never the task's text), finished once a result entry names its log (`sessionFile`)
 or its own last answer has come (a background launch returns at once, empty: not an end); read with omp's parser
 (pi's shape), its model from `model_change.modelId`, its notes under `~/.pi` not counted as edits. The details
-window gets the session its scan found. Edited = Edit/Write paths plus the files a
+window gets the session its scan found. Codex (0.172 and later) by the one rollout of its own (its `session_meta` names
+no sub-agent) its process or a descendant holds open under `~/.codex/sessions` (lsof; two of its own: none, never a
+guess) → its sub-agents from its `SubAgentActivity` records (`agent_thread_id`, `agent_path` /root/<name>, nested
+ones in theirs), each `rollout-*-<thread id>.jsonl` (id: the path under /root; title: Codex's nickname and the name;
+finished: the parent's `completed` record or its own `task_complete`). What it did comes from its `item_completed`
+records (CommandExecution, FileChange, a sub-agent started), its tokens from the last `token_count` (the thread's
+totals), its edits from FileChange (files a shell command writes aren't recorded). A fork's copied history has no
+`item_completed` records, and a turn starting or ending clears the calls in flight, so the copy counts for nothing.
+Codex records no cost, and encrypts the task it gives a sub-agent: its details show no task. Edited = Edit/Write paths plus the files a
 Bash call changed (`bashEditDiff`), omp's edit/write paths; uncommitted from `git --no-optional-locks -c safe.bareRepository=explicit status --porcelain -z` (no index.lock while agents commit; the option: "A repo's committed Git folder" below). Each log
 is read from a byte offset kept in `data/agent-graph/subagents-3.json`, with its totals; a first read takes the
 whole log, skipping lines that hold nothing it counts (an agent's own transcript: only usage lines before its last

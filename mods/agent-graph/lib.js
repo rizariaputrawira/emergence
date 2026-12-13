@@ -168,7 +168,7 @@ export function filterCounts(items) {
 // ---- In-process sub-agents: Claude Code's Task/Agent and omp's task (subagents.py reads their logs) ----
 
 export { harnessOf } from "./harness.js"; // shared/harness.js: subagents.py's harness
-export const READ = ["claude", "omp", "pi"]; // the harnesses it has an adapter for (fixtures/harnesses.json); Codex, OpenCode: not yet
+export const READ = ["claude", "codex", "omp", "pi"]; // the harnesses it has an adapter for (fixtures/harnesses.json); OpenCode: not yet
 
 // What subagents.py is asked about: this computer's agents it reads (remote machines: not yet), with their git top and
 // folder (a pi's session is found by its folder, never one another pane had: taken); and the agents that have ended
@@ -411,7 +411,9 @@ export function took(ms) {
 }
 
 // "opus-5-5" from "claude-opus-5-5" or omp's "anthropic/claude-opus-5-5".
-export const modelName = (m) => m?.replace(/^.*\//, "").replace(/^claude-/, "") || null;
+export const modelName = (m) => m?.replace(/^.*\//, "").replace(/^claude-/, "").replace(/:[a-z]+$/, "") || null; // pi: model:thinking
+// What a cost tile's figure is: an estimate, an API key's bill, or the figure its agent recorded (omp, pi).
+export const costNote = (m, d) => (m.estimate ? "at API prices" : d.costKind === "api" ? "API key" : d.costKind === "recorded" ? "its agent's own figure" : "");
 
 // ---- A sub-agent's steps (its tool calls, the dialog's Steps tab) ----
 // A step's kind (read, edit, run, search, web, agent, other) comes with it: each harness's adapter knows its own tools.

@@ -522,12 +522,12 @@ def numbers(req: dict, path, env, environ=None) -> dict:
             "window": window, "estimate": h == "claude", "source": why, "set_by": set_by}
 
 
-GIVEN_ROOTS = {"omp": (".omp", "agent"), "pi": (".pi", "agent")}  # where a session path agent-graph names must be
+GIVEN_ROOTS = {"omp": (".omp", "agent"), "pi": (".pi", "agent"), "codex": (".codex", "sessions")}  # where a session path agent-graph names must be
 
 
 def given_file(h, session, home: str):
-    """A session as agent-graph's scan names it -> its file: Claude Code's by its id, omp's and pi's by their path,
-    only under ~/.omp/agent and ~/.pi/agent. None for anything else."""
+    """A session as agent-graph's scan names it -> its file: Claude Code's by its id; omp's, pi's and Codex's by their
+    path, only under ~/.omp/agent, ~/.pi/agent and ~/.codex/sessions. None for anything else."""
     if not isinstance(session, str):
         return None
     if h == "claude":

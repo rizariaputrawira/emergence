@@ -1,5 +1,6 @@
-"""What the agents' in-process sub-agents are doing: Claude Code's Task/Agent sub-agents and omp's task ones, which
-Herdr knows nothing about (it sees only terminals). pi, Codex and OpenCode: not read in v1.
+"""What the agents' in-process sub-agents are doing: Claude Code's Task/Agent sub-agents, omp's task ones, pi's
+pi-subagents runs and Codex's spawn_agent ones, which Herdr knows nothing about (it sees only terminals). OpenCode:
+not read yet.
 
 `python3 subagents.py --json '[{address, pid, harness, top}]'` (the live local agent terminals: foreground pid, "claude"
 or "omp", the git top of their folder; an agent that has ended comes as {address, session, harness, top, kind}, its
@@ -181,7 +182,7 @@ def detail(req, env: Env) -> dict:
             elif e[0] == "result":
                 x = calls.get(e[1])
                 if x is not None and x["ok"] is None:
-                    x.update(ok=e[2], ms=max(0, at - x["at"]))
+                    x.update(ok=e[2], ms=e[4] if len(e) > 4 and isinstance(e[4], int) else max(0, at - x["at"]))
             elif e[0] == "call" and e[1] not in calls:  # Claude repeats a message per content block
                 result = None  # its words count as the result only if no more work follows them
                 kind = h.kind(e[2])
@@ -281,8 +282,13 @@ def real_env() -> Env:
     def started(pid: int):
         return lstart_ms(run(["env", "LC_ALL=C", "ps", "-o", "lstart=", "-p", str(pid)])[1])
 
+    def files(pid: int) -> list:
+        """Files open in pid and its descendants. lsof lists the rest when one of them has just exited."""
+        pids = ",".join(str(p.pid) for p in procs(pid)) or str(pid)
+        return [line[1:] for line in run(["lsof", "-nP", "-Fn", "-p", pids])[1].splitlines() if line.startswith("n/")]
+
     return Env(home=home, app=os.environ.get("HERDR_APP_HOME") or os.path.join(home, ".config", "herdr-app"),
-               now=now, procs=procs, git_status=git_status, penv=penv, shells=shells, started=started)
+               now=now, procs=procs, git_status=git_status, penv=penv, shells=shells, started=started, files=files)
 
 
 def main(argv: list) -> None:
