@@ -3,6 +3,6 @@
 // and checked in CI.
 
 // What Herdr reports (an agent's OSC app name, or a program's key) -> the harness key.
-const KEYS = { "claude-code": "claude", claude: "claude", opencode: "opencode", codex: "codex", pi: "pi", omp: "omp" };
+const KEYS = { "claude-code": "claude", claude: "claude", opencode: "opencode", codex: "codex", pi: "pi", omp: "omp", antigravity: "antigravity", agy: "antigravity" };
 
 export const harnessOf = (app, programKey) => KEYS[app] ?? KEYS[programKey] ?? null;

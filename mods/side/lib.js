@@ -3,7 +3,7 @@
 
 import { harnessOf as harnessFor } from "./harness.js"; // shared/harness.js
 
-export const NAMES = { claude: "Claude Code", opencode: "OpenCode", codex: "Codex", pi: "Pi", omp: "OMP" };
+export const NAMES = { claude: "Claude Code", opencode: "OpenCode", codex: "Codex", pi: "Pi", omp: "OMP", antigravity: "Antigravity" };
 export const harnessOf = (pane, agent) => harnessFor(agent?.app, pane?.program?.key);
 
 // choices: the person's switches (shared "side.harnesses"), null before the first choice; a harness never switched

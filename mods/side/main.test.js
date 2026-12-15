@@ -190,3 +190,28 @@ test("warm() asks for a taken host once, not again each time its start window en
     Date.now = clock;
   }
 });
+
+test("empty side-slots falls back to terminal.open instead of claiming all six chats are open", async () => {
+  slots.children = [];
+  const notices = [];
+  Object.assign(stand.herdr, {
+    focused: () => ({ pane: "p1", space: "s1" }),
+    panes: () => [{ pane: "p1", terminal: "t1", cwd: "/w/app", program: { key: "agy", agent: true } }],
+    agents: () => [{ pane: "p1", app: "antigravity" }],
+    spaces: () => [{ id: "s1" }],
+    terminals: () => [{ address: "t1", foreground: { pid: 100 } }],
+    notify: (n) => notices.push(n.title),
+    settings: () => ({ wsl: "Ubuntu" }),
+    appHome: () => "C:\\Users\\Personal\\.config\\herdr-app",
+    home: () => "C:\\Users\\Personal",
+    exec: async (_cmd, args) => {
+      if (args?.[2] === "locate") return { code: 0, stdout: JSON.stringify({ session: { harness: "antigravity", id: "c1", cwd: "/w/app" }, confidence: "exact" }), stderr: "" };
+      if (args?.[2] === "copy") return { code: 0, stdout: JSON.stringify({ launch: { argv: ["agy", "--mode", "plan"], cwd: "/w/app" } }), stderr: "" };
+      return { code: 0, stdout: "", stderr: "" };
+    },
+  });
+  values["side.harnesses"] = {};
+  await new Side().chat(false);
+  expect(notices).not.toContain("Close a side chat first");
+  expect(ran.some((r) => r.startsWith("terminal.open "))).toBe(true);
+});

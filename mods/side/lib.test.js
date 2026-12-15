@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { harnessOf, decide, noticeFor, tabsOf, started, claim, BANNER, withoutTab, INTRO, withoutStarting, withoutStale, sideFrame, entry } from "./lib.js";
+import { NAMES, harnessOf, decide, noticeFor, tabsOf, started, claim, BANNER, withoutTab, INTRO, withoutStarting, withoutStale, sideFrame, entry } from "./lib.js";
 import { SLOTS, slotView } from "./slots.js";
 
 const supported = ["claude", "opencode"];
@@ -22,6 +22,9 @@ test("decide: not an agent, coming, then choose, off, open", () => {
 test("harnessOf: the agent's app, else the pane's program", () => {
   expect(harnessOf({ program: { key: "shell" } }, { app: "claude-code" })).toBe("claude");
   expect(harnessOf({ program: { key: "opencode", agent: true } }, undefined)).toBe("opencode");
+  expect(harnessOf({ program: { key: "agy", agent: true } }, undefined)).toBe("antigravity");
+  expect(harnessOf(null, { app: "antigravity" })).toBe("antigravity");
+  expect(NAMES.antigravity).toBe("Antigravity");
   expect(harnessOf({ program: { key: "zsh", shell: true } }, undefined)).toBe(null);
   expect(harnessOf(null, undefined)).toBe(null);
 });

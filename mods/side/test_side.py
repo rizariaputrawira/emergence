@@ -532,5 +532,127 @@ class HostTest(unittest.TestCase):
         self.assertFalse(host.changed(os.path.join(self.dir, "gone.py"), since))
 
 
+agy_adapter = ADAPTERS["antigravity"]
+
+
+class AntigravityTest(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        self.tmp = tempfile.mkdtemp()
+        self.root = os.path.join(self.tmp, ".gemini", "antigravity-cli")
+        os.makedirs(self.root)
+
+    def _write_transcript(self, cid, rows):
+        d = os.path.join(self.root, "brain", cid, ".system_generated", "logs")
+        os.makedirs(d, exist_ok=True)
+        path = os.path.join(d, "transcript.jsonl")
+        with open(path, "w", encoding="utf-8") as f:
+            for r in rows:
+                f.write(json.dumps(r) + "\n")
+        return path
+
+    def test_locate_by_argv_and_lsof(self):
+        r = agy_adapter.locate(
+            {"harness": "antigravity", "pid": 100, "cwd": "/w/app"},
+            env(home=self.tmp, procs=lambda _pid: [side.Proc(100, ["agy", "--conversation", "conv-123"])]),
+        )
+        self.assertEqual(r["confidence"], "exact")
+        self.assertEqual(r["session"]["id"], "conv-123")
+
+        lock = os.path.realpath(os.path.join(self.root, "presence", "conv-456.lock"))
+        os.makedirs(os.path.dirname(lock), exist_ok=True)
+        open(lock, "w").close()
+        r2 = agy_adapter.locate(
+            {"harness": "antigravity", "pid": 100, "cwd": "/w/app"},
+            env(
+                home=self.tmp,
+                procs=lambda _pid: [side.Proc(100, ["agy"])],
+                run=lambda argv: (0, f"p100\nn{lock}\n"),
+            ),
+        )
+        self.assertEqual(r2["confidence"], "exact")
+        self.assertEqual(r2["session"]["id"], "conv-456")
+
+        db2 = os.path.realpath(os.path.join(self.root, "conversations", "conv-789.db"))
+        os.makedirs(os.path.dirname(db2), exist_ok=True)
+        open(db2, "w").close()
+        r_multi = agy_adapter.locate(
+            {"harness": "antigravity", "pid": 100, "cwd": "/w/app"},
+            env(
+                home=self.tmp,
+                procs=lambda _pid: [side.Proc(100, ["agy"])],
+                run=lambda argv: (0, f"p100\nn{lock}\nn{db2}\n"),
+            ),
+        )
+        self.assertEqual(r_multi["error"]["code"], "not-found")
+        self.assertIn("several", r_multi["error"]["message"])
+
+    def test_locate_fallback_db_guess_with_wsl_and_file_uri(self):
+        import sqlite3
+        cid = "conv-db-1"
+        self._write_transcript(cid, [{"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "hi"}])
+        db = os.path.join(self.root, "conversation_summaries.db")
+        con = sqlite3.connect(db)
+        con.execute(
+            "CREATE TABLE conversation_summaries "
+            "(conversation_id TEXT PRIMARY KEY, workspace_uris TEXT, last_modified_time TEXT, parent_conversation_id TEXT)"
+        )
+        con.execute(
+            "INSERT INTO conversation_summaries VALUES (?, ?, ?, ?)",
+            (cid, json.dumps(["file://D:\\user\\repo\\"]), "2026-12-16T00:00:00Z", ""),
+        )
+        con.commit()
+        con.close()
+
+        r = agy_adapter.locate(
+            {"harness": "antigravity", "pid": 100, "cwd": "/mnt/d/user/repo"},
+            env(home=self.tmp, procs=lambda _pid: [side.Proc(100, ["agy"])]),
+        )
+        self.assertEqual(r["confidence"], "guess")
+        self.assertEqual(r["session"]["id"], cid)
+
+    def test_entries_and_copy_plan_mode(self):
+        cid = "conv-copy-1"
+        tpath = self._write_transcript(cid, [
+            {"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "<USER_REQUEST>\nExplain this\n</USER_REQUEST>"},
+            {"type": "GENERIC", "content": "ignored"},
+            {"type": "SYSTEM_MESSAGE", "content": "ignored"},
+            {"type": "PLANNER_RESPONSE", "model": "gemini-4-neon-high", "content": "Sure.", "tool_calls": [{"name": "read_file"}]},
+            {"type": "CHECKPOINT", "summary": "Earlier summary"},
+        ])
+        data_dir = os.path.join(self.tmp, "data")
+        r = agy_adapter.copy(
+            {"session": {"harness": "antigravity", "id": cid, "file": tpath, "cwd": "/w/app"}, "pid": 100, "dataDir": data_dir},
+            env(home=self.tmp, procs=lambda _pid: [side.Proc(100, ["agy", "--effort", "high"])]),
+        )
+        argv = r["launch"]["argv"]
+        self.assertEqual(argv[:4], ["agy", "--mode", "plan", "--effort"])
+        self.assertIn("high", argv)
+        self.assertIn("--model", argv)
+        self.assertIn("gemini-4-neon-high", argv)
+        self.assertEqual(argv[-2], "-i")
+        self.assertIn("background.md", argv[-1])
+
+        bg_files = []
+        for root_dir, _dirs, files in os.walk(os.path.join(data_dir, "chats")):
+            for name in files:
+                if name == "background.md":
+                    bg_files.append(os.path.join(root_dir, name))
+        self.assertEqual(len(bg_files), 1)
+        self.assertEqual(os.stat(bg_files[0]).st_mode & 0o777, 0o600)
+        with open(bg_files[0], encoding="utf-8") as f:
+            txt = f.read()
+        self.assertIn("Explain this", txt)
+        self.assertIn("Sure.", txt)
+        self.assertIn("[used read_file]", txt)
+        self.assertIn("Earlier summary", txt)
+
+        missing = agy_adapter.copy(
+            {"session": {"harness": "antigravity", "id": "conv-missing", "cwd": "/w/app"}, "pid": 100, "dataDir": data_dir},
+            env(home=self.tmp),
+        )
+        self.assertEqual(missing["error"]["code"], "not-found")
+
+
 if __name__ == "__main__":
     unittest.main()

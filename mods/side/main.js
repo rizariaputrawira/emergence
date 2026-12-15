@@ -16,15 +16,15 @@ import { h_flex, v_flex } from "gpui-base";
 import { exec, hc, run, theme, props, nextCommand, focused, panes, agents, terminals, spaces, knownAgents, notify,
   openOverlay, closeOverlay, appHome, settings, home, layout, shared, setShared } from "herdr";
 
-const execHome = () => {
-  const h = appHome();
-  return settings()?.wsl ? h.replace(/^([A-Za-z]):[\\/]/, (_, d) => `/mnt/${d.toLowerCase()}/`).replace(/\\/g, "/") : h;
-};
+const toWsl = (p) => (settings()?.wsl && typeof p === "string"
+  ? p.replace(/^([A-Za-z]):[\\/]/, (_, d) => `/mnt/${d.toLowerCase()}/`).replace(/\\/g, "/")
+  : p);
+const execHome = () => toWsl(appHome());
 import { NAMES, harnessOf, decide, noticeFor, tabsOf, started, claim, BANNER, withoutTab, INTRO, withoutStarting, withoutStale, sideFrame, entry } from "./lib.js";
 import { slotView, show as showSlot } from "./slots.js";
 import { holder } from "./keyboard.js";
 
-const SUPPORTED = ["claude", "codex", "opencode", "pi", "omp"]; // harnesses with an adapter in side.py
+const SUPPORTED = ["claude", "codex", "opencode", "pi", "omp", "antigravity"]; // harnesses with an adapter in side.py
 const find = (n, id) => (n?.id === id ? n : (n?.children ?? []).map((c) => find(c, id)).find(Boolean));
 // The person's harness switches: only the ones they flipped (never switched = on). Shared, not localStorage: each copy
 // of a mod (key listener, popup) has its own store.
@@ -127,7 +127,7 @@ export default class Side extends View {
         return;
       }
       if (d.action !== "open") return say(d.notice ?? { title: "Choose harnesses first" });
-      const slotted = !!find(layout(), "side-slots");
+      const slotted = layoutSlots().length > 0;
       await this.warming; // a host being started for a slot must not be started twice
       const spot = slotted ? claim(withoutStarting(view(), starting, Date.now())) : null; // before any copy: a copy with nowhere to go would be left behind
       if (slotted && !spot) return say({ title: "Close a side chat first" });
@@ -162,7 +162,7 @@ export default class Side extends View {
   // as it is (if it isn't a host, host.py send fails and says so).
   async host(slot) {
     starting[slot] = Date.now();
-    const r = await hc(["run", "--bg", "--name", slot, "--cwd", home(), "--no-parent", "--no-notify", "--",
+    const r = await hc(["run", "--bg", "--name", slot, "--cwd", toWsl(home()), "--no-parent", "--no-notify", "--",
       "python3", "-B", `${execHome()}/mods/side/host.py`, "serve", slot, SLOT_DIR()]);
     const said = (r.stderr || r.stdout).trim().split("\n").pop();
     let kind = null;
@@ -176,7 +176,7 @@ export default class Side extends View {
 
   // Keep one idle host ready, so the next key press shows its slot at once (its terminal exists before it's shown).
   warm() {
-    if (this.warming || this.busy || !find(layout(), "side-slots")) return; // a press claims its own slot
+    if (this.warming || this.busy || !layoutSlots().length) return; // a press claims its own slot
     const v = withoutStarting(view(), starting, Date.now());
     if (v.idle.length || !v.missing.length || v.missing.some((s) => taken.has(s))) return; // a taken host is a warm one
     this.warming = this.host(v.missing[0]).catch(() => false).finally(() => { this.warming = null; });
