@@ -101,7 +101,10 @@ export default class AgentKanban extends View {
   }
 
   focusAgent(card) {
-    if (this.isPanel) setShared("panel.carry", { id: "kanban", at: Date.now() });
+    if (this.isPanel) {
+      setShared("panel.carry", { id: "kanban", at: Date.now() });
+      run("tabs-plus.restore");
+    }
     run("agent.focus", { terminal: card.address });
     run("pane.focus", { terminal: card.address });
   }

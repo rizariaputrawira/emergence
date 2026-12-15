@@ -159,11 +159,13 @@ export default class Tabs extends View {
     // "tabs-plus.wide" is the Git panel's full size (its button, no key); "tabs-plus.worktrees" (⌘⇧O) lists every worktree
     // of the repo you're in, in Herdr's own dialog (Enter opens one as a space);
     // "tabs-plus.update" applies a pending update (the chip's click); "tabs-plus.git-changes" (⌘⇧G) is the Git panel's Changes tab's key.
-    const commands = { attention: () => { tried("inbox"); attention(this); }, rail: () => rail(this), back, "git-changes": () => this.toggle("prs", true, "changes"),
+    const commands = { attention: () => { tried("inbox"); attention(this); }, rail: () => rail(this), back: () => { this.restoreMain(); back(); },
+      "git-changes": () => this.toggle("prs", true, "changes"), minimize: () => this.toggleMain(), restore: () => this.restoreMain(),
       hide: () => { if (sidebarNow() === "open") hideSidebar(); }, wide: () => this.wide(),
       show: () => { if (["hidden", "folded"].includes(sidebarNow())) showSidebar(null, this, false); } };
     // Full size's way back (wide): on the view, as module state outlives the copy, and never saved (see remember).
     this.wideFrom = null;
+    this.restoringMain = false;
     if (shared("tabs-plus.wide")) setShared("tabs-plus.wide", false); // only to clear the icon: full size goes by wideFrom
     // A dialog signal saved open (Herdr crashed with one up) would stop every list taking the keyboard when shown: our
     // dialogs are closed by a restart or layout switch, so close it, as moved on (no list takes the keyboard back).
@@ -211,6 +213,7 @@ export default class Tabs extends View {
   // (wide): that width is the window's, not a choice. Nor any width the window can't hold (maxPanel): saved before
   // that guard, or by a stale flag, it reopened every panel over the terminal.
   remember(panel, body) {
+    if (find(layout(), "main")?.hidden) return;
     const px = panel?.size?.px;
     if (panel && !panel.hidden && body?.active && px && px <= maxPanel() && !(WIDE_PANELS.has(body.active) && this.wideFrom)) {
       this.widths[body.active] = px;
@@ -230,8 +233,29 @@ export default class Tabs extends View {
       setShared("tabs-plus.wide", false);
     }
     run("layout.select", { stack: "panel-body", child: id });
-    run("layout.resize", { id: "panel", px: this.widthOf(id) });
+    run("layout.resize", { id: "panel", ...(find(layout(), "main")?.hidden ? { weight: 1 } : { px: this.widthOf(id) }) });
     run("layout.show", { id: "panel" });
+  }
+
+  toggleMain() {
+    const root = layout(), main = find(root, "main"), panel = find(root, "panel"), body = find(root, "panel-body");
+    if (!main) return;
+    if (main.hidden) { this.restoreMain(); return; }
+    if (!panel || panel.hidden) return;
+    this.remember(panel, body);
+    if (this.wideFrom) {
+      this.wideFrom = null;
+      setShared("tabs-plus.wide", false);
+    }
+    run("layout.hide", { id: "main" });
+    run("layout.resize", { id: "panel", weight: 1 });
+  }
+
+  restoreMain(resizePanel = true) {
+    const root = layout(), main = find(root, "main"), panel = find(root, "panel"), body = find(root, "panel-body");
+    if (!main?.hidden) return;
+    if (resizePanel && panel && !panel.hidden && body?.active) run("layout.resize", { id: "panel", px: this.widthOf(body.active) });
+    run("layout.show", { id: "main" });
   }
 
   // The Git panel's full size, for reviewing beside an agent: an open sidebar is hidden (the keyboard stays where it
@@ -242,6 +266,7 @@ export default class Tabs extends View {
   wide() {
     const root = layout(), panel = find(root, "panel"), s = find(root, "sidebar"), from = this.wideFrom;
     const active = find(root, "panel-body")?.active;
+    if (find(root, "main")?.hidden) return;
     if (!panel || panel.hidden || !WIDE_PANELS.has(active)) return;
     if (Math.abs(Date.now() - this.widenedAt) < WIDEN_MS) return; // none yet: NaN, so it counts; abs: the clock may be set back
     this.widenedAt = Date.now();
@@ -284,8 +309,10 @@ export default class Tabs extends View {
     this.remember(panel, body);
     const want = key && id === "prs" ? tab : null;
     const act = gitKey({ showing: !panel.hidden && body.active === id, tab: shared("git.last") ?? "prs", want });
-    if (act === "close") run("layout.hide", { id: "panel" });
-    else {
+    if (act === "close") {
+      this.restoreMain(false);
+      run("layout.hide", { id: "panel" });
+    } else {
       if (want) setShared("git.tab", { tab: want, at: Date.now() }); // before it shows: its first draw may be a new copy's
       if (act === "open") this.show(id);
       tried({ graph: "agents", prs: "git", usage: "usage" }[id]);
@@ -313,7 +340,10 @@ export default class Tabs extends View {
           this.pending = { want, until: Date.now() + 1000 };
           this.remember(panel, body);
           if (want) this.show(want);
-          else run("layout.hide", { id: "panel" });
+          else {
+            this.restoreMain(false);
+            run("layout.hide", { id: "panel" });
+          }
           return;
         }
       }
@@ -409,7 +439,7 @@ export default class Tabs extends View {
         .on_mouse_up("left", () => {
           const from = this.pressed; this.pressed = null;
           if (from !== null && from !== i) run("tab.move", { id: shown[from].id, index: space.tabs.findIndex(x => x.id === c.id) + 1 });
-          else run("tab.select", { id: c.id });
+          else { this.restoreMain(); run("tab.select", { id: c.id }); }
         })
         .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: c.id, space: space.id } } }); })
         .when(Boolean(program?.icon), el => el.child(program.tint ? svg(program.icon).size(14).text_color(t.muted) : image(program.icon).size(14)))
@@ -437,11 +467,29 @@ export default class Tabs extends View {
     const blocks = new Set((body?.children ?? []).map(c => c.id));
     const enabled = [...(shared("workspace.panels") ?? ["files"]), ...OURS].filter(id => blocks.has(id));
     this.syncPanel(space, panel, body, enabled);
+    const mainHidden = Boolean(find(root, "main")?.hidden);
+    if (mainHidden && (!panel || panel.hidden)) {
+      if (!this.restoringMain) { this.restoringMain = true; run("layout.show", { id: "main" }); }
+    } else {
+      this.restoringMain = false;
+    }
     // A panel wider than the window can hold (the layout's saved state, another window's width) comes back in.
     // Not PRs at full size: wide() hides the sidebar as it resizes, and the old sidebar width would undo it.
     const wide = WIDE_PANELS.has(body?.active) && this.wideFrom;
-    if (panel && !panel.hidden && !wide && (panel.size?.px ?? 0) > maxPanel()) run("layout.resize", { id: "panel", px: this.widthOf(body?.active) });
+    if (panel && !panel.hidden && !wide && !mainHidden && (panel.size?.px ?? 0) > maxPanel()) run("layout.resize", { id: "panel", px: this.widthOf(body?.active) });
     const bound = keys();
+    const minKey = bound.find((b) => b.action === "tabs-plus.minimize")?.keys;
+    const minButton = (panel && !panel.hidden) || mainHidden ? [
+      mainHidden
+        ? h_flex().id("terminal-minimize").h(28).px(8).gap(6).flex_none().items_center().rounded(8).text_size(12)
+            .bg(t.chrome).text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground)).on_mouse_down("left", stop)
+            .on_click(() => this.toggleMain()).tooltip(minKey ? `Show terminal (${glyphs(minKey)})` : "Show terminal")
+            .child(svg("mods/tabs-plus/terminal-show.svg").size(15)).child("Terminal")
+        : h_flex().id("terminal-minimize").size(28).flex_none().items_center().justify_center().rounded(8)
+            .bg(t.selected).text_color(t.foreground).hover(s => s.bg(t.hover)).on_mouse_down("left", stop)
+            .on_click(() => this.toggleMain()).tooltip(minKey ? `Minimize terminal (${glyphs(minKey)})` : "Minimize terminal")
+            .child(svg("mods/tabs-plus/terminal-hide.svg").size(15)),
+    ] : [];
     const panelButton = ([id, label, icon]) => {
       const on = panel && !panel.hidden && body?.active === id, key = bound.find((b) => b.action === `tabs-plus.${id}`)?.keys;
       // Only the open panel says its name (all do with Emergence settings' Panel names); every tooltip does.
@@ -469,6 +517,7 @@ export default class Tabs extends View {
         .on_size_change((_size, cx) => { if (active >= 0) { this.scroll.scroll_to_item(active); cx.notify(); } })
         .children(shown.map(item)))
       .child(button("tab-new", "+", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 })))
+      .children(minButton)
       .children(GROUPS.map((ids) => ids.filter((id) => enabled.includes(id))).filter((ids) => ids.length)
         .map((ids) => h_flex().pl(10).gap(2).flex_none().items_center().children(ids.map((id) => panelButton(PANELS.find((p) => p[0] === id))))))
       .child(div().w(8).flex_none())

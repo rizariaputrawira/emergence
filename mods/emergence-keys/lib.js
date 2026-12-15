@@ -13,6 +13,7 @@ export const GROUPS = [
     [{ action: "tabs-plus.skills" }, "Library: every skill and plugin"],
     [{ action: "tabs-plus.usage" }, "Usage: what your agents cost and deliver"],
     [{ action: "tabs-plus.side" }, "Side: your chat with the agent you're on, or a new one"],
+    [{ action: "tabs-plus.minimize" }, "Minimize or show the terminal area (full-width panel)"],
     [{ action: "side.chat" }, "New side chat: ask the focused agent something, in a copy beside it"],
     [{ keys: "↑ ↓ · ← → · ↵ · Esc" }, "In a panel: step through · switch tabs · open · step back, then to the terminal"],
     [{ keys: "Ctrl+H · Ctrl+L" }, "From a panel to the terminal · from the terminal into the panel"],

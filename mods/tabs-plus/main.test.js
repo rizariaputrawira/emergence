@@ -739,3 +739,101 @@ describe("the Kanban panel (block kanban)", () => {
     expect(keys["mod:agent-kanban"]).toEqual({ "ctrl-h": "tabs-plus.back" });
   });
 });
+
+describe("minimizing the terminal area (main block)", () => {
+  let mainNode, realWin;
+  const withMainLayout = () => ({
+    id: "root",
+    children: [
+      ...(sidebar ? [{ id: "sidebar", ...sidebar }] : []),
+      { id: "work", children: [mainNode, { ...panel, children: [body] }] },
+    ],
+  });
+
+  beforeEach(() => {
+    mainNode = { id: "main", hidden: false };
+    stand.herdr.layout = withMainLayout;
+    stand.herdr.keys = () => [{ action: "tabs-plus.minimize", keys: "alt-shift-m" }];
+    realWin = globalThis.window;
+    globalThis.window = { viewport_size: () => ({ width: 2000, height: 1000 }) };
+  });
+
+  afterEach(() => {
+    globalThis.window = realWin;
+  });
+
+  test("button is absent when panel is hidden, appears highlighted when open, and dims with Terminal label when main is hidden", () => {
+    stand.herdr.theme = () => ({ ...colors, selected: "#111111", foreground: "#ffffff", chrome: "#222222", muted: "#888888" });
+    panel.hidden = true;
+    expect(byId(view().render(cx), "terminal-minimize")).toBeUndefined();
+
+    panel.hidden = false;
+    const shownBtn = byId(view().render(cx), "terminal-minimize");
+    expect(shownBtn).toBeDefined();
+    expect(val(shownBtn, "tooltip")).toBe("Minimize terminal (Alt+Shift+M)");
+    expect([val(shownBtn, "bg"), val(shownBtn, "text_color")]).toEqual(["#111111", "#ffffff"]);
+    expect(words(shownBtn)).toEqual([]);
+
+    mainNode.hidden = true;
+    const restoreBtn = byId(view().render(cx), "terminal-minimize");
+    expect(restoreBtn).toBeDefined();
+    expect(val(restoreBtn, "tooltip")).toBe("Show terminal (Alt+Shift+M)");
+    expect([val(restoreBtn, "bg"), val(restoreBtn, "text_color")]).toEqual(["#222222", "#888888"]);
+    expect(words(restoreBtn)).toEqual(["Terminal"]);
+  });
+
+  test("tabs-plus.minimize is a no-op when panel is hidden", async () => {
+    panel.hidden = true;
+    expect(await callsFor("minimize")).toEqual([]);
+  });
+
+  test("tabs-plus.minimize hides main with panel weight 1, then restores panel px and shows main", async () => {
+    body.children = [{ id: "kanban" }, { id: "files" }];
+    body.active = "kanban";
+    panel.hidden = false;
+    panel.size = { px: 860 };
+
+    const hideCalls = await callsFor("minimize");
+    expect(hideCalls).toEqual([["layout.hide", { id: "main" }], ["layout.resize", { id: "panel", weight: 1 }]]);
+
+    mainNode.hidden = true;
+    const showCalls = await callsFor("minimize");
+    expect(showCalls).toEqual([["layout.resize", { id: "panel", px: 860 }], ["layout.show", { id: "main" }]]);
+  });
+
+  test("closing the open panel while main is hidden restores main before hiding panel", async () => {
+    body.children = [{ id: "kanban" }, { id: "files" }];
+    body.active = "kanban";
+    panel.hidden = false;
+    mainNode.hidden = true;
+
+    const got = await callsFor("kanban");
+    expect(got).toEqual([["layout.show", { id: "main" }], ["layout.hide", { id: "panel" }]]);
+  });
+
+  test("tabs-plus.restore restores main when hidden and is a no-op when visible", async () => {
+    panel.hidden = false;
+    body.active = "files";
+    expect(await callsFor("restore")).toEqual([]);
+
+    mainNode.hidden = true;
+    expect(await callsFor("restore")).toEqual([["layout.resize", { id: "panel", px: 368 }], ["layout.show", { id: "main" }]]);
+  });
+
+  test("clicking a top-bar tab while main is hidden restores main and selects the tab", () => {
+    stand.herdr.spaces = () => [{ id: "s", active: true, tabs: [{ id: "t1", changed_at: 1 }, { id: "t2", changed_at: 9 }] }];
+    panel.hidden = false;
+    body.active = "files";
+    mainNode.hidden = true;
+    const root = view().render(cx);
+    const tab = byId(root, "tab-t1");
+    calls.length = 0;
+    tab.calls.find(([k]) => k === "on_mouse_up")[2]({}, cx);
+    expect(calls).toEqual([["layout.resize", { id: "panel", px: 368 }], ["layout.show", { id: "main" }], ["tab.select", { id: "t1" }]]);
+  });
+
+  test("keys.json binds alt-shift-m to tabs-plus.minimize", async () => {
+    const keys = JSON.parse(await Bun.file(new URL("../../keys.json", import.meta.url)).text());
+    expect(keys["layout:emergence"]["alt-shift-m"]).toBe("tabs-plus.minimize");
+  });
+});
