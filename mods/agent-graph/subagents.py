@@ -287,7 +287,10 @@ def real_env() -> Env:
         pids = ",".join(str(p.pid) for p in procs(pid)) or str(pid)
         return [line[1:] for line in run(["lsof", "-nP", "-Fn", "-p", pids])[1].splitlines() if line.startswith("n/")]
 
-    return Env(home=home, app=os.environ.get("HERDR_APP_HOME") or os.path.join(home, ".config", "herdr-app"),
+    app = os.environ.get("HERDR_APP_HOME")
+    if os.name == "posix" and app:
+        app = re.sub(r"^([A-Za-z]):[\\/]", lambda m: f"/mnt/{m.group(1).lower()}/", app).replace("\\", "/")
+    return Env(home=home, app=app or os.path.join(home, ".config", "herdr-app"),
                now=now, procs=procs, git_status=git_status, penv=penv, shells=shells, started=started, files=files)
 
 

@@ -6,7 +6,12 @@
 
 import { div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { spaces, agents, theme, run, window as herdrWindow, keys, exec, home, openOverlay, shared, focused, terminals, appHome, nextCommand } from "herdr";
+import { spaces, agents, theme, run, window as herdrWindow, keys, exec, home, openOverlay, shared, focused, terminals, appHome, settings, nextCommand } from "herdr";
+
+const execHome = () => {
+  const h = appHome();
+  return settings()?.wsl ? h.replace(/^([A-Za-z]):[\\/]/, (_, d) => `/mnt/${d.toLowerCase()}/`).replace(/\\/g, "/") : h;
+};
 import { parseVmStat, memUsed, parseSysctl, parseDf, parseBattery, parseProcs, cpuSample, barSegments, ctxHarness, CTX_DOTS } from "./lib.js";
 import { ctxDots } from "./ctx-dots.js";
 import { windowSize, zoom } from "./window-fit.js";
@@ -37,7 +42,7 @@ async function readContext(term) {
   const t = terminals().find((x) => x.address === term), h = ctxHarness(t, agents().find((a) => a.address === term));
   if (!t || !h || t.machine != null || term.includes("/")) return null;
   const req = JSON.stringify({ harness: h, pid: t.foreground?.pid ?? t.pid, cwd: t.foreground?.cwd ?? null });
-  const r = await exec("python3", ["-B", `${appHome()}/mods/status-plus/context.py`, "--json", req], EXEC).catch(() => null);
+  const r = await exec("python3", ["-B", `${execHome()}/mods/status-plus/context.py`, "--json", req], EXEC).catch(() => null);
   try {
     return r?.code === 0 ? JSON.parse(r.stdout) : { harness: h, error: "context.py didn't answer" };
   } catch {

@@ -465,8 +465,8 @@ export default class Tabs extends View {
       .children(GROUPS.map((ids) => ids.filter((id) => enabled.includes(id))).filter((ids) => ids.length)
         .map((ids) => h_flex().pl(10).gap(2).flex_none().items_center().children(ids.map((id) => panelButton(PANELS.find((p) => p[0] === id))))))
       .child(div().w(8).flex_none())
-      .child(button("emergence-keys", svg("mods/tabs-plus/keyboard.svg").size(14), () => run("mod.open", { name: "emergence-keys" })).tooltip("Emergence keys (⌘⇧/)"))
-      .child(button("emergence-settings", svg("mods/tabs-plus/settings.svg").size(14), () => run("mod.open", { name: "emergence-settings" })).tooltip("Emergence settings (⌘⌥,)"))
+      .child(button("emergence-keys", svg("mods/tabs-plus/keyboard.svg").size(14), () => run("mod.open", { name: "emergence-keys" })).tooltip("Emergence keys (Alt+Shift+/)"))
+      .child(button("emergence-settings", svg("mods/tabs-plus/settings.svg").size(14), () => run("mod.open", { name: "emergence-settings" })).tooltip("Emergence settings (Alt+Shift+,)"))
       .when(Boolean(this.update), (el) => {
         const u = this.update, ink = u.error ? t.blocked : t.accent;
         return el.child(h_flex().id("emergence-update").h(26).px(8).gap(6).flex_none().items_center().rounded(6).text_size(12).text_color(ink)

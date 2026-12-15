@@ -343,7 +343,7 @@ export default class Spaces extends View {
     // Archive's detail takes two lines (+21); the red line, two more and a gap (+50).
     openOverlay({ mod: "confirm-safe", kind: "window", key: "confirm-safe", width: 440, height: (space ? 270 : 242) + (del ? 0 : 21) + (force ? 50 : 0) + (note ? 40 : 0), props: {
       title: `${del ? "Delete" : "Archive"} worktree?`, name: label,
-      detail: del ? removes(head, n) : "Hides it from the sidebar; the folder stays. Reopen it from ⌘E Jump.",
+      detail: del ? removes(head, n) : "Hides it from the sidebar; the folder stays. Reopen it from Alt+E Jump.",
       path, warn: space ? "Its open space and terminals close." : null, note, action: force ? null : del ? "Delete" : "Archive", danger: del,
       command: { name: `spaces-plus.${kind}` },
       extra: force ? { action: "Delete permanently", warn: forceWarn(changeCount(st)), command: { name: "spaces-plus.force-delete" } } : null } });

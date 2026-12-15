@@ -34,7 +34,7 @@ export function exportMenu(div, m, ui, warn, on, inline = false) {
     .p(6).flex().flex_col().gap(2).rounded(10).border(1).border_color(ui.border).bg(ui.surface)
     .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
     .when(!!m.scopes, (el) => el.child(div().pb(4).child(seg("export-scope", [["whole", "Whole drawing"], ["selection", "Selection"]], m.scope, on.scope))))
-    .child(row(m.rows[0], "⌘⇧C", null, on.copy))
+    .child(row(m.rows[0], "Ctrl+Shift+C", null, on.copy))
     .child(row(m.rows[1], m.png.label, m.png.warning, on.png, warn))
     .child(row(m.rows[2], "", m.svg.note, on.svg))
     .when(!!m.status, (el) => el.child(div().id("export-status").px(8).py(4).text_size(12).text_color(m.status?.error ? warn : ui.muted).child(m.status?.text ?? "")))

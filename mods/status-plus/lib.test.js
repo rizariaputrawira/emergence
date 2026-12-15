@@ -193,7 +193,7 @@ test("ctxSegment: Codex and pi, exact; pi with compaction off or no window light
   expect(ctxSegment(codex, 1200)).toMatchObject({ name: "Codex", level: "ok", line: 14 });
   expect(ctxSegment({ ...codex, used: 420000 }, 1200).level).toBe("near");
   const pi = { harness: "pi", model: "gpt-5.5", used: 71347, point: 255616, window: 272000, estimate: false, source: "pi's default, 16k below the window" };
-  expect(ctxSegment(pi, 1200)).toMatchObject({ name: "pi", line: 15 });
+  expect(ctxSegment(pi, 1200)).toMatchObject({ name: "Pi", line: 15 });
   expect(ctxSegment({ ...pi, point: null, source: "compaction is off (compaction.enabled: false)" }, 1200))
     .toMatchObject({ lit: 0, line: null, tip: "Where it compacts is unknown. Click for details." });
   expect(ctxSegment({ harness: "codex", error: "no Codex session file open in this pane" }, 1200))
@@ -241,7 +241,7 @@ test("ctxSegment: the model's name in place of the agent's at every width, with 
 
 test("ctxSegment: not read is no dots lit, '–', dim, with the reason", () => {
   expect(ctxSegment({ harness: "omp", error: "no ~/.omp/agent/terminal-sessions/<tty> for this pane" }, 1200))
-    .toEqual({ id: "ctx", name: "omp", lit: 0, text: "–", level: "off", tip: "omp: no ~/.omp/agent/terminal-sessions/<tty> for this pane" });
+    .toEqual({ id: "ctx", name: "OMP", lit: 0, text: "–", level: "off", tip: "OMP: no ~/.omp/agent/terminal-sessions/<tty> for this pane" });
 });
 
 test("ctxSegment: yellow from 80% of the point, orange from 95% up to it, red past it; an estimate too", () => {
@@ -272,14 +272,14 @@ test("barSegments: context first, each behind its own switch; kept while a panel
 test("ctxDetail: the popup's header (harness and model), its level and what set the point", () => {
   const set_by = "modelSettings.claude-opus-5-5.autoCompactWindow in ~/.claude/settings.json";
   expect(ctxDetail({ ...CLAUDE, set_by })).toEqual({ title: "Claude Code", model: "claude-opus-5-5", level: "ok", setBy: set_by });
-  expect(ctxDetail({ ...OMP, set_by: "omp's default" })).toEqual({ title: "omp", model: "anthropic/claude-opus-5-5", level: "ok", setBy: "omp's default" });
+  expect(ctxDetail({ ...OMP, set_by: "omp's default" })).toEqual({ title: "OMP", model: "anthropic/claude-opus-5-5", level: "ok", setBy: "omp's default" });
   expect(ctxDetail({ ...OMP, used: 200000 }).level).toBe("crit");
   expect(ctxDetail({ ...CLAUDE, point: null, window: null, model: null, source: null }))
     .toEqual({ title: "Claude Code", model: "model unknown", level: "ok", setBy: "unknown" });
   // Codex and pi have no set_by: the popup shows the source, which names the key (the bar's tooltip no longer does)
   expect(ctxDetail({ ...OMP, harness: "codex", set_by: null, source: "model_auto_compact_token_limit 300k" }))
     .toMatchObject({ title: "Codex", setBy: "model_auto_compact_token_limit 300k" });
-  expect(ctxDetail({ ...OMP, harness: "pi", set_by: null }).title).toBe("pi");
+  expect(ctxDetail({ ...OMP, harness: "pi", set_by: null }).title).toBe("Pi");
 });
 
 test("ctxLegend: used with its share, left before the point, the window past it; no point: what's left in the window", () => {

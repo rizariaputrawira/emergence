@@ -104,7 +104,7 @@ def procs_from(ps: str, pid: int) -> list:
         if len(parts) < 3 or not parts[0].isdigit() or not parts[1].isdigit():
             continue
         p = int(parts[0])
-        rows[p] = Proc(p, None if parts[2] in ("??", "-") else parts[2])
+        rows[p] = Proc(p, None if parts[2] in ("?", "??", "-") else parts[2])
         kids.setdefault(int(parts[1]), []).append(p)
     out, todo = [], deque([pid])
     while todo:

@@ -221,7 +221,7 @@ export class LibraryView {
   }
 
   key(e, cx) {
-    const k = e.keystroke.replace(/^fn-/, ""); // Esc can come as fn-escape (some Mac keyboards)
+    const k = e.keystroke.replace(/^fn-/, "").replace(/^ctrl-/, "cmd-"); // Esc can come as fn-escape (some Mac keyboards)
     if (this.renaming) { if (k === "escape") { this.renaming = null; this.focus.focus(); cx.notify(); } return; }
     if (k === "enter") { if (Date.now() - (this.enterAt ?? 0) < 50) return; this.enterAt = Date.now(); } // ponytail: the search box's submit and its key-down may both bring one ↵
     const rows = this.rows(), row = this.current(rows);

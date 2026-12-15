@@ -119,7 +119,7 @@ def omp_session(a: dict, env: Env) -> str | None:
     if not a.get("pid"):
         return None
     for p in env.procs(int(a["pid"])):
-        ptr = os.path.join(env.home, ".omp", "agent", "terminal-sessions", p.tty or "")
+        ptr = os.path.join(env.home, ".omp", "agent", "terminal-sessions", (p.tty or "").replace("/", "-"))
         if p.tty and os.path.isfile(ptr):
             with open(ptr, encoding="utf-8") as f:
                 lines = f.read().splitlines()

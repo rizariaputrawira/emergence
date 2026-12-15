@@ -188,7 +188,7 @@ export function segments({ cpu, mem, disk, battery }, width) {
 // ---- The focused agent's context (context.py reads it) ----
 
 const CTX_READ = ["claude", "omp", "codex", "pi"]; // the harnesses context.py reads; OpenCode: not yet
-const CTX_NAMES = { claude: "Claude", omp: "omp", codex: "Codex", pi: "pi" };
+const CTX_NAMES = { claude: "Claude", omp: "OMP", codex: "Codex", pi: "Pi" };
 export const CTX_DOTS = 32; // the meter: 2 rows × 16 columns, filled column by column
 export function ctxHarness(term, agent) {
   const h = harnessOf(agent?.app, term?.program?.key);
@@ -208,7 +208,7 @@ export function ctxSegment(c, width) {
   return { ...seg, ...meter, tip: `${tip}. Click for details.` };
 }
 
-const CTX_TITLES = { claude: "Claude Code", omp: "omp", codex: "Codex", pi: "pi" };
+const CTX_TITLES = { claude: "Claude Code", omp: "OMP", codex: "Codex", pi: "Pi" };
 
 // context.py's answer -> the context popup's header: the harness and model, the level (the bar's) and what set the point.
 export function ctxDetail(c) {

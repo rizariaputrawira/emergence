@@ -14,7 +14,12 @@
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { exec, hc, run, theme, props, nextCommand, focused, panes, agents, terminals, spaces, knownAgents, notify,
-  openOverlay, closeOverlay, appHome, home, layout, shared, setShared } from "herdr";
+  openOverlay, closeOverlay, appHome, settings, home, layout, shared, setShared } from "herdr";
+
+const execHome = () => {
+  const h = appHome();
+  return settings()?.wsl ? h.replace(/^([A-Za-z]):[\\/]/, (_, d) => `/mnt/${d.toLowerCase()}/`).replace(/\\/g, "/") : h;
+};
 import { NAMES, harnessOf, decide, noticeFor, tabsOf, started, claim, BANNER, withoutTab, INTRO, withoutStarting, withoutStale, sideFrame, entry } from "./lib.js";
 import { slotView, show as showSlot } from "./slots.js";
 import { holder } from "./keyboard.js";
@@ -26,8 +31,8 @@ const find = (n, id) => (n?.id === id ? n : (n?.children ?? []).map((c) => find(
 const choices = () => shared("side.harnesses") ?? null;
 const say = (n, level = "info") => n && notify({ ...n, level });
 const warn = (n) => say(n, "warning");
-const py = (file, args, timeout = 30000) => exec("python3", ["-B", `${appHome()}/mods/side/${file}`, ...args], { timeout });
-const SLOT_DIR = () => `${appHome()}/data/side/slots`;
+const py = (file, args, timeout = 30000) => exec("python3", ["-B", `${execHome()}/mods/side/${file}`, ...args], { timeout });
+const SLOT_DIR = () => `${execHome()}/data/side/slots`;
 const layoutSlots = () => (find(layout(), "side-slots")?.children ?? []).map((c) => c.id);
 const view = () => slotView(terminals(), layoutSlots(), shared("side.tabs") ?? {}, Date.now());
 const onSide = () => !find(layout(), "panel")?.hidden && find(layout(), "panel-body")?.active === "side";
@@ -133,7 +138,7 @@ export default class Side extends View {
       const pid = terminals().find((t) => t.address === pane.terminal)?.foreground?.pid;
       const found = await helper("locate", { harness: h, pid, cwd: pane.cwd });
       if (found.error) return warn(noticeFor(found, h));
-      const made = await helper("copy", { session: found.session, pid, dataDir: `${appHome()}/data/side` });
+      const made = await helper("copy", { session: found.session, pid, dataDir: `${execHome()}/data/side` });
       if (made.error) return warn(noticeFor(made, h));
       if (!slotted) run("terminal.open", { argv: made.launch.argv, folder: made.launch.cwd, place: "right", name: `${NAMES[h]} · side` });
       else if (!(await this.start(spot, made.launch, about))) return;
@@ -158,7 +163,7 @@ export default class Side extends View {
   async host(slot) {
     starting[slot] = Date.now();
     const r = await hc(["run", "--bg", "--name", slot, "--cwd", home(), "--no-parent", "--no-notify", "--",
-      "python3", "-B", `${appHome()}/mods/side/host.py`, "serve", slot, SLOT_DIR()]);
+      "python3", "-B", `${execHome()}/mods/side/host.py`, "serve", slot, SLOT_DIR()]);
     const said = (r.stderr || r.stdout).trim().split("\n").pop();
     let kind = null;
     try { kind = JSON.parse(said).error?.kind ?? null; } catch {} // not JSON: an error said in words
@@ -215,7 +220,7 @@ export default class Side extends View {
     else if (d?.close) { run("layout.hide", { id: "side-slots" }); if (d.close === "panel") run("layout.hide", { id: "panel" }); }
     const tabs = tabsOf(open, shared("side.tabs") ?? {});
     const bar = h_flex().id("side-header").size_full().px(8).gap(4).items_center().bg(t.chrome).border_b_1().border_color(t.border).text_size(12);
-    if (!tabs.length) return bar.child(div().px(8).text_color(t.dim).truncate().child("Press ⌘⌥/ on an agent to ask it something on the side"));
+    if (!tabs.length) return bar.child(div().px(8).text_color(t.dim).truncate().child("Press Alt+/ on an agent to ask it something on the side"));
     return bar.children(tabs.map(({ slot, label }) => h_flex().id(`tab-${slot}`).h(26).pl(10).pr(4).gap(6).items_center().rounded(6)
       .cursor_pointer().map((el) => slot === stack?.active ? el.bg(t.selected).text_color(t.foreground) : el.text_color(t.muted))
       .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click(() => show(slot))

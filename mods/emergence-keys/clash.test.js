@@ -46,7 +46,7 @@ test("clashes: a global binding of a key Jump handles is caught; Jump's own sect
   expect(strokes("↑ ↓ · [ ] · / or ⌘F · ⌘\\ · Esc")).toEqual(["up", "down", "[", "]", "/", "cmd-f", "cmd-\\", "escape"]);
 });
 
-test("the Keys window lists ⌘E's own keys", async () => {
+test("the Keys window lists Jump's own keys", async () => {
   const jump = GROUPS.flatMap(([, list]) => list).filter(([k]) => k.mod === "jump" || k.section === "mod:jump");
-  expect(jump.map(([k]) => k.keys ?? k.action)).toEqual([["jump.down", "jump.up"], "↵ · ⌘↵", "⌃Y · ⌃R", "⌘O"]);
+  expect(jump.map(([k]) => k.keys ?? k.action)).toEqual([["jump.down", "jump.up"], "↵ · Ctrl+Enter", "Ctrl+Y · Ctrl+R", "Ctrl+O"]);
 });

@@ -164,7 +164,7 @@ export const commentsView = {
         .child(this.tagRow(t, "talk", this.talkTag, (k) => (this.talkTag = k)))
         .child(div().rounded(6).bg(t.background).border_1().border_color(t.input).px(8).py(6).on_mouse_down("left", field).child(Textarea.new(this.talkBox).id("talk-box").h(56).w_full().text_size(13)))
         .when(Boolean(err), (el) => el.child(div().text_size(12).text_color(t.blocked).child(err)))
-        .child(h_flex().justify_end().child(this.button(t, "talk-post", this.talkPosting ? "Posting…" : "Comment  ⌘↵", (cx) => this.postTalk(cx), true, this.talkPosting))));
+        .child(h_flex().justify_end().child(this.button(t, "talk-post", this.talkPosting ? "Posting…" : "Comment  Ctrl+Enter", (cx) => this.postTalk(cx), true, this.talkPosting))));
   },
 
   postTalk(cx) {
@@ -212,7 +212,7 @@ export const commentsView = {
         .child(icon("message").size(13).text_color(t.accent))
         .child(div().flex_none().text_size(12).text_color(t.muted).child(`Comment on ${where}`))
         .child(div().flex_1())
-        .child(div().min_w(0).truncate().text_size(11).text_color(t.dim).child("⌘↵ post · Esc cancel")))
+        .child(div().min_w(0).truncate().text_size(11).text_color(t.dim).child("Ctrl+Enter post · Esc cancel")))
       .child(this.tagRow(t, "compose", this.tag, (k) => (this.tag = k)))
       .child(div().rounded(6).bg(t.background).border_1().border_color(t.input).px(8).py(6).on_mouse_down("left", field).child(Textarea.new(this.composer).id("composer").h(64).w_full().text_size(13)))
       .when(Boolean(this.composeError), (el) => el.child(div().text_size(12).text_color(t.blocked).child(this.composeError)))

@@ -460,13 +460,13 @@ export default class Jump extends View {
         if (by) cx.stop_propagation();
         else if (ctrl && e.key === "r") { cx.stop_propagation(); this.restore(cx); }
         else if (ctrl && e.key === "y") { cx.stop_propagation(); this.copy(cx); }
-        else if (cmd && e.key === "o") { cx.stop_propagation(); this.openWeb(cx); }
+        else if ((cmd || ctrl) && e.key === "o") { cx.stop_propagation(); this.openWeb(cx); }
       })
       .child(h_flex().h(52).flex_none().px(16).gap(10).items_center().border_b(1).border_color(t.border)
         .child(svg("mods/workspace-chrome/search.svg").size(16).flex_none().text_color(t.dim))
         .child(Input.new(this.input).id("jump-input").flex_1().h_full().text_size(15).text_color(t.foreground))
         .child(div().flex_none().text_size(11).text_color(t.dim).child(parseQuery(this.input.value()).text.trim() ? `${l.shown} of ${l.total} ${noun}` : `${l.total} ${noun}`))
-        .child(div().flex_none().text_size(11).text_color(t.dim).child(said ?? `↑↓ · ↵ go · ⌘↵ window · ctrl-y copy${rows[at]?.kind === "commit" ? " · ⌘O web" : ""} · ctrl-r last search`))
+        .child(div().flex_none().text_size(11).text_color(t.dim).child(said ?? `↑↓ · ↵ go · Ctrl+Enter window · Ctrl+Y copy${rows[at]?.kind === "commit" ? " · Ctrl+O web" : ""} · Ctrl+R last search`))
         .child(this.dialog.escChip(t)))
       .child(h_flex().flex_none().px(16).py(6).gap(12).items_center().text_size(12).text_color(t.muted) // the prefixes (query.js), as board B1
         .child("Type a prefix for one place:")

@@ -13,8 +13,8 @@ test("decide: not an agent, coming, then choose, off, open", () => {
   });
   expect(decide("codex", {}, supported)).toEqual({ action: "notice", notice: { title: "Side chat for Codex is coming" } });
   // No adapter yet: "coming", never "off" (a leftover switch) and never the chooser, which can't help.
-  expect(decide("omp", { omp: false }, supported)).toEqual({ action: "notice", notice: { title: "Side chat for omp is coming" } });
-  expect(decide("omp", null, supported)).toEqual({ action: "notice", notice: { title: "Side chat for omp is coming" } });
+  expect(decide("omp", { omp: false }, supported)).toEqual({ action: "notice", notice: { title: "Side chat for OMP is coming" } });
+  expect(decide("omp", null, supported)).toEqual({ action: "notice", notice: { title: "Side chat for OMP is coming" } });
   expect(decide("claude", { claude: true }, supported)).toEqual({ action: "open" });
   expect(decide("opencode", {}, supported)).toEqual({ action: "open" }); // installed and never switched: on
 });

@@ -12,7 +12,7 @@ from . import pi_format
 
 def locate(req: dict, env) -> dict:
     for p in env.procs(int(req["pid"])):
-        ptr = os.path.join(env.home, ".omp", "agent", "terminal-sessions", p.tty or "")
+        ptr = os.path.join(env.home, ".omp", "agent", "terminal-sessions", (p.tty or "").replace("/", "-"))
         if not p.tty or not os.path.isfile(ptr):
             continue
         with open(ptr, encoding="utf-8") as f:

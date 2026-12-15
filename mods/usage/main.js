@@ -4,7 +4,12 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { exec, appHome, theme, props, run, layout, shared, setShared, closeOverlay, nextCommand } from "herdr";
+import { exec, appHome, settings, theme, props, run, layout, shared, setShared, closeOverlay, nextCommand } from "herdr";
+
+const execHome = () => {
+  const h = appHome();
+  return settings()?.wsl ? h.replace(/^([A-Za-z]):[\\/]/, (_, d) => `/mnt/${d.toLowerCase()}/`).replace(/\\/g, "/") : h;
+};
 import { holder } from "./keyboard.js";
 import { alpha } from "./charts.js";
 import { skillsOf, summarize, outputOf, heat, startOfDay, addDays, DAY, LENGTHS, span, keepOf, tabAfter } from "./lib.js";
@@ -34,7 +39,7 @@ const SLOW_MS = 5000; // a scan running past this says why (a first scan reads e
 function startScan(quick) {
   scanned = Date.now();
   const sessions = (async () => {
-    const r = await exec("python3", [`${appHome()}/mods/usage/scan.py`], { timeout: 600000 });
+    const r = await exec("python3", [`${execHome()}/mods/usage/scan.py`], { timeout: 600000 });
     if (r.code !== 0) throw new Error(r.stderr.trim().split("\n").pop() || `scan.py exited ${r.code}`);
     data = JSON.parse(r.stdout);
   })();
@@ -42,7 +47,7 @@ function startScan(quick) {
     if (quick && Date.now() - outputAt <= 15 * 60000) return;
     // Your commits, PRs and worktrees in the repos the sessions name, for the last year.
     const repos = [...new Set(data.sessions.map((s) => s.repo).filter(Boolean))];
-    const o = await exec("python3", [`${appHome()}/mods/usage/output.py`, String(addDays(Date.now(), -365)), ...repos], { timeout: 180000 });
+    const o = await exec("python3", [`${execHome()}/mods/usage/output.py`, String(addDays(Date.now(), -365)), ...repos], { timeout: 180000 });
     if (o.code === 0) { output = JSON.parse(o.stdout); outputAt = Date.now(); }
   }).finally(() => { scanned = Date.now(); inflight = null; });
   return { sessions, done };

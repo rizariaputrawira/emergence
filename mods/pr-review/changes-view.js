@@ -85,7 +85,7 @@ export const changesView = {
 
   fileKey({ key, modifiers }) {
     const c = this.changesPane, s = c.cur, d = s?.diffs.get(ENTRY), file = s && picked(c, s);
-    if (key === "f" && modifiers.platform && file) c.openFind(s);
+    if (key === "f" && (modifiers.platform || modifiers.control) && file) c.openFind(s);
     else if (key === "escape" && c.finding) c.closeFind();
     else if (key === "escape" && c.narrow && file) this.backToFiles();
     else if (c.typing || !d?.files.length) return false; // the find box's own keys

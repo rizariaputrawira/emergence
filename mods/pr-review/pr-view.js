@@ -103,7 +103,7 @@ export const prView = {
     const { d, local, pr, files, title, sub, quiet } = this.entryInfo(s);
     const side = !bare && this.side();
     const treeOn = side ? this.filesOpen : !bare && d.view !== "diff";
-    const rail = this.railOn(), railBtn = this.iconBtn("rail-toggle", rail ? "panel-left-close" : "panel-left-open", rail ? "Hide pull requests  ⌘\\" : "Show pull requests  ⌘\\", () => this.toggleRail());
+    const rail = this.railOn(), railBtn = this.iconBtn("rail-toggle", rail ? "panel-left-close" : "panel-left-open", rail ? "Hide pull requests  Ctrl+\\" : "Show pull requests  Ctrl+\\", () => this.toggleRail());
     // the room the header has: the panel less the 281px list beside it
     const room = (this.width ?? Infinity) - (rail && !bare ? 281 : 0), compact = !this.narrow && room < TIGHT;
     const nFiles = `${files.length} file${files.length === 1 ? "" : "s"}`, seen = this.viewedOf(s, d);

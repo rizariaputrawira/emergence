@@ -63,7 +63,7 @@ function sizedRow(get) {
 }
 
 // Which of the sidebar's sections show (shared sidebar.off, {inbox?, ports?, "side-chats"?: true}; each reads its own).
-const SHOW = [["inbox", "Inbox", "The agents waiting on you. Off: ⌘⇧I goes straight to the first one."],
+const SHOW = [["inbox", "Inbox", "The agents waiting on you. Off: Alt+Shift+I goes straight to the first one."],
   ["ports", "Ports", "The servers on this Mac, checked every 5 seconds. Off: not checked at all."],
   ["side-chats", "Side chats", "The open side chats. Off: only the list goes; chats keep running."]];
 function showRows(get) {
@@ -88,7 +88,7 @@ export function sections(get, known) {
     { title: "Library", rows: [flip("skills.big", "Large skill window",
       "Skills open almost screen-sized; dragging an edge keeps your size.",
       big, [["skills.big", !big], ["skills.wsize", null]])] }, // the window's own size toggle clears it too
-    { title: "Side chats", about: "The harnesses ⌘⌥/ opens a side chat for.", rows: sideRows(get, known),
+    { title: "Side chats", about: "The harnesses Alt+/ opens a side chat for.", rows: sideRows(get, known),
       empty: "Shows once Side chats has loaded in the emergence layout." },
     { title: "Welcome", rows: [{ id: "welcome", name: "Welcome page", about: "What Emergence adds, what to try first, and what's left to set up.",
       open: ["mod.open", { name: "emergence-welcome" }] }] },

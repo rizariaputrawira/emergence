@@ -42,13 +42,13 @@ export function drawingPane(v, t, r, now, real = null) {
       .when(!!r.broken, (el) => el.child(div().text_size(12).text_color(t.blocked).truncate().child(`Can't read it: ${r.broken}`))))
     .child(v.picking === r.name ? picker(v, t, r) : v.exportFor === r.name ? exportPart(v, t, r) : v_flex().gap(1)
       .child(action(t, "act-open", "Open", "↵", (cx) => v.open(r, cx)))
-      .child(action(t, "act-pin", r.pinned ? "Unpin" : "Pin", "⌘S", (cx) => v.act(r, "pin", cx)))
-      .child(action(t, "act-rename", "Rename", "⌘R", (cx) => { v.startRename(r); cx.notify(); }))
+      .child(action(t, "act-pin", r.pinned ? "Unpin" : "Pin", "Ctrl+S", (cx) => v.act(r, "pin", cx)))
+      .child(action(t, "act-rename", "Rename", "Ctrl+R", (cx) => { v.startRename(r); cx.notify(); }))
       .child(action(t, "act-duplicate", "Duplicate", "", (cx) => v.act(r, "duplicate", cx)))
-      .child(action(t, "act-file", "File under…", "⌘K", (cx) => v.pick(r, cx)))
-      .when(!!v.exporter, (el) => el.child(action(t, "act-export", "Export…", "⌥⌘E", (cx) => v.openExport(r, cx))))
+      .child(action(t, "act-file", "File under…", "Ctrl+K", (cx) => v.pick(r, cx)))
+      .when(!!v.exporter, (el) => el.child(action(t, "act-export", "Export…", "Alt+Ctrl+E", (cx) => v.openExport(r, cx))))
       .when(!!suggestion, (el) => el.child(action(t, "act-suggest", `File under ${suggestion ? repoName(suggestion.key) : ""}`, "", (cx) => v.act(r, { repo: suggestion }, cx))))
-      .child(action(t, "act-trash", "Trash", "⌘⌫", (cx) => v.act(r, "trash", cx), true)));
+      .child(action(t, "act-trash", "Trash", "Ctrl+Backspace", (cx) => v.act(r, "trash", cx), true)));
 }
 
 export function trashPane(v, t, r, now) {
@@ -60,7 +60,7 @@ export function trashPane(v, t, r, now) {
       .child(div().text_size(12).text_color(r.daysLeft <= 3 ? t.blocked : t.muted).child(`Removed for good in ${r.daysLeft} day${r.daysLeft === 1 ? "" : "s"}`)))
     .child(v_flex().gap(1)
       .child(action(t, "act-restore", "Restore", "↵", (cx) => v.act(r, "restore", cx)))
-      .child(action(t, "act-forever", v.confirming === r.name ? "Delete forever? Press again" : "Delete forever", "⌘⌫", (cx) => v.act(r, "forever", cx), true)));
+      .child(action(t, "act-forever", v.confirming === r.name ? "Delete forever? Press again" : "Delete forever", "Ctrl+Backspace", (cx) => v.act(r, "forever", cx), true)));
 }
 
 // File under: the repos it's filed under, ticked; any known repo toggles; Another repo… picks a folder in one.

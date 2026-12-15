@@ -6199,11 +6199,11 @@ var Excalidraw = class extends View {
   // ---- keys --------------------------------------------------------------------------
   onKey(e4, cx) {
     if (this.editing) {
-      if (["cmd-c", "cmd-x", "cmd-v"].includes(e4.keystroke)) cx.stop_propagation(); // herdr-mods: the text box's, not the agent's prompt's
+      if (["cmd-c", "cmd-x", "cmd-v", "ctrl-c", "ctrl-x", "ctrl-v"].includes(e4.keystroke)) cx.stop_propagation(); // herdr-mods: the text box's, not the agent's prompt's
       if (e4.key === "escape") this.endEdit(cx, {});
       return;
     }
-    const k2 = e4.keystroke;
+    const k2 = e4.keystroke.replace(/^ctrl-/, "cmd-");
     if (this.flow && !/^cmd-(left|right|up|down)$/.test(k2) && k2 !== "enter" && k2 !== "escape") this.flowCommit(cx); // herdr-mods: any other key adds the previews first
     const map = this.map();
     if (k2 === "cmd-o") return openLibrary(this.inWindow); // herdr-mods

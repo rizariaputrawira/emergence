@@ -116,7 +116,7 @@ export function owner(pid, procs, cwd, ctx) {
 // Who started a process Herdr doesn't own, so a row never just says "no agent": the agent CLI on its parent chain
 // (claude, codex…), the app at the chain's top (/Applications/<App>.app, never Herdr), or, when its parent is gone,
 // the Claude session whose scratchpad it was left in. place: its worktree's name, else its folder's.
-const AGENT_NAMES = { claude: "Claude", codex: "Codex", opencode: "OpenCode", pi: "pi", omp: "omp" };
+const AGENT_NAMES = { claude: "Claude", codex: "Codex", opencode: "OpenCode", pi: "Pi", omp: "OMP", antigravity: "Antigravity", agy: "Antigravity" };
 const APP = /^(?:\/System|\/Users\/[^/]+)?\/Applications\/(?:Utilities\/)?([^/]+)\.app\//;
 export function startedBy(pid, procs, cwd) {
   let agent = null, app = null;

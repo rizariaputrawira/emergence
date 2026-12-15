@@ -520,7 +520,7 @@ test("the key line names ⌘↵ and ctrl-y", () => {
   const c = withCommits("");
   stand.said.length = 0;
   c.draw();
-  expect(stand.said.some((t) => t.includes("⌘↵ window · ctrl-y copy"))).toBe(true);
+  expect(stand.said.some((t) => t.includes("Ctrl+Enter window · Ctrl+Y copy"))).toBe(true);
 });
 
 test("⌘↵ with the Git window already open names the commit to it and opens no second one (its comment stays)", async () => {
@@ -574,11 +574,11 @@ test("the key line names ⌘O only on a commit", async () => {
   await c.release();
   stand.said.length = 0;
   c.draw();
-  expect(stand.said.some((t) => t.includes("⌘↵ window · ctrl-y copy · ⌘O web"))).toBe(true);
+  expect(stand.said.some((t) => t.includes("Ctrl+Enter window · Ctrl+Y copy · Ctrl+O web"))).toBe(true);
   const s = withCommits("s:app");
   stand.said.length = 0;
   s.draw();
-  expect(stand.said.some((t) => t.includes("⌘O"))).toBe(false);
+  expect(stand.said.some((t) => t.includes("Ctrl+O"))).toBe(false);
 });
 
 // ---- d: drawings (Excalidraw's index.json); ↵ the panel, ⌘↵ a window, ctrl-y the file ----
@@ -675,7 +675,7 @@ test("ctrl-y on a drawing copies its file's path", async () => {
 test("a drawing's preview: its sketch, title, shapes, where its words matched, and what ↵ and ⌘↵ do", async () => {
   const { previewOf } = await import("./preview.js");
   const p = previewOf({ kind: "drawing", title: "Payments", nodes: 4, found: "retry the webhook", modified: 5, sketch: "data/excalidraw/.previews/a.svg" }, { ago: () => "2d", tilde: (x) => x });
-  expect(p).toEqual({ title: "Payments", image: "data/excalidraw/.previews/a.svg", lines: ["4 shapes · changed 2d", "“retry the webhook”"], action: "↵ open · ⌘↵ in a window" });
+  expect(p).toEqual({ title: "Payments", image: "data/excalidraw/.previews/a.svg", lines: ["4 shapes · changed 2d", "“retry the webhook”"], action: "↵ open · Ctrl+Enter in a window" });
 });
 
 test("↵ on a drawing writes open.json (only over what it read), gives the panel the keyboard, and closes ⌘E last", async () => {

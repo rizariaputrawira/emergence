@@ -10,7 +10,7 @@ const bindings = [
 test("six cards, in D's order, each with the person's own key or none", () => {
   const c = cards(bindings, {});
   expect(c.map((x) => x.id)).toEqual(["inbox", "jump", "agents", "side", "git", "usage"]);
-  expect(c.map((x) => x.key)).toEqual(["⌘⇧I", "⌘E", "⌘⌥A", null, null, null]);
+  expect(c.map((x) => x.key)).toEqual(["Win+Shift+I", "Win+E", "Win+Alt+A", null, null, null]);
 });
 
 test("a card is done once its id is in tried; two of six done", () => {

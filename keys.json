@@ -1,28 +1,38 @@
 {
   "global": {
-    "cmd-e": "mod.open:jump"
+    "alt-e": "mod.open:jump"
   },
   "layout:emergence": {
-    "cmd-shift-a": "tabs-plus.graph",
-    "cmd-shift-e": "tabs-plus.excalidraw",
-    "cmd-shift-f": "tabs-plus.files",
-    "cmd-shift-g": "tabs-plus.git-changes",
-    "cmd-shift-s": "tabs-plus.side",
-    "cmd-shift-r": "tabs-plus.prs",
-    "cmd-shift-k": "tabs-plus.skills",
-    "cmd-shift-i": "tabs-plus.attention",
-    "cmd-shift-o": "tabs-plus.worktrees",
-    "cmd-shift-u": "tabs-plus.usage",
-    "cmd-b": "tabs-plus.rail",
-    "cmd-shift-/": "mod.open:emergence-keys",
-    "cmd-alt-,": "mod.open:emergence-settings",
-    "cmd-alt-/": "side.chat"
+    "alt-shift-a": "tabs-plus.graph",
+    "alt-shift-e": "tabs-plus.excalidraw",
+    "alt-shift-f": "tabs-plus.files",
+    "alt-shift-g": "tabs-plus.git-changes",
+    "alt-shift-s": "tabs-plus.side",
+    "alt-shift-r": "tabs-plus.prs",
+    "alt-shift-y": "tabs-plus.skills",
+    "alt-shift-i": "tabs-plus.attention",
+    "alt-shift-o": "tabs-plus.worktrees",
+    "alt-shift-u": "tabs-plus.usage",
+    "ctrl-shift-b": "tabs-plus.rail",
+    "alt-shift-/": "mod.open:emergence-keys",
+    "alt-shift-,": "mod.open:emergence-settings",
+    "alt-/": "side.chat"
   },
-  "mod:agent-graph": { "ctrl-h": "tabs-plus.back" },
-  "mod:excalidraw": { "ctrl-h": "tabs-plus.back" },
-  "mod:pr-review": { "ctrl-h": "tabs-plus.back" },
-  "mod:skills": { "ctrl-h": "tabs-plus.back" },
-  "mod:usage": { "ctrl-h": "tabs-plus.back" },
+  "mod:agent-graph": {
+    "ctrl-h": "tabs-plus.back"
+  },
+  "mod:excalidraw": {
+    "ctrl-h": "tabs-plus.back"
+  },
+  "mod:pr-review": {
+    "ctrl-h": "tabs-plus.back"
+  },
+  "mod:skills": {
+    "ctrl-h": "tabs-plus.back"
+  },
+  "mod:usage": {
+    "ctrl-h": "tabs-plus.back"
+  },
   "mod:spaces-plus": {
     "ctrl-j": "inbox.focus",
     "ctrl-l": "spaces-plus.back"

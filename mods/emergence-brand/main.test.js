@@ -29,7 +29,7 @@ test("76 px on the left on a Mac that isn't full screen, else 14", () => {
 const FIND = "Go to a tab, space or agent", HIDE = "Hide the sidebar";
 test("each button is named for a screen reader, and its tooltip adds its key when it has one", () => {
   for (const [keys, find, hide] of [[[], FIND, HIDE],
-    [[{ action: "mod.open:picker", keys: "cmd-p" }, { action: "tabs-plus.rail", keys: "cmd-b" }], `${FIND} (⌘P)`, `${HIDE} (⌘B)`]]) {
+    [[{ action: "mod.open:picker", keys: "cmd-p" }, { action: "tabs-plus.rail", keys: "cmd-b" }], `${FIND} (Win+P)`, `${HIDE} (Win+B)`]]) {
     stand.herdr.keys = () => keys;
     const root = Object.create(Brand.prototype).render();
     for (const [id, name, tip] of [["search", FIND, find], ["sidebar-toggle", HIDE, hide]])

@@ -116,7 +116,7 @@ describe("the Git panel (block prs)", () => {
     body.children = ["files", "changes", "graph", "prs"].map((id) => ({ id }));
     showing("prs");
     const root = view().render(cx), button = (id) => byId(root, `panel-${id}`), icon = (id) => inside(button(id))[0].calls[0];
-    expect([val(button("prs"), "tooltip"), words(button("prs")), icon("prs")]).toEqual(["Git (⌘⇧R)", ["Git"], ["svg", "mods/tabs-plus/git-graph.svg"]]);
+    expect([val(button("prs"), "tooltip"), words(button("prs")), icon("prs")]).toEqual(["Git (Win+Shift+R)", ["Git"], ["svg", "mods/tabs-plus/git-graph.svg"]]);
     expect([button("files") !== undefined, button("changes")]).toEqual([true, undefined]);
     const svg = await Bun.file(new URL("./git-graph.svg", import.meta.url)).text();
     expect(svg).toContain('<circle cx="5" cy="6" r="3"/><path d="M5 9v6"/><circle cx="5" cy="18" r="3"/><path d="M12 3v18"/><circle cx="19" cy="6" r="3"/><path d="M16 15.7A9 9 0 0 0 19 9"/></svg>');
@@ -156,7 +156,7 @@ describe("the Git panel (block prs)", () => {
     const read = async (path) => JSON.parse(await Bun.file(new URL(`../../${path}`, import.meta.url)).text());
     const keys = (await read("keys.json"))["layout:emergence"], layout = await read("layouts/emergence.json");
     const blocks = JSON.stringify(layout), stack = (n) => n.id === "panel-body" ? n : (n.children ?? []).map(stack).find(Boolean);
-    expect([keys["cmd-shift-g"], keys["cmd-shift-r"]]).toEqual(["tabs-plus.git-changes", "tabs-plus.prs"]);
+    expect([keys["alt-shift-g"], keys["alt-shift-r"]]).toEqual(["tabs-plus.git-changes", "tabs-plus.prs"]);
     expect([blocks.includes('"changes"'), blocks.includes('"id":"prs","type":"block","content":{"mod":"pr-review","props":{"panel":true}}')]).toEqual([false, true]);
     expect(stack(layout).children.map((c) => c.id)).toEqual(["files", "graph", "excalidraw", "prs", "skills", "usage", "side"]);
   });
@@ -475,7 +475,7 @@ test("the hidden-only controls are named for a screen reader: the button without
     sidebar = { hidden: true };
     const root = view().render(cx), named = (id) => ["role", "accessibility_label"].map((k) => val(byId(root, id), k));
     expect([named("sidebar-show"), named("sidebar-needs")]).toEqual([["button", "Show the sidebar"], ["button", needs]]);
-    expect(val(byId(root, "sidebar-show"), "tooltip")).toBe("Show the sidebar (⌘B)");
+    expect(val(byId(root, "sidebar-show"), "tooltip")).toBe("Show the sidebar (Win+B)");
   }
 });
 

@@ -3,11 +3,12 @@
 // Herdr's program icons (omp's ships with the inbox) and one hue per harness from the Okabe–Ito palette:
 // colour-blind safe, far apart, readable in light and dark themes. omp and Claude get the most distant pair.
 export const HARNESS = {
-  omp: { name: "omp", icon: "mods/inbox/omp.svg", tint: false, color: "#56b4e9" }, // sky blue
+  omp: { name: "OMP", icon: "mods/inbox/omp.svg", tint: false, color: "#56b4e9" }, // sky blue
+  antigravity: { name: "Antigravity", icon: "icons/antigravity.svg", tint: false, color: "#8b5cf6" }, // violet
   claude: { name: "Claude Code", icon: "icons/claude.svg", tint: false, color: "#e69f00" }, // orange
   codex: { name: "Codex", icon: "icons/codex.svg", tint: false, color: "#009e73" }, // bluish green
   opencode: { name: "OpenCode", icon: "icons/opencode.svg", tint: true, color: "#cc79a7" }, // reddish purple
-  pi: { name: "pi", icon: "icons/pi.svg", tint: true, color: "#f0e442" }, // yellow
+  pi: { name: "Pi", icon: "icons/pi.svg", tint: true, color: "#f0e442" }, // yellow
 };
 export const ORDER = Object.keys(HARNESS);
 export const EFFORT = ["off", "minimal", "low", "medium", "high", "xhigh", "max", "default"];

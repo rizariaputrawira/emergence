@@ -36,8 +36,12 @@ COUNTS_VERSION = 1
 BATCH = 200  # commits per `git show`, well under any argv limit
 
 
+def _norm_app(p):
+    return re.sub(r"^([A-Za-z]):[\\/]", lambda m: f"/mnt/{m.group(1).lower()}/", p).replace("\\", "/") if os.name == "posix" and p else p
+
+
 def counts_path():
-    app = os.environ.get("HERDR_APP_HOME") or os.path.join(os.path.expanduser("~"), ".config", "herdr-app")
+    app = _norm_app(os.environ.get("HERDR_APP_HOME")) or os.path.join(os.path.expanduser("~"), ".config", "herdr-app")
     return os.path.join(app, "data", "usage", "commits.json")
 
 

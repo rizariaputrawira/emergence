@@ -79,7 +79,7 @@ test("the context popup draws a grid of dots with a legend (used and its share, 
   popup.key({ key: "escape" }, { stop_propagation() {} });
   expect(closed).toEqual(["o1"]);
   drawPopup({ ...ANSWER, harness: "omp", estimate: false, used: 44000, point: 174400, window: 872000 });
-  expect(stand.said).toEqual(expect.arrayContaining(["omp, m", "44k · 25%", "130k", "698k"]));
+  expect(stand.said).toEqual(expect.arrayContaining(["OMP, m", "44k · 25%", "130k", "698k"]));
   drawPopup({ ...ANSWER, point: null });
   expect(stand.said).toEqual(expect.arrayContaining(["182k", "Left in the window", "818k"]));
   expect(stand.said).not.toContain("Past the compaction point");

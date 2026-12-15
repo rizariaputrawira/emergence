@@ -9,7 +9,7 @@ import { cards, command, setup, CARDS } from "./lib.js";
 import { holdKeyboard, DIALOG, dialogButton } from "./dialog.js";
 
 const PROMPT = "Have Codex review this branch, read-only.";
-const AGENTS = { claude: "Claude Code", codex: "Codex", pi: "pi", agy: "agy", omp: "omp", opencode: "OpenCode" };
+const AGENTS = { claude: "Claude Code", codex: "Codex", pi: "Pi", agy: "Antigravity", omp: "OMP", opencode: "OpenCode" };
 const ok = (p) => p.then((r) => r.code === 0, () => false); // a missing program rejects: not there
 // gh reads its stored token without going online (auth status checks it with GitHub); glab installed counts too.
 const signedIn = async () => await ok(exec("gh", ["auth", "token"])) || await ok(exec("glab", ["--version"]));
@@ -112,7 +112,7 @@ export default class EmergenceWelcome extends View {
         .child(v_flex().flex_1().min_w(0).gap(12).children(pairs))
         .child(v_flex().w(300).flex_none().gap(16).child(this.agents(t, cx)).child(this.setupBox(t))))
       .child(h_flex().pt(14).gap(20).border_t_1().border_color(t.border).text_size(12).text_color(t.dim)
-        .child("⌘⇧/ every key").child("⌘⌥, settings").child(div().flex_1().child("⌘⇧L back to your old layout"))
+        .child("Alt+Shift+/ every key").child("Alt+Shift+, settings").child(div().flex_1().child("Ctrl+Shift+L back to your old layout"))
         .child("Opens once. Settings › Welcome brings it back."));
   }
 }

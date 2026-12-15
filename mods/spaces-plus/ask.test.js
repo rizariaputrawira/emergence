@@ -100,7 +100,7 @@ const NO_HEAD = [new Error("a machine away"), { code: 1 }, { code: null, stdout:
   { code: 1, stdout: "refs/heads/feat/x\n", stderr: "" }, { code: 1, stdout: "", stderr: "odd" }, { code: 0, stdout: "", stderr: "" },
   { code: 0, stdout: "refs/heads/a\nrefs/heads/b\n", stderr: "" }, { code: 0, stdout: "refs/remotes/origin/main\n", stderr: "" }];
 const STAYS = "Removes this folder from disk. Its branch stays.", LOOSE = "Removes this folder from disk. It isn't on a branch.", REMOVES = "Removes this folder from disk.";
-const HIDES = "Hides it from the sidebar; the folder stays. Reopen it from ⌘E Jump.";
+const HIDES = "Hides it from the sidebar; the folder stays. Reopen it from Alt+E Jump.";
 const lost = (n) => (n === 1 ? "1 commit here is on no branch or remote: deleting leaves it behind." : `${n} commits here are on no branch or remote: deleting leaves them behind.`);
 
 test("delete and archive go by the branch just read, never the row's: detached has none, and unknown says nothing about one", async () => {

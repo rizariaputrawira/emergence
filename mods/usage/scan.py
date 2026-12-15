@@ -21,6 +21,7 @@ import time
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from datetime import datetime
+from urllib.parse import unquote
 
 from commits import Log, commit_calls
 from pin import carry, pin_cache
@@ -35,12 +36,17 @@ TS = re.compile(rb'"timestamp":"(\d{4}-[^"]+)"')
 # survive a removed worktree and never include another session's work.
 TOOL_CATS = {
     **dict.fromkeys(("edit", "write", "multiedit", "notebookedit", "apply_patch", "patch", "ast_edit",
-                     "create_file"), "edit"),
-    **dict.fromkeys(("read", "grep", "glob", "find", "ls", "list", "search", "lsp", "view"), "read"),
+                     "create_file", "replace_file_content", "multi_replace_file_content",
+                     "write_to_file", "edit_file", "write_file"), "edit"),
+    **dict.fromkeys(("read", "grep", "glob", "find", "ls", "list", "search", "lsp", "view",
+                     "view_file", "read_file", "list_dir", "grep_search", "find_by_name",
+                     "view_file_outline", "view_code_item"), "read"),
     **dict.fromkeys(("bash", "shell", "exec_command", "local_shell", "eval", "python", "run", "terminal",
-                     "debug"), "bash"),
-    **dict.fromkeys(("webfetch", "websearch", "web_search", "fetch", "browser"), "web"),
-    **dict.fromkeys(("task", "agent", "subagent"), "agent"),
+                     "debug", "run_command"), "bash"),
+    **dict.fromkeys(("webfetch", "websearch", "web_search", "fetch", "browser",
+                     "search_web", "read_url_content"), "web"),
+    **dict.fromkeys(("task", "agent", "subagent", "invoke_subagent", "define_subagent",
+                     "manage_subagents", "send_message", "run_workflow"), "agent"),
 }
 TOOL_PREFIXES = (("str_replace", "edit"), ("web_", "web"), ("spawn", "agent"), ("dispatch", "agent"))
 
@@ -73,7 +79,7 @@ def tool_cat(name):
 # A skill is used when Claude calls its Skill tool, or another harness's agent reads the skill's SKILL.md. A skill
 # named in a prompt's listing, searched for (glob) or written isn't a use. A plugin prefix is dropped.
 SKILL_FILE = re.compile(r"/skills/([^/\s\"']+)/SKILL\.md$")
-READ_TOOLS = {"read", "view", "read_file"}
+READ_TOOLS = {"read", "view", "read_file", "view_file"}
 
 
 def skill_name(name):
@@ -524,8 +530,10 @@ PARALLEL_MIN = 32
 
 
 def parse_file(job):
-    """One session file of a tree harness ("claude", "omp" or "pi"): module-level so worker processes can run it."""
+    """One session file of a tree harness ("claude", "omp", "pi", or "antigravity"): module-level so worker processes can run it."""
     h, path, sub = job
+    if h == "antigravity":
+        return parse_antigravity(path, sub)
     return parse_claude(path, sub) if h == "claude" else parse_pi(path, h, sub)
 
 
@@ -572,8 +580,147 @@ def scan_opencode(home, cache, seen):
                lambda: parse_opencode(db))
 
 
+def _agy_unquote(v):
+    if isinstance(v, str) and len(v) >= 2 and v[0] == '"' and v[-1] == '"':
+        try:
+            return json.loads(v)
+        except ValueError:
+            return v
+    return v
+
+
+def _agy_meta(root):
+    db = os.path.join(root, "conversation_summaries.db")
+    if not os.path.exists(db):
+        return {}
+    out = {}
+    con = None
+    try:
+        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+        for cid, uris_raw, parent, depth in con.execute(
+            "SELECT conversation_id, workspace_uris, parent_conversation_id, nesting_depth FROM conversation_summaries"
+        ):
+            cwd = None
+            if uris_raw:
+                try:
+                    uris = json.loads(uris_raw)
+                except ValueError:
+                    uris = []
+                if isinstance(uris, list) and uris and isinstance(uris[0], str):
+                    u = unquote(uris[0])
+                    if u.startswith("file://"):
+                        u = u[7:]
+                    if len(u) >= 3 and u[0] == "/" and u[2] == ":" and u[1].isalpha():
+                        u = u[1:]
+                    cwd = u or None
+            p = parent or None
+            out[cid] = (cwd, bool(p) or bool(depth), p)
+    except Exception as ex:
+        print(f"usage scan: antigravity meta: {type(ex).__name__}: {ex}", file=sys.stderr)
+    finally:
+        if con is not None:
+            con.close()
+    return out
+
+
+def parse_antigravity(path, meta):
+    sid = os.path.basename(os.path.dirname(os.path.dirname(os.path.dirname(path))))
+    cwd, sub, parent = meta or (None, False, None)
+    r = blank("antigravity", sid, sub)
+    r["cwd"] = cwd
+    if parent:
+        r["parent"] = parent
+    eff, lo, hi, log, pending_cmds = Counter(), None, None, Log(), []
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            try:
+                o = json.loads(line)
+            except ValueError:
+                continue
+            ts = o.get("created_at")
+            if isinstance(ts, str) and ts:
+                lo = ts if lo is None or ts < lo else lo
+                hi = ts if hi is None or ts > hi else hi
+            t = o.get("type")
+            if t == "PLANNER_RESPONSE":
+                r["req"] += 1
+                model = o.get("model")
+                add_usage(r, model, o.get("input_tokens"), o.get("output_tokens"),
+                          o.get("cache_read_tokens"), o.get("cache_write_tokens"), 0)
+                if isinstance(model, str) and "-" in model:
+                    e = norm_effort(model.rsplit("-", 1)[-1])
+                    if e:
+                        eff[e] += 1
+                if o.get("status") == "ERROR":
+                    r["apiErr"] += 1
+                elif o.get("status") == "CANCELED":
+                    r["aborts"] += 1
+                for idx, tc in enumerate(o.get("tool_calls") or ()):
+                    if not isinstance(tc, dict):
+                        continue
+                    name = tc.get("name")
+                    add_tool(r, name)
+                    args = tc.get("args") if isinstance(tc.get("args"), dict) else {}
+                    p = _agy_unquote(args.get("Path") or args.get("AbsolutePath") or args.get("path"))
+                    add_skill(r, skill_read(name, p))
+                    if name == "run_command":
+                        cmd = _agy_unquote(args.get("CommandLine") or args.get("command"))
+                        cmd_cwd = _agy_unquote(args.get("Cwd")) or r["cwd"]
+                        if cmd_cwd and not r["cwd"]:
+                            r["cwd"] = cmd_cwd
+                        r["commits"] += git_commits(cmd)
+                        cid = f"{o.get('step_index')}:{idx}"
+                        log.call(cid, cmd, cmd_cwd, ms(ts))
+                        pending_cmds.append(cid)
+            elif t == "GENERIC":
+                is_err = o.get("status") == "ERROR" or bool(o.get("error"))
+                if is_err:
+                    r["toolErr"] += 1
+                if pending_cmds:
+                    log.result(pending_cmds.pop(0), str(o.get("content") or o.get("error") or ""), is_err)
+            elif t == "ERROR_MESSAGE":
+                r["apiErr"] += 1
+            elif t == "CHECKPOINT":
+                r["compactions"] += 1
+    log.into(r)
+    span(r, lo, hi)
+    return [finish(r, eff)]
+
+
+def scan_antigravity(home, cache, seen):
+    root = os.path.join(home, ".gemini", "antigravity-cli")
+    brain = os.path.join(root, "brain")
+    if not os.path.isdir(brain):
+        return
+    meta_map = _agy_meta(root)
+    stale = []
+    for entry in os.scandir(brain):
+        if not entry.is_dir():
+            continue
+        p = os.path.join(entry.path, ".system_generated", "logs", "transcript.jsonl")
+        if not os.path.isfile(p):
+            continue
+        seen.add(p)
+        try:
+            st = stamp(p)
+        except OSError:
+            continue
+        if cache.get(p, {}).get("st") != st:
+            stale.append((p, st, meta_map.get(entry.name)))
+    jobs = [("antigravity", p, meta) for p, _, meta in stale]
+    if len(jobs) >= PARALLEL_MIN:
+        with ProcessPoolExecutor() as pool:
+            results = list(pool.map(safe_parse, jobs, chunksize=8))
+    else:
+        results = [safe_parse(j) for j in jobs]
+    for (p, st, _), r in zip(stale, results):
+        if r is not None:
+            cache[p] = {"st": st, "r": carry(cache.get(p), r)}
+
+
 HARNESSES = {
     "omp": lambda home, c, s: scan_tree(os.path.join(home, ".omp", "agent", "sessions"), c, s, "omp"),
+    "antigravity": scan_antigravity,
     "claude": lambda home, c, s: scan_tree(os.path.join(home, ".claude", "projects"), c, s, "claude"),
     "codex": scan_codex,
     "opencode": scan_opencode,
@@ -651,8 +798,12 @@ def parent_of(key, r, cache):
 
 # ---------- main ----------
 
+def _norm_app(p):
+    return re.sub(r"^([A-Za-z]):[\\/]", lambda m: f"/mnt/{m.group(1).lower()}/", p).replace("\\", "/") if os.name == "posix" and p else p
+
+
 def scan(home):
-    app = os.environ.get("HERDR_APP_HOME") or os.path.join(home, ".config", "herdr-app")
+    app = _norm_app(os.environ.get("HERDR_APP_HOME")) or os.path.join(home, ".config", "herdr-app")
     cache_path = os.path.join(app, "data", "usage", "cache.json")
     cache, seen = load_cache(cache_path), set()
     for name, fn in HARNESSES.items():

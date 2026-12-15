@@ -381,7 +381,7 @@ export const diffView = {
       .when(f.additions + f.deletions > 0, (el) => el.child(this.counts(t, f.additions, f.deletions)))
       .when(Boolean(key), (el) => el.child(this.viewedBox(t, key, f)))
       .when(this.canExpand(f) && (this.tailLeft(f) || f.rows.some((r, i) => r.kind === "hunk" && this.gapAt(f, i) > 0)), (el) => el.child(this.iconBtn("expand-all", "unfold-vertical", "Show the whole file", (cx) => this.expandAll(s, d, f, cx))))
-      .child(this.iconBtn("find-open", "search", "Find  ⌘F", () => this.openFind(s)))
+      .child(this.iconBtn("find-open", "search", "Find  Ctrl+F", () => this.openFind(s)))
       .child(this.iconBtn("wrap", "wrap-text", this.wrapOn() ? "One line each" : "Wrap long lines", () => setShared("pr-review.wrap", !this.wrapOn())))
       .when(this.splitRoom(), (el) => el.child(this.iconBtn("split", this.splitOn() ? "rows-2" : "columns-2", this.splitOn() ? "Unified diff" : "Side by side",
         () => setShared("pr-review.split", !this.splitOn()))))

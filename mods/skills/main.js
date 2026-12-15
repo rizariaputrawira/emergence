@@ -282,7 +282,7 @@ export default class Skills extends View {
       // ← / →: Skills ↔ Plugins (out of an open plugin), as every panel's arrows walk its tabs; with text in the
       // search box they move its caret instead.
       else if ((k === "left" || k === "right") && !this.input.value()) { this.goto(this.plugin || this.tab === "skills" ? "plugins" : "skills", null); cx.notify(); }
-      else if (k === "cmd-r") this.load(cx, true);
+      else if (k === "cmd-r" || k === "ctrl-r") this.load(cx, true);
       else return;
       cx.stop_propagation();
     };
@@ -305,7 +305,7 @@ export default class Skills extends View {
           .child(div().text_size(13).font_semibold().child("Library"))
           .child(div().text_size(11).text_color(t.dim).child(count))
           .child(div().flex_1())
-          .child(button("sk-rescan", "refresh", "Rescan  ⌘R", (_e, cx) => this.load(cx, true)))
+          .child(button("sk-rescan", "refresh", "Rescan  Ctrl+R", (_e, cx) => this.load(cx, true)))
           .child(button("sk-expand", "expand", "Open as palette", () => run("mod.open", { name: "skills" }))))
         .child(h_flex().h(40).flex_none().px(14).gap(8).items_center().border_b(1).border_color(t.border)
           .child(icon("search").size(14).flex_none().text_color(t.dim))
@@ -331,7 +331,7 @@ export default class Skills extends View {
       .child(h_flex().h(32).flex_none().px(16).gap(16).items_center().border_t(1).border_color(t.border).text_size(11).text_color(t.dim)
         .child(h_flex().gap(6).items_center().child(key("↑")).child(key("↓")).child("move"))
         .child(h_flex().gap(6).items_center().child(key("↵")).child("open"))
-        .child(h_flex().gap(6).items_center().child(key("⌘R")).child(this.loading && cache ? "rescanning…" : "rescan"))
+        .child(h_flex().gap(6).items_center().child(key("Ctrl+R")).child(this.loading && cache ? "rescanning…" : "rescan"))
         .child(div().flex_1())
         .when(Boolean(cache?.repo), (el) => el.child(div().truncate().child(`+ ${tilde(cache.repo)}`))));
   }
