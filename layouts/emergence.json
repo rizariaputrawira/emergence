@@ -176,6 +176,16 @@
                   "active": "files",
                   "children": [
                     {
+                      "id": "kanban",
+                      "type": "block",
+                      "content": {
+                        "mod": "agent-kanban",
+                        "props": {
+                          "panel": true
+                        }
+                      }
+                    },
+                    {
                       "id": "files",
                       "type": "block",
                       "content": {

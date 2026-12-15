@@ -4,6 +4,7 @@ import { glyphs } from "./glyphs.js";
 
 export const GROUPS = [
   ["Panels", [
+    [{ action: "tabs-plus.kanban" }, "Kanban: every agent in columns by status"],
     [{ action: "tabs-plus.files" }, "Files: the repo's files"],
     [{ action: "tabs-plus.git-changes" }, "Changes: what's changed in the repo, in the Git panel"],
     [{ action: "tabs-plus.graph" }, "Agents: every agent, its worktree and PR"],

@@ -28,7 +28,7 @@ beforeEach(() => {
   sidebar = OPEN; panel = 860; shut = false; active = "prs"; zoom = 1; saved = {}; calls = []; wrote = [];
   stand.herdr = {
     layout: () => ({ id: "root", children: [...(sidebar ? [{ id: "sidebar", ...sidebar }] : []),
-      { id: "panel", size: { px: panel }, ...(shut && { hidden: true }), children: [{ id: "panel-body", active, children: [{ id: "files" }, { id: "prs" }] }] }] }),
+      { id: "panel", size: { px: panel }, ...(shut && { hidden: true }), children: [{ id: "panel-body", active, children: [{ id: "kanban" }, { id: "files" }, { id: "prs" }] }] }] }),
     shared: (k) => saved[k], setShared: (k, v) => { saved[k] = v; if (!k.startsWith("welcome.")) wrote.push(k); },
     run: (...a) => { calls.push(a); if (a[1]?.id === "panel") calls.wide = Boolean(view.wideFrom); }, // what remember() and the clamp read as the panel resizes
     settings: () => ({ zoom }), nextCommand: () => new Promise((r) => { next = r; }),
@@ -169,4 +169,15 @@ describe("any other press goes by layout() alone", () => {
     lands({ panel: FULL }); clock(1500);
     expect([...press()]).toEqual([resize(700)]);
   });
+});
+
+test("kanban also supports tabs-plus.wide full size and back", async () => {
+  active = "kanban";
+  await command("wide");
+  expect(calls).toEqual([...HIDE, resize(FULL)]);
+  expect(saved["tabs-plus.wide"]).toBe(true);
+  lands({ sidebar: HIDDEN, panel: FULL }); clock(LATER);
+  await command("wide");
+  expect(calls).toEqual([resize(860), ...SHOW]);
+  expect(saved["tabs-plus.wide"]).toBe(false);
 });

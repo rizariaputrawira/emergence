@@ -4,6 +4,7 @@
   },
   "layout:emergence": {
     "alt-shift-a": "tabs-plus.graph",
+    "alt-shift-b": "tabs-plus.kanban",
     "alt-shift-e": "tabs-plus.excalidraw",
     "alt-shift-f": "tabs-plus.files",
     "alt-shift-g": "tabs-plus.git-changes",
@@ -19,6 +20,9 @@
     "alt-/": "side.chat"
   },
   "mod:agent-graph": {
+    "ctrl-h": "tabs-plus.back"
+  },
+  "mod:agent-kanban": {
     "ctrl-h": "tabs-plus.back"
   },
   "mod:excalidraw": {

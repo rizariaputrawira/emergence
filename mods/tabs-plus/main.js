@@ -11,6 +11,7 @@ import { windowSize, zoom } from "./window-fit.js";
 // Herdr's tab bar plus the Emergence panels beside Files.
 // [layout block id in panel-body, label, icon, default panel width px]; a button's tooltip names its key from keys.json
 const PANELS = [
+  ["kanban", "Kanban", "mods/tabs-plus/kanban.svg", 860],
   ["files", "Files", "mods/files/file.svg", 368],
   ["graph", "Agents", "mods/tabs-plus/graph.svg", 620],
   ["excalidraw", "Excalidraw", "mods/tabs-plus/excalidraw.svg", 760], // mods/excalidraw: a whiteboard agents draw on too (skills/herdr-excalidraw)
@@ -19,9 +20,10 @@ const PANELS = [
   ["usage", "Usage", "mods/tabs-plus/usage.svg", 760],
   ["side", "Side", "mods/tabs-plus/side.svg", 620], // side chats (mods/side): a tab per copy of an agent's conversation
 ];
-const OURS = PANELS.slice(1).map(([id]) => id);
+const OURS = PANELS.filter(([id]) => id !== "files").map(([id]) => id);
 const WIDEN_MS = 500; // a full-size press this soon after the last one that counted is ignored (wide)
-const GROUPS = [["files", "prs"], ["graph", "side"], ["excalidraw", "skills", "usage"]]; // the buttons: code, agents, tools
+const WIDE_PANELS = new Set(["prs", "kanban"]);
+const GROUPS = [["kanban", "files", "prs"], ["graph", "side"], ["excalidraw", "skills", "usage"]]; // the buttons: code, agents, tools
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -210,7 +212,7 @@ export default class Tabs extends View {
   // that guard, or by a stale flag, it reopened every panel over the terminal.
   remember(panel, body) {
     const px = panel?.size?.px;
-    if (panel && !panel.hidden && body?.active && px && px <= maxPanel() && !(body.active === "prs" && this.wideFrom)) {
+    if (panel && !panel.hidden && body?.active && px && px <= maxPanel() && !(WIDE_PANELS.has(body.active) && this.wideFrom)) {
       this.widths[body.active] = px;
       localStorage.setItem("widths", JSON.stringify(this.widths));
     }
@@ -223,6 +225,10 @@ export default class Tabs extends View {
   }
 
   show(id) {
+    if (this.wideFrom?.id && this.wideFrom.id !== id) {
+      this.wideFrom = null;
+      setShared("tabs-plus.wide", false);
+    }
     run("layout.select", { stack: "panel-body", child: id });
     run("layout.resize", { id: "panel", px: this.widthOf(id) });
     run("layout.show", { id: "panel" });
@@ -235,10 +241,11 @@ export default class Tabs extends View {
   // ignored: every other press finds layout() caught up. Only with the panel showing Git.
   wide() {
     const root = layout(), panel = find(root, "panel"), s = find(root, "sidebar"), from = this.wideFrom;
-    if (!panel || panel.hidden || find(root, "panel-body")?.active !== "prs") return;
+    const active = find(root, "panel-body")?.active;
+    if (!panel || panel.hidden || !WIDE_PANELS.has(active)) return;
     if (Math.abs(Date.now() - this.widenedAt) < WIDEN_MS) return; // none yet: NaN, so it counts; abs: the clock may be set back
     this.widenedAt = Date.now();
-    setShared("tabs-plus.wide", !from); // for pr-review's button: never decided by here, as shared() can be behind
+    setShared("tabs-plus.wide", !from); // for pr-review/agent-kanban's button: never decided by here, as shared() can be behind
     if (from) {
       this.wideFrom = null;
       run("layout.resize", { id: "panel", px: from.px });
@@ -246,19 +253,19 @@ export default class Tabs extends View {
       return;
     }
     const { hide, px } = fullSize({ node: s, saved: shared("sidebar.width"), width: windowSize().width });
-    this.wideFrom = { px: panel.size?.px ?? 860, hid: hide };
+    this.wideFrom = { px: panel.size?.px ?? this.widthOf(active), hid: hide, id: active };
     if (hide) hideSidebar();
     run("layout.resize", { id: "panel", px });
   }
 
-  // Together with the sidebar, full size would leave the terminal no width. resize: PRs' own width is asked for
+  // Together with the sidebar, full size would leave the terminal no width. resize: the panel's own width is asked for
   // before anything shows, and render's check brings it in if it's too wide beside the sidebar.
   endWide(resize) {
     if (!this.wideFrom) return;
-    const root = layout(), panel = find(root, "panel");
+    const root = layout(), panel = find(root, "panel"), active = find(root, "panel-body")?.active;
     this.wideFrom = null;
     setShared("tabs-plus.wide", false);
-    if (resize && panel && !panel.hidden && find(root, "panel-body")?.active === "prs") run("layout.resize", { id: "panel", px: this.widthOf("prs") });
+    if (resize && panel && !panel.hidden && WIDE_PANELS.has(active)) run("layout.resize", { id: "panel", px: this.widthOf(active) });
   }
 
   // key: by its ⌘⇧ key, not its button. The Git panel has a key per tab (⌘⇧R Pull requests, ⌘⇧G Changes): git.last is
@@ -432,7 +439,7 @@ export default class Tabs extends View {
     this.syncPanel(space, panel, body, enabled);
     // A panel wider than the window can hold (the layout's saved state, another window's width) comes back in.
     // Not PRs at full size: wide() hides the sidebar as it resizes, and the old sidebar width would undo it.
-    const wide = body?.active === "prs" && this.wideFrom;
+    const wide = WIDE_PANELS.has(body?.active) && this.wideFrom;
     if (panel && !panel.hidden && !wide && (panel.size?.px ?? 0) > maxPanel()) run("layout.resize", { id: "panel", px: this.widthOf(body?.active) });
     const bound = keys();
     const panelButton = ([id, label, icon]) => {

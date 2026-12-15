@@ -2,7 +2,7 @@
 // only Side's (⌘⇧S, its button) may start anything.
 import { test, expect, beforeEach, afterEach, describe } from "bun:test";
 import { stand, colors } from "../stand-ins.js";
-import { byId, inside, val, words } from "../sidebar-setup.js";
+import { all, byId, inside, val, words } from "../sidebar-setup.js";
 import { OVER } from "./keyboard-lib.js";
 import { taskOf } from "../inbox/task.js";
 const { default: Tabs } = await import("./main.js");
@@ -158,7 +158,7 @@ describe("the Git panel (block prs)", () => {
     const blocks = JSON.stringify(layout), stack = (n) => n.id === "panel-body" ? n : (n.children ?? []).map(stack).find(Boolean);
     expect([keys["alt-shift-g"], keys["alt-shift-r"]]).toEqual(["tabs-plus.git-changes", "tabs-plus.prs"]);
     expect([blocks.includes('"changes"'), blocks.includes('"id":"prs","type":"block","content":{"mod":"pr-review","props":{"panel":true}}')]).toEqual([false, true]);
-    expect(stack(layout).children.map((c) => c.id)).toEqual(["files", "graph", "excalidraw", "prs", "skills", "usage", "side"]);
+    expect(stack(layout).children.map((c) => c.id)).toEqual(["kanban", "files", "graph", "excalidraw", "prs", "skills", "usage", "side"]);
   });
 });
 
@@ -710,5 +710,32 @@ describe("the welcome page (mods/emergence-welcome)", () => {
     expect(saved["welcome.tried.git"]).toBeUndefined();
     await callsFor("attention");
     expect(saved["welcome.tried.inbox"]).toBe(true);
+  });
+});
+
+describe("the Kanban panel (block kanban)", () => {
+  test("renders its button immediately to the left of Files and opens at 860 px", async () => {
+    body.children = [{ id: "kanban" }, { id: "files" }, { id: "prs" }];
+    stand.herdr.keys = () => [{ action: "tabs-plus.kanban", keys: "alt-shift-b" }];
+    const drawn = view().render(cx);
+    const barIds = all(drawn).map((n) => val(n, "id")).filter((id) => typeof id === "string" && id.startsWith("panel-"));
+    expect(barIds.slice(0, 3)).toEqual(["panel-kanban", "panel-files", "panel-prs"]);
+    expect(val(byId(drawn, "panel-kanban"), "tooltip")).toBe("Kanban (Alt+Shift+B)");
+
+    const realWin = globalThis.window;
+    globalThis.window = { viewport_size: () => ({ width: 2000, height: 1000 }) };
+    try {
+      const got = await callsFor("kanban", { size: { px: 268 } });
+      expect(got).toEqual([["layout.select", { stack: "panel-body", child: "kanban" }], ["layout.resize", { id: "panel", px: 860 }], ["layout.show", { id: "panel" }]]);
+      expect(saved["emergence.opened"]?.id).toBe("kanban");
+    } finally {
+      globalThis.window = realWin;
+    }
+  });
+
+  test("keys.json binds alt-shift-b to tabs-plus.kanban and ctrl-h in mod:agent-kanban", async () => {
+    const keys = JSON.parse(await Bun.file(new URL("../../keys.json", import.meta.url)).text());
+    expect(keys["layout:emergence"]["alt-shift-b"]).toBe("tabs-plus.kanban");
+    expect(keys["mod:agent-kanban"]).toEqual({ "ctrl-h": "tabs-plus.back" });
   });
 });

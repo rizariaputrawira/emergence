@@ -67,7 +67,7 @@ test("spaces-plus, folded: a space made then is asked for once drawn, and not ag
 
 // A side panel hidden (or showing another panel) isn't drawn either: its copy's ring check, which shared/keyboard.js's
 // holder runs, must not ask for a redraw then (not yet drawn, it would ask on every check).
-const PANELS = { "agent-graph": ["./agent-graph/main.js", "graph"], usage: ["./usage/main.js", "usage"], "pr-review": ["./pr-review/main.js", "prs"] };
+const PANELS = { "agent-graph": ["./agent-graph/main.js", "graph"], "agent-kanban": ["./agent-kanban/main.js", "kanban"], usage: ["./usage/main.js", "usage"], "pr-review": ["./pr-review/main.js", "prs"] };
 for (const [name, [file, block]] of Object.entries(PANELS)) {
   test(`${name}'s panel copy: one ring check, which never asks while hidden, and no keyboard as it loads`, async () => {
     const { default: View } = await import(file);
