@@ -315,6 +315,19 @@ export function flattenTree(entriesMap, expandedSet, marks, root, query = "", to
 
 const psEscape = (s) => String(s ?? "").replace(/['‘’‚‛]/g, "$&$&");
 
+export function toWindowsPath(p) {
+  let s = String(p ?? "");
+  const mnt = /^\/mnt\/([A-Za-z])(?:\/(.*))?$/.exec(s);
+  if (mnt) {
+    const rest = (mnt[2] ?? "").replace(/\//g, "\\");
+    s = `${mnt[1].toUpperCase()}:\\${rest}`;
+  } else if (/^[A-Za-z]:[\\/]/.test(s) || /^\\\\/.test(s)) {
+    s = s.replace(/\//g, "\\");
+  }
+  if (/^[A-Za-z]:\\+$/.test(s)) return `${s[0]}:\\`;
+  return s.replace(/\\+$/, "");
+}
+
 export function defaultAppCommand(fullPath, { platform = "linux", wsl = false } = {}) {
   if (platform === "macos") return { cmd: "open", args: ["--", fullPath] };
   if (platform === "windows" && wsl) {
@@ -335,13 +348,44 @@ export function defaultAppCommand(fullPath, { platform = "linux", wsl = false } 
 export function revealCommand(fullPath, { platform = "linux", wsl = false, isDir = false } = {}) {
   if (platform === "macos") return { cmd: "open", args: isDir ? ["--", fullPath] : ["-R", fullPath] };
   if (platform === "windows" && wsl) {
-    return {
-      cmd: "sh",
-      args: ["-c", 'w=$(wslpath -w -- "$1") && explorer.exe /select,"$w"; rc=$?; [ "$rc" -le 1 ]', "reveal", fullPath],
-    };
+    const argExpr = isDir ? '([char]34 + $p + [char]34)' : '("/select," + [char]34 + $p + [char]34)';
+    const psCmd = `$p = $env:REVEAL_TARGET; Start-Process -FilePath explorer.exe -ArgumentList ${argExpr} -ErrorAction Stop`;
+    const exCmd = isDir ? '"$ex" "$w" </dev/null' : '"$ex" /select, "$w" </dev/null';
+    const script = [
+      'p=$1',
+      'case "$p" in',
+      '  [A-Za-z]:[/\\\\]*|\\\\\\\\*) w=$(printf "%s" "$p" | tr "/" "\\\\") ;;',
+      '  *) w=$(wslpath -w -- "$p") || exit 1 ;;',
+      'esac',
+      'case "$w" in',
+      '  [A-Za-z]:\\\\) ;;',
+      '  *) while [ "${w%\\\\}" != "$w" ]; do w=${w%\\\\}; done ;;',
+      'esac',
+      'ps=$(command -v powershell.exe 2>/dev/null || true)',
+      '[ -n "$ps" ] || [ ! -x /mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe ] || ps=/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe',
+      'if [ -n "$ps" ]; then',
+      `  REVEAL_TARGET="$w" WSLENV="\${WSLENV:+\$WSLENV:}REVEAL_TARGET" "$ps" -NoProfile -NonInteractive -InputFormat None -Command '${psCmd}' </dev/null`,
+      'else',
+      '  ex=$(command -v explorer.exe 2>/dev/null || printf "%s" /mnt/c/Windows/explorer.exe)',
+      `  ${exCmd}; rc=$?; [ "$rc" -le 1 ]`,
+      'fi',
+    ].join("\n");
+    return { cmd: "sh", args: ["-c", script, "reveal", fullPath] };
   }
   if (platform === "windows") {
-    return { cmd: "explorer.exe", args: [`/select,${fullPath}`], allowExitOne: true };
+    const winPath = toWindowsPath(fullPath);
+    const argExpr = isDir ? '([char]34 + $p + [char]34)' : '("/select," + [char]34 + $p + [char]34)';
+    return {
+      cmd: "powershell",
+      args: [
+        "-NoProfile",
+        "-NonInteractive",
+        "-InputFormat",
+        "None",
+        "-Command",
+        `& { param($p) Start-Process -FilePath explorer.exe -ArgumentList ${argExpr} -ErrorAction Stop } '${psEscape(winPath)}'`,
+      ],
+    };
   }
   const target = isDir ? fullPath : parentDir(fullPath) || "/";
   return { cmd: "xdg-open", args: [target] };

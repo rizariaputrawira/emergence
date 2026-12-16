@@ -1,4 +1,7 @@
 import { describe, test, expect } from "bun:test";
+import { mkdtempSync, writeFileSync, chmodSync, rmSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   validateEntryName,
   fileCategory,
@@ -12,6 +15,7 @@ import {
   serializeSession,
   deserializeSession,
   flattenTree,
+  toWindowsPath,
   defaultAppCommand,
   revealCommand,
   splitName,
@@ -137,16 +141,122 @@ describe("flattenTree", () => {
 });
 
 describe("OS command builders", () => {
+  test("toWindowsPath normalizes drive paths, /mnt/ paths, slashes, and UNC paths", () => {
+    expect(toWindowsPath("C:\\a.pdf")).toBe("C:\\a.pdf");
+    expect(toWindowsPath("D:/user/repo/")).toBe("D:\\user\\repo");
+    expect(toWindowsPath("/mnt/d/my folder/a.txt")).toBe("D:\\my folder\\a.txt");
+    expect(toWindowsPath("/mnt/c/")).toBe("C:\\");
+    expect(toWindowsPath("/mnt/c")).toBe("C:\\");
+    expect(toWindowsPath("C:\\\\")).toBe("C:\\");
+    expect(toWindowsPath("\\\\wsl.localhost\\Ubuntu\\home\\me\\")).toBe("\\\\wsl.localhost\\Ubuntu\\home\\me");
+  });
+
   test("builds platform-specific default app and reveal commands", () => {
     expect(defaultAppCommand("/tmp/a.pdf", { platform: "macos" })).toEqual({ cmd: "open", args: ["--", "/tmp/a.pdf"] });
     expect(defaultAppCommand("/tmp/a.pdf", { platform: "linux" })).toEqual({ cmd: "xdg-open", args: ["/tmp/a.pdf"] });
     expect(defaultAppCommand("/mnt/c/a.pdf", { platform: "windows", wsl: true }).cmd).toBe("sh");
+
     expect(revealCommand("/tmp/a.pdf", { platform: "macos", isDir: false })).toEqual({ cmd: "open", args: ["-R", "/tmp/a.pdf"] });
-    expect(revealCommand("C:\\a.pdf", { platform: "windows", wsl: false, isDir: false })).toEqual({
-      cmd: "explorer.exe",
-      args: ["/select,C:\\a.pdf"],
-      allowExitOne: true,
-    });
+    expect(revealCommand("/tmp/dir", { platform: "macos", isDir: true })).toEqual({ cmd: "open", args: ["--", "/tmp/dir"] });
+
+    expect(revealCommand("/tmp/a.pdf", { platform: "linux", isDir: false })).toEqual({ cmd: "xdg-open", args: ["/tmp"] });
+    expect(revealCommand("/tmp/dir", { platform: "linux", isDir: true })).toEqual({ cmd: "xdg-open", args: ["/tmp/dir"] });
+    expect(revealCommand("/a.pdf", { platform: "linux", isDir: false })).toEqual({ cmd: "xdg-open", args: ["/"] });
+  });
+
+  test("native Windows revealCommand uses PowerShell without WSL/sh and handles folders, files, quotes, and slashes", () => {
+    const fileCmd = revealCommand("C:/my folder/a,b & c's.pdf", { platform: "windows", wsl: false, isDir: false });
+    expect(fileCmd.cmd).toBe("powershell");
+    expect(fileCmd.args.join(" ")).not.toContain("wslpath");
+    expect(fileCmd.args.at(-1)).toContain('("/select," + [char]34 + $p + [char]34)');
+    expect(fileCmd.args.at(-1)).toContain("'C:\\my folder\\a,b & c''s.pdf'");
+
+    const dirCmd = revealCommand("/mnt/d/my folder/", { platform: "windows", wsl: false, isDir: true });
+    expect(dirCmd.cmd).toBe("powershell");
+    expect(dirCmd.args.at(-1)).toContain("([char]34 + $p + [char]34)");
+    expect(dirCmd.args.at(-1)).not.toContain("/select,");
+    expect(dirCmd.args.at(-1)).toContain("'D:\\my folder'");
+
+    const rootCmd = revealCommand("C:\\", { platform: "windows", wsl: false, isDir: true });
+    expect(rootCmd.args.at(-1)).toContain("'C:\\'");
+  });
+
+  test("WSL revealCommand sh script converts POSIX paths, skips wslpath for Windows/UNC paths, and passes REVEAL_TARGET", () => {
+    const dir = mkdtempSync(join(tmpdir(), "files-plus-reveal-"));
+    try {
+      const logFile = join(dir, "calls.log");
+      const wslpathStub = join(dir, "wslpath");
+      const psStub = join(dir, "powershell.exe");
+      writeFileSync(
+        wslpathStub,
+        `#!/bin/sh
+printf 'WSLPATH:%s\\n' "$*" >> "${logFile}"
+p="$3"
+case "$p" in
+  /fail/*) exit 1 ;;
+  /mnt/[A-Za-z]/*|/mnt/[A-Za-z])
+    d=$(printf '%s' "$p" | cut -c6 | tr 'a-z' 'A-Z')
+    rest=$(printf '%s' "$p" | cut -c7- | tr '/' '\\\\')
+    printf '%s:%s\\n' "$d" "\${rest:-\\\\}"
+    ;;
+  *) printf '\\\\\\\\wsl.localhost\\\\Ubuntu%s\\n' "$(printf '%s' "$p" | tr '/' '\\\\')" ;;
+esac
+`
+      );
+      writeFileSync(
+        psStub,
+        `#!/bin/sh
+printf 'PS:WSLENV=%s|TARGET=%s|ARGS=%s\\n' "$WSLENV" "$REVEAL_TARGET" "$*" >> "${logFile}"
+`
+      );
+      chmodSync(wslpathStub, 0o755);
+      chmodSync(psStub, 0o755);
+
+      const env = { ...process.env, PATH: `${dir}:/usr/bin:/bin`, WSLENV: "" };
+      const runReveal = (p, isDir) => {
+        writeFileSync(logFile, "");
+        const spec = revealCommand(p, { platform: "windows", wsl: true, isDir });
+        expect(spec.cmd).toBe("sh");
+        const res = Bun.spawnSync(["sh", ...spec.args], { env, stdin: "ignore" });
+        return { code: res.exitCode, log: readFileSync(logFile, "utf8") };
+      };
+
+      // 1. POSIX file with spaces, commas, quotes, and $
+      const r1 = runReveal("/mnt/d/my folder/a,b & c's $1.txt", false);
+      expect(r1.code).toBe(0);
+      expect(r1.log).toContain("WSLPATH:-w -- /mnt/d/my folder/a,b & c's $1.txt");
+      expect(r1.log).toContain("TARGET=D:\\my folder\\a,b & c's $1.txt");
+      expect(r1.log).toContain('("/select," + [char]34 + $p + [char]34)');
+
+      // 2. POSIX folder with trailing slash -> strips trailing backslash, opens folder directly
+      const r2 = runReveal("/mnt/d/user/repo/mods/", true);
+      expect(r2.code).toBe(0);
+      expect(r2.log).toContain("TARGET=D:\\user\\repo\\mods");
+      expect(r2.log).toContain("([char]34 + $p + [char]34)");
+      expect(r2.log).not.toContain("/select,");
+
+      // 3. Drive root preserves C:\
+      const r3 = runReveal("/mnt/c/", true);
+      expect(r3.code).toBe(0);
+      expect(r3.log).toContain("TARGET=C:\\");
+
+      // 4. Already-Windows / UNC paths skip wslpath and normalize slashes
+      const r4 = runReveal("D:/my folder/sub/", true);
+      expect(r4.code).toBe(0);
+      expect(r4.log).not.toContain("WSLPATH:");
+      expect(r4.log).toContain("TARGET=D:\\my folder\\sub");
+
+      const r5 = runReveal("\\\\wsl.localhost\\Ubuntu\\home\\personal\\", true);
+      expect(r5.code).toBe(0);
+      expect(r5.log).not.toContain("WSLPATH:");
+      expect(r5.log).toContain("TARGET=\\\\wsl.localhost\\Ubuntu\\home\\personal");
+
+      // 5. wslpath failure propagates non-zero exit code
+      const r6 = runReveal("/fail/missing.txt", false);
+      expect(r6.code).not.toBe(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

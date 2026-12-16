@@ -676,4 +676,74 @@ describe("FilesPlus Zed behavior", () => {
     await flush();
     expect(filesOnDisk["a copy.js"]).toBe("console.log('a');\n");
   });
+
+  test("menu-reveal opens exact folder or selects file on Windows WSL, native Windows, and Linux without errors", async () => {
+    const notifications = [];
+    stand.herdr.notify = (n) => notifications.push(n);
+
+    // 1. Linux (non-WSL)
+    stand.herdr.window = () => ({ platform: "linux", active: true });
+    stand.herdr.settings = () => ({ zoom: 1 });
+    view = makeView();
+    await flush();
+    view.openTreeMenu({ path: "src", dir: true });
+    view.handleCommand("menu-reveal", cx);
+    await flush();
+    view.openTreeMenu({ path: "a.js", dir: false });
+    view.handleCommand("menu-reveal", cx);
+    await flush();
+    expect(execLog.some(([cmd, arg]) => cmd === "xdg-open" && arg === "/repo/src")).toBe(true);
+    expect(execLog.some(([cmd, arg]) => cmd === "xdg-open" && arg === "/repo")).toBe(true);
+
+    // 2. Native Windows (non-WSL)
+    execLog.length = 0;
+    stand.herdr.window = () => ({ platform: "windows", active: true });
+    stand.herdr.settings = () => ({ zoom: 1 });
+    stand.herdr.spaces = () => [{ id: "s1", active: true, folder: "D:\\my repo", machine: null, tabs: [] }];
+    stand.herdr.panes = () => [{ pane: "p1", cwd: "D:\\my repo" }];
+    stand.herdr.focused = () => ({ space: "s1", pane: "p1", cwd: "D:\\my repo" });
+    view = makeView();
+    await flush();
+    view.openTreeMenu({ path: "", dir: true, isRoot: true });
+    view.handleCommand("menu-reveal", cx);
+    await flush();
+    view.openTreeMenu({ path: "src", dir: true });
+    view.handleCommand("menu-reveal", cx);
+    await flush();
+    view.openTreeMenu({ path: "a.js", dir: false });
+    view.handleCommand("menu-reveal", cx);
+    await flush();
+    const revealPs = execLog.filter(([cmd, ...args]) => cmd === "powershell" && args.join(" ").includes("explorer.exe"));
+    expect(revealPs.length).toBe(3);
+    expect(revealPs[0].at(-1)).toContain("'D:\\my repo'");
+    expect(revealPs[0].at(-1)).not.toContain("/select,");
+    expect(revealPs[1].at(-1)).toContain("'D:\\my repo\\src'");
+    expect(revealPs[1].at(-1)).not.toContain("/select,");
+    expect(revealPs[2].at(-1)).toContain("'D:\\my repo\\a.js'");
+    expect(revealPs[2].at(-1)).toContain("/select,");
+    expect(execLog.some(([cmd, a0]) => cmd === "sh" && a0 === "-c" && execLog.some((x) => x.includes("wslpath")))).toBe(false);
+
+    // 3. Windows + WSL
+    execLog.length = 0;
+    stand.herdr.window = () => ({ platform: "windows", active: true });
+    stand.herdr.settings = () => ({ zoom: 1, wsl: "Ubuntu" });
+    stand.herdr.spaces = () => [{ id: "s1", active: true, folder: "/mnt/d/my repo", machine: null, tabs: [] }];
+    stand.herdr.panes = () => [{ pane: "p1", cwd: "/mnt/d/my repo" }];
+    stand.herdr.focused = () => ({ space: "s1", pane: "p1", cwd: "/mnt/d/my repo" });
+    view = makeView();
+    await flush();
+    view.openTreeMenu({ path: "src", dir: true });
+    view.handleCommand("menu-reveal", cx);
+    await flush();
+    view.openTreeMenu({ path: "a.js", dir: false });
+    view.handleCommand("menu-reveal", cx);
+    await flush();
+    const wslReveal = execLog.filter(([cmd, a0, , a2]) => cmd === "sh" && a0 === "-c" && a2 === "reveal");
+    expect(wslReveal.length).toBe(2);
+    expect(wslReveal[0][4]).toBe("/mnt/d/my repo/src");
+    expect(wslReveal[0][2]).not.toContain("/select,");
+    expect(wslReveal[1][4]).toBe("/mnt/d/my repo/a.js");
+    expect(wslReveal[1][2]).toContain("/select,");
+    expect(notifications).toEqual([]);
+  });
 });

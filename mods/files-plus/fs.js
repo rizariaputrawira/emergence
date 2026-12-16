@@ -418,7 +418,7 @@ export async function openInDefaultApp(fullPath, { platform, wsl, exec }) {
 
 export async function revealInFileManager(fullPath, { platform, wsl, isDir, exec }) {
   const { cmd, args, allowExitOne } = revealCommand(fullPath, { platform, wsl, isDir });
-  const r = await exec(cmd, args, T);
+  const r = await exec(cmd, args, { timeout: 10000 });
   if (r.code !== 0 && !(allowExitOne && r.code === 1 && !r.stderr?.trim())) {
     return { error: r.stderr || `Failed to reveal with ${cmd}` };
   }
