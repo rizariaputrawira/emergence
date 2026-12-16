@@ -219,7 +219,8 @@ test("an fsmonitor program never runs, and reading a submodule doesn't write its
 
 describe("a new clone of a repo someone else made", () => {
   // Every command, about the commit and a file that are in each committed Git folder.
-  const there = (commands) => commands.map(({ args }) => args.map((a) => a.replace(ID, "HEAD").replace("work-0", "main").replace("origin/main", "main").replace(":long", ":f.t")));
+  // Use "main" rather than "HEAD" because each committed Git folder literally contains a `HEAD` file, making `git diff HEAD` ambiguous.
+  const there = (commands) => commands.map(({ args }) => args.map((a) => a.replace(ID, "main").replace("work-0", "main").replace("origin/main", "main").replace(":long", ":f.t")));
 
   test("PR review runs nothing and writes nothing in any committed Git folder, or inside one: it says it isn't a repository", async () => {
     const commands = there((await allCommands()).commands), { dir, inTraps } = clone("clone"), snapshot = () => [...everything(dir), ...everything(person)], before = snapshot();
@@ -228,7 +229,7 @@ describe("a new clone of a repo someone else made", () => {
       const answers = commands.map((args) => { const { code, stdout } = run(folder, args, person); return [args, code, stdout]; });
       expect([folder, ran(), snapshot()]).toEqual([folder, [], before]);
       // Once Git refuses, a diff is as it is outside any repo: it can't use one ref, and takes two for files, which aren't both there.
-      const refused = commands.map((args) => [args, !args.includes("diff") ? 128 : args.at(-2) === "HEAD" ? 1 : 129, ""]);
+      const refused = commands.map((args) => [args, !args.includes("diff") ? 128 : args.at(-2) === "main" ? 1 : 129, ""]);
       expect([folder, shown, answers]).toEqual([folder, { none: NONE }, refused]);
     }
   }, 60000);
