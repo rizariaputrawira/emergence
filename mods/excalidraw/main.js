@@ -44,7 +44,7 @@ import { menuModel, exportMenu, isExportKey } from "./export-menu.js"; // herdr-
 import { pathScale, pointerScale } from "./coords.js"; // herdr-mods: shapes in logical px, as Herdr zooms them
 import { holder } from "./keyboard.js";
 import { LibraryView } from "./library-view.js";
-import { readDrawingText, writeText, markSeen, listFolderDrawings, fileExists, moveFile, toHerdrFilePath } from "./store.js"; // herdr-mods: drawings up to 8 MB both ways, and a reason when one won't open
+import { readDrawingText, writeText, markSeen, listFolderDrawings, resolveProjectRoot, ensureDrawingFolder, pickFolderAt, deleteDrawingFile, fileExists, moveFile, toHerdrFilePath } from "./store.js"; // herdr-mods: drawings up to 8 MB both ways, and a reason when one won't open
 import { backdrop as groundLayers, dotsAlpha, grainOpacity } from "./backdrop.js";
 import { cardsOf, alphaHex } from "./ground.js";
 import { copyText, pasted } from "./clipboard.js";
@@ -4779,8 +4779,10 @@ var Picker = class {
     this.error = null;
     this.index = 0;
     this.loaded = false;
+    this.confirmDelete = null;
   }
   async refresh() {
+    this.confirmDelete = null;
     try {
       this.files = await listFolderDrawings(this.folder, MAX_FILES);
       this.error = null;
@@ -4799,8 +4801,8 @@ var Picker = class {
   items() {
     return [...this.files.map((name) => ({ kind: "file", name })), { kind: "new" }, { kind: "folder" }];
   }
-  async chooseFolder() {
-    const folder = await pickFolder({ prompt: "Folder with drawings" });
+  async chooseFolder(fallbackRoot = null) {
+    const folder = await pickFolderAt(this.folder, "Folder with drawings", fallbackRoot, pickFolder);
     if (!folder) return false;
     this.folder = toHerdrFilePath(folder);
     this.index = 0;
@@ -4809,6 +4811,7 @@ var Picker = class {
   }
   /** Creates drawing.excalidraw (or drawing-2, -3, …) in the folder and returns its path. */
   async newDrawing() {
+    await ensureDrawingFolder(this.folder);
     for (let n = 1; n < 1e3; n++) {
       const path = this.path(n === 1 ? `drawing${EXT}` : `drawing-${n}${EXT}`);
       if (await fileExists(path)) continue;
@@ -4820,13 +4823,13 @@ var Picker = class {
   /** ↑↓ move (wrapping), Enter returns the item to act on; anything else returns null. */
   key(e4) {
     const n = this.items().length;
-    if (e4.key === "down") this.index = (this.index + 1) % n;
-    else if (e4.key === "up") this.index = (this.index + n - 1) % n;
+    if (e4.key === "down") { this.confirmDelete = null; this.index = (this.index + 1) % n; }
+    else if (e4.key === "up") { this.confirmDelete = null; this.index = (this.index + n - 1) % n; }
     else if (e4.key === "enter") return this.items()[this.index];
     return null;
   }
   /**
-   * `t` is Herdr's theme; `actions`: open(name), openInTab?(name), newDrawing(), chooseFolder().
+   * `t` is Herdr's theme; `actions`: open(name), openInTab?(name), newDrawing(), chooseFolder(), deleteFile(name).
    * `title` heads it; `escHint` shows "Esc" at the right, as Herdr's popups do; `bg` overrides
    * the popover background (a pane uses the terminals' background).
    */
@@ -4836,14 +4839,28 @@ var Picker = class {
       this.index = i;
       onPress(cx);
     }).children(content);
-    const files = this.files.map((name, i) => row(`file-${i}`, i, [
-      div().w(14).flex_none().text_color(t.dim).child("\u25C7"),
-      div().flex_1().truncate().text_color(t.foreground).child(name.slice(0, -EXT.length)),
-      actions.openInTab ? div().id(`file-tab-${i}`).px(6).rounded(5).text_size(11).text_color(t.muted).hover((s) => s.text_color(t.foreground).bg(t.raised)).on_mouse_down("left", (e4, cx) => {
-        cx.stop_propagation();
-        actions.openInTab(name, cx);
-      }).child("new tab") : div()
-    ], (cx) => actions.open(name, cx)));
+    const danger = t.blocked ?? "#e03131";
+    const files = this.files.map((name, i) => {
+      const confirming = this.confirmDelete === name;
+      return row(`file-${i}`, i, [
+        div().w(14).flex_none().text_color(t.dim).child("\u25C7"),
+        div().flex_1().truncate().text_color(t.foreground).child(name.slice(0, -EXT.length)),
+        actions.openInTab ? div().id(`file-tab-${i}`).px(6).rounded(5).text_size(11).text_color(t.muted).hover((s) => s.text_color(t.foreground).bg(t.raised)).on_mouse_down("left", (e4, cx) => {
+          cx.stop_propagation();
+          actions.openInTab(name, cx);
+        }).child("new tab") : div(),
+        div().id(`file-del-${i}`).px(6).py(2).rounded(5).text_size(11).cursor_pointer()
+          .text_color(confirming ? danger : t.dim)
+          .when(confirming, (el) => el.bg(t.raised))
+          .hover((s) => s.text_color(danger).bg(t.raised))
+          .tooltip(confirming ? "Click again to delete" : "Delete drawing")
+          .on_mouse_down("left", (e4, cx) => {
+            cx.stop_propagation();
+            if (confirming) { this.confirmDelete = null; actions.deleteFile(name, cx); }
+            else { this.confirmDelete = name; cx.notify(); }
+          }).child(confirming ? "Delete?" : "\u00D7")
+      ], (cx) => { this.confirmDelete = null; actions.open(name, cx); });
+    });
     const n = this.files.length;
     const action = (i, glyph, label, onPress) => row(i === n ? "new-drawing" : "choose-folder", i, [
       div().w(14).flex_none().text_color(t.muted).child(glyph),
@@ -4961,6 +4978,7 @@ var Excalidraw = class extends View {
     this.saving = false;
     this.saveAt = 0;
     this.saveError = null;
+    this.confirmDelete = false;
     this.imageFiles = /* @__PURE__ */ new Map();
     this.layers = [];
     this.builtVz = 1;
@@ -5041,6 +5059,7 @@ var Excalidraw = class extends View {
     this.scrollY = 0;
     this.dirty = false;
     this.saveError = null;
+    this.confirmDelete = false;
     this.lastText = null;
     const gen = ++this.watchGen;
     cx.spawn(async (cx2) => {
@@ -5048,17 +5067,42 @@ var Excalidraw = class extends View {
     });
     cx.notify();
   }
-  /** The folder a list starts in: the current drawing's, else the terminal you were in, else home. */
-  startFolder() {
+  startCwd() {
     if (this.file) return dirname(this.file);
     const f2 = focused();
     return f2?.cwd ?? panes().find((p2) => p2.tab === f2?.tab && p2.cwd)?.cwd ?? home2();
   }
-  showPicker(cx) {
+  savedFolders() {
+    try { return JSON.parse(localStorage.getItem("foldersByProject") || "{}") || {}; } catch { return {}; }
+  }
+  saveProjectFolder(projectRoot, folder) {
+    if (!projectRoot || !folder) return;
+    const map = this.savedFolders();
+    map[projectRoot] = folder;
+    localStorage.setItem("foldersByProject", JSON.stringify(map));
+  }
+  defaultFolderFor(projectRoot) {
+    const saved = projectRoot ? this.savedFolders()[projectRoot] : null;
+    if (saved) return toHerdrFilePath(saved);
+    const sep = isNativeWindows() ? "\\" : "/";
+    return `${String(projectRoot ?? home2()).replace(/[\\/]+$/, "")}${sep}.excalidraw`;
+  }
+  showPicker(cx, folder = null) {
     this.status = "pick";
-    this.picker = new Picker(this.startFolder());
+    const cwd = this.startCwd();
+    this.projectRoot = toHerdrFilePath(cwd);
+    const initial = folder ? toHerdrFilePath(folder) : this.defaultFolderFor(this.projectRoot);
+    const picker = new Picker(initial);
+    this.picker = picker;
     cx.spawn(async (cx2) => {
-      await this.picker?.refresh();
+      if (!folder) {
+        const root = await resolveProjectRoot(cwd).catch(() => null);
+        if (root) {
+          this.projectRoot = root;
+          if (this.picker === picker) picker.folder = this.defaultFolderFor(root);
+        }
+      }
+      await picker.refresh();
       cx2.notify();
       await cx2.sleep(16);
       this.focus.focus();
@@ -5071,6 +5115,57 @@ var Excalidraw = class extends View {
       if (this.editing) this.endEdit(cx2, {});
       if (this.dirty) await this.save(cx2);
       this.showPicker(cx2);
+    });
+  }
+  /** Close the open drawing, clear its remembered/handoff state, and return to the picker. */
+  closeDrawing(cx) {
+    cx.spawn(async (cx2) => {
+      if (this.editing) this.endEdit(cx2, {});
+      if (this.dirty && this.status === "ready") await this.save(cx2);
+      const prevFolder = this.file ? dirname(this.file) : null;
+      this.file = null;
+      this.watchGen++;
+      this.exportMenu = null;
+      this.exportDone = null;
+      this.dirty = false;
+      this.saveError = null;
+      this.confirmDelete = false;
+      localStorage.removeItem("file");
+      if (this.panelCopy) {
+        const p3 = HANDOFF_OPEN(appHome()), was = await readTextFile(p3).catch(() => null);
+        if (was) await writeTextFile2(p3, "", was).catch(() => {});
+      }
+      this.showPicker(cx2, prevFolder);
+    });
+  }
+  /** Delete the currently open drawing (two clicks to confirm), then return to the picker. */
+  deleteOpenDrawing(cx) {
+    if (!this.file) return;
+    if (!this.confirmDelete) { this.confirmDelete = true; cx.notify(); return; }
+    this.confirmDelete = false;
+    cx.spawn(async (cx2) => {
+      const target = this.file;
+      const prevFolder = dirname(target);
+      try {
+        const { trashed } = await deleteDrawingFile(target);
+        this.file = null;
+        this.watchGen++;
+        this.exportMenu = null;
+        this.exportDone = null;
+        this.dirty = false;
+        this.saveError = null;
+        if (samePath(localStorage.getItem("file"), target)) localStorage.removeItem("file");
+        if (this.panelCopy) {
+          const p3 = HANDOFF_OPEN(appHome()), was = await readTextFile(p3).catch(() => null);
+          if (was) await writeTextFile2(p3, "", was).catch(() => {});
+        }
+        notify({ title: trashed ? `Moved ${basename(target)} to Trash` : `Deleted ${basename(target)}`, level: "info" });
+        if (this.inWindow) { closeOverlay(this.overlay); return; }
+        this.showPicker(cx2, prevFolder);
+      } catch (e4) {
+        notify({ title: "Excalidraw: can't delete drawing", body: String(e4?.message ?? e4), level: "error" });
+        cx2.notify();
+      }
     });
   }
   /** Opens a drawing: beside the launcher's pane (or in a new tab), or in this pane. */
@@ -5103,12 +5198,40 @@ var Excalidraw = class extends View {
         }
       }),
       chooseFolder: (cx) => cx.spawn(async (cx2) => {
-        if (await this.picker.chooseFolder()) cx2.notify();
+        if (await this.picker.chooseFolder(this.projectRoot)) {
+          this.saveProjectFolder(this.projectRoot, this.picker.folder);
+          cx2.notify();
+        }
+      }),
+      deleteFile: (name, cx) => cx.spawn(async (cx2) => {
+        const target = this.picker.path(name);
+        try {
+          const { trashed } = await deleteDrawingFile(target);
+          if (this.file && samePath(this.file, target)) {
+            this.file = null;
+            this.watchGen++;
+            this.dirty = false;
+          }
+          if (samePath(localStorage.getItem("file"), target)) localStorage.removeItem("file");
+          if (this.panelCopy) {
+            const p3 = HANDOFF_OPEN(appHome()), was = await readTextFile(p3).catch(() => null);
+            if (was) {
+              const req = requestedFile(was, null, home2());
+              if (req && samePath(req, target)) await writeTextFile2(p3, "", was).catch(() => {});
+            }
+          }
+          await this.picker.refresh();
+          notify({ title: trashed ? `Moved ${name} to Trash` : `Deleted ${name}`, level: "info" });
+        } catch (e4) {
+          fail("can't delete drawing", e4);
+        }
+        cx2.notify();
       })
     };
   }
   pickerKey(e4, cx) {
     if (e4.key === "escape") {
+      if (this.picker?.confirmDelete) { this.picker.confirmDelete = null; cx.notify(); return; }
       if (this.overlay) closeOverlay(this.overlay);
       else if (this.file) this.openFile(this.file, cx);
       return;
@@ -5423,7 +5546,12 @@ var Excalidraw = class extends View {
     }
     if (this.status !== "ready") {
       const message = this.status === "error" ? ["Can't open the drawing.", this.error] : ["Loading\u2026"];
-      return root.child(div2().p(16).gap(8).text_size(13).text_color(t.foreground ?? "#1e1e1e").children(message.map((m) => div2().child(m))));
+      return root.child(div2().p(16).flex().flex_col().items_start().gap(8).text_size(13).text_color(t.foreground ?? "#1e1e1e")
+        .children(message.map((m) => div2().child(m)))
+        .when(this.status === "error" && !this.inWindow, (el) => el.child(
+          div2().id("back-to-picker").mt(4).px(10).py(5).rounded(6).border(1).border_color(t.border ?? "#ced4da").bg(t.surface ?? "#ffffff").text_size(12).cursor_pointer()
+            .hover((s) => s.bg(t.hover ?? "#f1f0ff")).on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); this.closeDrawing(cx); }).child("Back to picker")
+        )));
     }
     const bg = canvasColor(t); // herdr-mods: black in a dark theme, white in a light one
     const cursor = (el) => this.tool === "hand" || this.spaceDown ? el.cursor_grab() : this.tool === "text" ? el.cursor_text() : this.tool === "selection" ? el.cursor_default() : el.cursor_crosshair();
@@ -5595,6 +5723,8 @@ var Excalidraw = class extends View {
   // (export-menu.js, opens upward) and, in the panel, the drawing full size in a big window
   corner(t) {
     const ui = uiColors(t), dark = isDark(t);
+    const w = (this.size?.width ?? 800) / this.herdrZoom(), narrow = w < 460;
+    const danger = t.blocked ?? "#e03131";
     const btn = (id, label, tip, on, active) => div2().id(id).role("button").accessibility_label(typeof label === "string" ? label : tip).h(28).px(10).flex().items_center().gap(6).rounded(7).text_size(12).cursor_pointer()
       .when(active, (el) => el.bg(ui.selected)).text_color(ui.foreground)
       .hover((st) => st.bg(ui.hover)).tooltip(tip).on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); on(cx); }).child(label);
@@ -5602,7 +5732,15 @@ var Excalidraw = class extends View {
       .when(!dark, (el) => el.shadow_sm())
       .child(btn("library", div2().flex().gap(6).child("Drawings").child(div2().text_color(ui.muted).child(glyphs("cmd-o", herdrWindow()?.platform))), "Every drawing: search, pin, rename, trash", () => openLibrary(this.inWindow), false))
       .when(!!this.file, (el) => el.child(btn("export", this.exporting ? "Exporting\u2026" : "Export \u25BE", `Copy or save this drawing as PNG or SVG (${glyphs("alt-cmd-e", herdrWindow()?.platform)})`, (cx) => this.toggleExportMenu(cx), !!this.exportMenu)))
-      .when(!this.inWindow && !!this.file, (el) => el.child(btn("big", "\u2922", "Full size: open this drawing big, in a window (Esc closes it)", () => openWindow(this.file), false)));
+      .when(!this.inWindow && !!this.file, (el) => el.child(btn("big", "\u2922", "Full size: open this drawing big, in a window (Esc closes it)", () => openWindow(this.file), false)))
+      .when(!this.inWindow && !!this.file, (el) => div2().id("delete-drawing").role("button").accessibility_label("Delete drawing").h(28).px(10).flex().items_center().rounded(7).text_size(12).cursor_pointer()
+        .text_color(this.confirmDelete ? danger : ui.muted)
+        .when(this.confirmDelete, (el2) => el2.bg(ui.selected))
+        .hover((st) => st.bg(ui.hover).text_color(danger))
+        .tooltip(this.confirmDelete ? "Click again to delete this drawing" : "Delete this drawing")
+        .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); this.deleteOpenDrawing(cx); })
+        .child(this.confirmDelete ? "Delete?" : narrow ? "Del" : "Delete"))
+      .when(!this.inWindow && !!this.file, (el) => el.child(btn("close-drawing", narrow ? "\u00D7" : "Close", "Close drawing and return to picker (open or create another)", (cx) => this.closeDrawing(cx), false)));
   }
   // herdr-mods: the Export menu opens with the selection and both PNG sizes worked out once (the selection's only when
   // shapes are selected); scope and look stay for this copy's session.
@@ -5631,7 +5769,7 @@ var Excalidraw = class extends View {
   }
   statusBar(t) {
     const state = this.editing ? "Editing text \xB7 Esc to finish" : this.saveError ? `Save failed: ${this.saveError}` : this.saving ? "Saving\u2026" : this.dirty ? "Unsaved" : this.lastText == null ? "New file" : "Saved";
-    const w = (this.size?.width ?? 800) / this.herdrZoom(), narrow = w < 460, room = w - (narrow ? 290 : 430); // herdr-mods: logical px; the card takes ~220 of it
+    const w = (this.size?.width ?? 800) / this.herdrZoom(), narrow = w < 460, room = w - (narrow ? 370 : 560); // herdr-mods: logical px; the card takes ~220 of it
     return div2().absolute().bottom(8).left(8).flex().gap(narrow ? 4 : 6).items_center().text_size(12).text_color(t.muted).children([
       this.button("zoom-out", "\u2212", false, t, (cx) => this.zoomBy(1 / 1.2, null, cx)),
       ...(narrow ? [] : [this.button("zoom-reset", `${Math.round(this.vz * 100)}%`, false, t, (cx) => this.setZoom(1, null, cx))]), // herdr-mods: a narrow panel keeps − + and the card
@@ -5748,6 +5886,7 @@ var Excalidraw = class extends View {
   onDown(e4, cx) {
     this.focus.focus();
     if (this.exportMenu) { this.exportMenu = null; cx.notify(); } // herdr-mods: a click on the canvas closes the Export menu
+    if (this.confirmDelete) { this.confirmDelete = false; cx.notify(); }
     if (this.flow) this.flowCommit(cx); // herdr-mods: a click adds the flowchart previews
     if (this.editing) {
       this.endEdit(cx, {});
@@ -6279,6 +6418,7 @@ var Excalidraw = class extends View {
     }
     if (k2 === "escape" || e4.key === "escape") {
       cx.stop_propagation();
+      if (this.confirmDelete) { this.confirmDelete = false; cx.notify(); return; }
       if (!this.selected.size && this.tool === "selection") return this.inWindow ? closeOverlay(this.overlay) : run("tabs-plus.back");
       this.selected = /* @__PURE__ */ new Set();
       this.tool = "selection";

@@ -15,6 +15,7 @@ beforeEach(() => {
     appHome: () => appDir,
     home: () => homeDir,
     exec: (...args) => execMock(...args),
+    pickFolder: async () => null,
     readTextFile: async (p) => files.get(p) ?? null,
     writeTextFile: async (p, text) => { files.set(p, text); return null; },
   };
@@ -103,4 +104,59 @@ test("repoOf, scan, and markSeen handle Windows+WSL and Native Windows", async (
   await store.markSeen("/mnt/c/Users/Me/.config/herdr-app/data/excalidraw/a.excalidraw");
   const updated = JSON.parse(files.get("C:\\Users\\Me\\.config\\herdr-app/data/excalidraw/index.json"));
   expect(updated.files["a.excalidraw"].seenSum).toBe(`${doc.length}:1700000000`);
+});
+
+test("deleteDrawingFile, resolveProjectRoot, ensureDrawingFolder, and pickFolderAt across Windows+WSL and Native Windows", async () => {
+  plat = "windows";
+  sett = { wsl: "Ubuntu" };
+  appDir = "C:\\Users\\Me\\.config\\herdr-app";
+  const wslCalls = [];
+  execMock = async (cmd, args) => {
+    wslCalls.push([cmd, ...args]);
+    if (cmd === "sh" && args[1].includes("git rev-parse --show-toplevel")) return { code: 0, stdout: "/mnt/d/repo\n" };
+    if (cmd === "test") return { code: args[1] === "/mnt/d/repo" ? 0 : 1, stdout: "" };
+    if (cmd === "wslpath") return { code: 0, stdout: "D:\\repo\n" };
+    if (cmd === "powershell.exe") return { code: 0, stdout: "D:\\repo\\docs\r\n" };
+    return { code: 0, stdout: "" };
+  };
+  expect(await store.resolveProjectRoot("/mnt/d/repo/sub")).toBe("/mnt/d/repo");
+  expect(await store.listFolderDrawings("/mnt/d/repo/.excalidraw")).toEqual([]);
+  await store.ensureDrawingFolder("/mnt/d/repo/.excalidraw");
+  expect(wslCalls.some((c) => c[0] === "mkdir" && c[3] === "/mnt/d/repo/.excalidraw")).toBe(true);
+  expect(wslCalls.some((c) => c[0] === "sh" && c[2].includes("info/exclude") && c[4] === "/mnt/d/repo")).toBe(true);
+
+  const pickedWsl = await store.pickFolderAt("/mnt/d/repo/.excalidraw", "Folder with drawings", "/mnt/d/repo");
+  expect(pickedWsl).toBe("/mnt/d/repo/docs");
+  const psWsl = wslCalls.find((c) => c[0] === "powershell.exe");
+  expect(psWsl[6]).toContain("FolderBrowserDialog");
+  expect(psWsl[6]).toContain("SelectedPath = 'D:\\repo'");
+
+  expect(await store.deleteDrawingFile("D:\\repo\\diagram.excalidraw")).toEqual({ trashed: false });
+  expect(wslCalls.some((c) => c[0] === "rm" && c[3] === "/mnt/d/repo/diagram.excalidraw")).toBe(true);
+
+  // Library drawing goes to .trash/ and updates index.json
+  files.set("C:\\Users\\Me\\.config\\herdr-app/data/excalidraw/index.json", JSON.stringify({ v: 1, files: { "lib.excalidraw": { title: "Lib" } } }));
+  expect(await store.deleteDrawingFile("C:\\Users\\Me\\.config\\herdr-app/data/excalidraw/lib.excalidraw")).toEqual({ trashed: true });
+  const ix = JSON.parse(files.get("C:\\Users\\Me\\.config\\herdr-app/data/excalidraw/index.json"));
+  expect(typeof ix.files["lib.excalidraw"].deleted).toBe("number");
+
+  // Native Windows
+  sett = {};
+  const winCalls = [];
+  execMock = async (cmd, args) => {
+    winCalls.push([cmd, ...args]);
+    if (cmd === "git" && args[2] === "rev-parse" && args[3] === "--show-toplevel") return { code: 0, stdout: "D:\\repo\r\n" };
+    if (cmd === "git" && args.includes("info/exclude")) return { code: 0, stdout: ".git/info/exclude\r\n" };
+    if (cmd === "powershell" && args[1] === "-STA") return { code: 0, stdout: "D:\\repo\\assets\r\n" };
+    if (cmd === "powershell" && args[2]?.includes("Test-Path") && !args[2]?.includes("Remove-Item")) return { code: args[2].includes("D:\\repo'") ? 0 : 1, stdout: "" };
+    return { code: 0, stdout: "" };
+  };
+  expect(await store.resolveProjectRoot("D:\\repo\\sub")).toBe("D:\\repo");
+  await store.ensureDrawingFolder("D:\\repo\\.excalidraw");
+  expect(winCalls.some((c) => c[0] === "powershell" && c[3].includes("New-Item") && c[3].includes("D:\\repo\\.excalidraw"))).toBe(true);
+  expect(winCalls.some((c) => c[0] === "powershell" && c[3].includes(".excalidraw/"))).toBe(true);
+  const pickedWin = await store.pickFolderAt("D:\\repo\\.excalidraw", "Folder with drawings", "D:\\repo");
+  expect(pickedWin).toBe("D:\\repo\\assets");
+  expect(await store.deleteDrawingFile("/mnt/d/repo/diagram.excalidraw")).toEqual({ trashed: false });
+  expect(winCalls.some((c) => c[0] === "powershell" && c[3].includes("Remove-Item") && c[3].includes("D:\\repo\\diagram.excalidraw"))).toBe(true);
 });

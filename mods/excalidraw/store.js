@@ -65,10 +65,10 @@ export async function listFolderDrawings(folder, max = 300) {
   const ep = toExecPath(folder);
   let r;
   if (isNativeWindows()) {
-    const script = `[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); & { param($d) if (-not (Test-Path -LiteralPath $d -PathType Container)) { throw 'Folder not found' }; Get-ChildItem -LiteralPath $d -File -ErrorAction Stop | ForEach-Object { $_.Name } } '${psQuote(ep)}'`;
+    const script = `[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); & { param($d) if (-not (Test-Path -LiteralPath $d -PathType Container)) { exit 0 }; Get-ChildItem -LiteralPath $d -File -ErrorAction Stop | ForEach-Object { $_.Name } } '${psQuote(ep)}'`;
     r = await exec("powershell", ["-NoProfile", "-Command", script]);
   } else {
-    r = await exec("sh", ["-c", 'cd "$1" || exit 1; for f in *; do [ -f "$f" ] && printf "%s\\n" "$f"; done; exit 0', "sh", ep]);
+    r = await exec("sh", ["-c", '[ -d "$1" ] || exit 0; cd "$1" || exit 1; for f in *; do [ -f "$f" ] && printf "%s\\n" "$f"; done; exit 0', "sh", ep]);
   }
   if (r.code !== 0) throw new Error((r.stderr || "can't list this folder").trim());
   return String(r.stdout ?? "")
@@ -77,6 +77,145 @@ export async function listFolderDrawings(folder, max = 300) {
     .filter((name) => name && !name.startsWith(".") && name.toLowerCase().endsWith(EXT))
     .sort((a, b) => a.localeCompare(b))
     .slice(0, max);
+}
+
+const parentDirOf = (p) => {
+  if (!p) return null;
+  let s = String(p).trim();
+  if (s === "/" || /^[A-Za-z]:[\\/]?$/.test(s)) return null;
+  s = s.replace(/[\\/]+$/, "");
+  const i = Math.max(s.lastIndexOf("/"), s.lastIndexOf("\\"));
+  if (i < 0) return null;
+  if (i === 2 && /^[A-Za-z]:/.test(s)) return s.slice(0, 3);
+  if (i === 0) return "/";
+  return s.slice(0, i);
+};
+
+export async function resolveProjectRoot(cwd) {
+  if (!cwd) return null;
+  const ep = toExecPath(cwd);
+  let r;
+  if (isNativeWindows()) {
+    r = await exec("git", ["-C", ep, "rev-parse", "--show-toplevel"]).catch(() => null);
+  } else {
+    r = await exec("sh", ["-c", 'cd "$1" 2>/dev/null && git rev-parse --show-toplevel 2>/dev/null', "sh", ep]).catch(() => null);
+  }
+  const top = r?.code === 0 ? String(r.stdout ?? "").replace(/\r\n/g, "\n").trim() : "";
+  return toHerdrFilePath(top || cwd);
+}
+
+export async function ensureDrawingFolder(folder) {
+  const hp = toHerdrFilePath(folder);
+  const ep = toExecPath(hp);
+  if (isNativeWindows()) {
+    const r = await exec("powershell", ["-NoProfile", "-Command", `& { param($d) New-Item -ItemType Directory -Force -Path $d | Out-Null } '${psQuote(ep)}'`]);
+    if (r.code !== 0) throw new Error((r.stderr || "couldn't create folder").trim());
+  } else {
+    const r = await exec("mkdir", ["-p", "--", ep]);
+    if (r.code !== 0) throw new Error((r.stderr || "couldn't create folder").trim());
+  }
+  const base = ep.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? "";
+  if (base.toLowerCase() !== ".excalidraw") return;
+  const parent = parentDirOf(ep);
+  if (!parent) return;
+  let gitExclude;
+  if (isNativeWindows()) {
+    const gr = await exec("git", ["-C", parent, "rev-parse", "--git-path", "info/exclude"]).catch(() => null);
+    if (gr?.code !== 0 || !gr.stdout?.trim()) return;
+    const rel = gr.stdout.replace(/\r\n/g, "\n").trim().replace(/\//g, "\\");
+    gitExclude = /^[A-Za-z]:\\/.test(rel) ? rel : `${parent.replace(/[\\/]+$/, "")}\\${rel}`;
+    const ps = `[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); & { param($f) $dir = Split-Path -Parent $f; if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }; $lines = if (Test-Path -LiteralPath $f) { Get-Content -LiteralPath $f -ErrorAction SilentlyContinue } else { @() }; if (-not ($lines | Where-Object { $_ -match '^/?\\.excalidraw/?$' })) { Add-Content -LiteralPath $f -Value '.excalidraw/' -Encoding UTF8 } } '${psQuote(gitExclude)}'`;
+    await exec("powershell", ["-NoProfile", "-Command", ps]).catch(() => {});
+  } else {
+    const sh = 'cd "$1" 2>/dev/null || exit 0; ex=$(git rev-parse --git-path info/exclude 2>/dev/null) || exit 0; [ -n "$ex" ] || exit 0; mkdir -p "$(dirname "$ex")"; grep -qE "^/?\\.excalidraw/?$" "$ex" 2>/dev/null || printf "%s\\n" ".excalidraw/" >> "$ex"';
+    await exec("sh", ["-c", sh, "sh", parent]).catch(() => {});
+  }
+}
+
+async function existingStartDir(initialDir, fallbackDir) {
+  const candidates = [];
+  for (const start of [initialDir, fallbackDir]) {
+    let cur = start ? toHerdrFilePath(start) : null;
+    for (let i = 0; cur && i < 6; i++) {
+      candidates.push(cur);
+      cur = parentDirOf(cur);
+    }
+  }
+  for (const c of candidates) {
+    if (await fileExists(c)) return c;
+  }
+  return null;
+}
+
+export async function pickFolderAt(initialDir, prompt = "Folder with drawings", fallbackDir = null, fallbackPickFolder = null) {
+  const start = await existingStartDir(initialDir, fallbackDir);
+  const plat = herdrWindow()?.platform;
+  if (isNativeWindows() || isWsl()) {
+    let winStart = start ? toExecPath(start) : "";
+    if (isWsl() && start) {
+      const wr = await exec("wslpath", ["-w", toExecPath(start)]).catch(() => null);
+      if (wr?.code === 0 && wr.stdout.trim()) winStart = wr.stdout.trim();
+      else winStart = /^[A-Za-z]:/.test(start) ? start.replace(/\//g, "\\") : "";
+    }
+    const psCmd = isWsl() ? "powershell.exe" : "powershell";
+    const psScript = [
+      "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false);",
+      "Add-Type -AssemblyName System.Windows.Forms;",
+      "$owner = New-Object System.Windows.Forms.Form -Property @{ TopMost = $true; ShowInTaskbar = $false; Opacity = 0 };",
+      "$d = New-Object System.Windows.Forms.FolderBrowserDialog;",
+      `$d.Description = '${psQuote(prompt)}';`,
+      "$d.ShowNewFolderButton = $true;",
+      winStart ? `$d.SelectedPath = '${psQuote(winStart)}';` : "",
+      "if ($d.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $d.SelectedPath } else { exit 2 }",
+    ].filter(Boolean).join(" ");
+    const r = await exec(psCmd, ["-NoProfile", "-STA", "-InputFormat", "None", "-Command", psScript]).catch(() => null);
+    if (r?.code === 0) {
+      const picked = String(r.stdout ?? "").replace(/\r\n/g, "\n").trim();
+      return picked ? toHerdrFilePath(picked) : null;
+    }
+    if (r?.code === 2) return null;
+  } else if (plat === "macos" && start) {
+    const r = await exec("osascript", [
+      "-e",
+      "on run argv",
+      "-e",
+      "POSIX path of (choose folder with prompt (item 1 of argv) default location (POSIX file (item 2 of argv)))",
+      "-e",
+      "end run",
+      prompt,
+      start,
+    ]).catch(() => null);
+    if (r?.code === 0) {
+      const picked = r.stdout.trim().replace(/\/+$/, "") || "/";
+      return picked;
+    }
+    if (r && /User canceled|\(-128\)/i.test(r.stderr ?? "")) return null;
+  } else if (plat === "linux" && start) {
+    const z = await exec("zenity", ["--file-selection", "--directory", `--title=${prompt}`, `--filename=${start.replace(/\/+$/, "")}/`]).catch(() => null);
+    if (z?.code === 0 && z.stdout.trim()) return z.stdout.trim();
+    if (z?.code === 1) return null;
+  }
+  const picked = fallbackPickFolder ? await fallbackPickFolder({ prompt }) : null;
+  return picked ? toHerdrFilePath(picked) : null;
+}
+
+export async function deleteDrawingFile(path) {
+  const hp = toHerdrFilePath(path);
+  const libName = seenTarget(hp, dir());
+  if (libName) {
+    await trash(libName);
+    return { trashed: true };
+  }
+  const ep = toExecPath(hp);
+  let r;
+  if (isNativeWindows()) {
+    const script = `& { param($p) if (Test-Path -LiteralPath $p -PathType Leaf) { Remove-Item -LiteralPath $p -Force -ErrorAction Stop } } '${psQuote(ep)}'`;
+    r = await exec("powershell", ["-NoProfile", "-Command", script]);
+  } else {
+    r = await exec("rm", ["-f", "--", ep]);
+  }
+  if (r.code !== 0) throw new Error((r.stderr || "couldn't delete it").trim());
+  return { trashed: false };
 }
 
 // herdr-mods: a drawing's text, up to 8 MB (exec's output is capped at 8 MiB) where readTextFile stops at 1 MiB, so a
