@@ -1,7 +1,9 @@
-import { test, expect, beforeEach } from "bun:test";
+import { test, expect, beforeEach, afterEach } from "bun:test";
 import { stand } from "../stand-ins.js";
 
-let plat, sett, appDir, homeDir, execMock, files;
+let plat, sett, appDir, homeDir, execMock, files, origFsOps;
+const store = await import("./store.js");
+
 beforeEach(() => {
   plat = "linux";
   sett = {};
@@ -9,6 +11,11 @@ beforeEach(() => {
   homeDir = "/home/me";
   files = new Map();
   execMock = async () => ({ code: 0, stdout: "", stderr: "" });
+  origFsOps ??= { ...store.fsOps };
+  store.fsOps.mkdir = async () => {};
+  store.fsOps.writeFile = async (p, text) => { files.set(p, text); };
+  store.fsOps.unlink = async (p) => { files.delete(p); };
+  store.fsOps.readdir = async () => [];
   stand.herdr = {
     window: () => (plat ? { platform: plat } : null),
     settings: () => sett,
@@ -21,7 +28,9 @@ beforeEach(() => {
   };
 });
 
-const store = await import("./store.js");
+afterEach(() => {
+  if (origFsOps) Object.assign(store.fsOps, origFsOps);
+});
 
 test("toHerdrFilePath: keeps appHome paths on host, converts external paths for WSL and Native Windows", () => {
   plat = "windows";
@@ -128,8 +137,8 @@ test("deleteDrawingFile, resolveProjectRoot, ensureDrawingFolder, and pickFolder
   const pickedWsl = await store.pickFolderAt("/mnt/d/repo/.excalidraw", "Folder with drawings", "/mnt/d/repo");
   expect(pickedWsl).toBe("/mnt/d/repo/docs");
   const psWsl = wslCalls.find((c) => c[0] === "powershell.exe");
-  expect(psWsl[6]).toContain("FolderBrowserDialog");
-  expect(psWsl[6]).toContain("SelectedPath = 'D:\\repo'");
+  expect(psWsl[6]).toContain("ExcalidrawFolderDialog");
+  expect(psWsl[6]).toContain("Run('D:\\repo'");
 
   expect(await store.deleteDrawingFile("D:\\repo\\diagram.excalidraw")).toEqual({ trashed: false });
   expect(wslCalls.some((c) => c[0] === "rm" && c[3] === "/mnt/d/repo/diagram.excalidraw")).toBe(true);

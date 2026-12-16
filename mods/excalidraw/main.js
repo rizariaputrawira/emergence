@@ -4833,8 +4833,8 @@ var Picker = class {
    * `title` heads it; `escHint` shows "Esc" at the right, as Herdr's popups do; `bg` overrides
    * the popover background (a pane uses the terminals' background).
    */
-  render(t, actions, { title, escHint, bg }) {
-    const row = (id, i, content, onPress) => h_flex().id(id).mx(4).px(10).h(ROW).flex_none().items_center().gap(10).rounded(7).cursor_pointer().when(i === this.index, (el) => el.bg(t.hover)).hover((s) => s.bg(t.hover)).on_mouse_down("left", (e4, cx) => {
+  render(t, actions, { title, escHint, bg, inPanel = false }) {
+    const row = (id, i, content, onPress) => h_flex().id(id).mx(inPanel ? 8 : 4).px(10).h(inPanel ? 34 : ROW).flex_none().items_center().gap(10).rounded(7).cursor_pointer().when(i === this.index, (el) => el.bg(t.hover)).hover((s) => s.bg(t.hover)).on_mouse_down("left", (e4, cx) => {
       cx.stop_propagation();
       this.index = i;
       onPress(cx);
@@ -4844,14 +4844,14 @@ var Picker = class {
       const confirming = this.confirmDelete === name;
       return row(`file-${i}`, i, [
         div().w(14).flex_none().text_color(t.dim).child("\u25C7"),
-        div().flex_1().truncate().text_color(t.foreground).child(name.slice(0, -EXT.length)),
+        div().flex_1().min_w(0).truncate().text_color(t.foreground).child(name.slice(0, -EXT.length)),
         actions.openInTab ? div().id(`file-tab-${i}`).px(6).rounded(5).text_size(11).text_color(t.muted).hover((s) => s.text_color(t.foreground).bg(t.raised)).on_mouse_down("left", (e4, cx) => {
           cx.stop_propagation();
           actions.openInTab(name, cx);
         }).child("new tab") : div(),
         div().id(`file-del-${i}`).px(6).py(2).rounded(5).text_size(11).cursor_pointer()
           .text_color(confirming ? danger : t.dim)
-          .when(confirming, (el) => el.bg(t.raised))
+          .when(confirming, (el) => el.bg(t.raised).border(1).border_color(danger))
           .hover((s) => s.text_color(danger).bg(t.raised))
           .tooltip(confirming ? "Click again to delete" : "Delete drawing")
           .on_mouse_down("left", (e4, cx) => {
@@ -4862,23 +4862,53 @@ var Picker = class {
       ], (cx) => { this.confirmDelete = null; actions.open(name, cx); });
     });
     const n = this.files.length;
-    const action = (i, glyph, label, onPress) => row(i === n ? "new-drawing" : "choose-folder", i, [
-      div().w(14).flex_none().text_color(t.muted).child(glyph),
-      div().flex_1().text_color(t.foreground).child(label)
-    ], onPress);
-    const empty = !this.loaded ? "Loading\u2026" : this.error ?? "No drawings in this folder yet.";
+    const plat = herdrWindow()?.platform;
+    const libHint = glyphs("cmd-o", plat);
+    const folderLabel = tildify(this.folder);
+    const folderLeaf = folderLabel.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || folderLabel;
+    const header = h_flex().flex_none().px(inPanel ? 16 : 0).py(inPanel ? 12 : 0).gap(8).items_center().justify_between()
+      .when(inPanel, (el) => el.border_b(1).border_color(t.border))
+      .child(h_flex().gap(8).items_center().min_w(0)
+        .child(div().text_size(15).font_semibold().text_color(t.foreground).child(title))
+        .when(n > 0, (el) => el.child(div().px(6).py(1).rounded(99).bg(t.raised).text_size(11).text_color(t.muted).child(String(n)))))
+      .child(h_flex().gap(6).flex_none().items_center()
+        .child(h_flex().id("new-drawing").h(28).px(10).gap(5).items_center().rounded(6).bg(t.solid ?? "#6965db").text_color(t.solid_foreground ?? "#ffffff").text_size(12).font_medium().cursor_pointer()
+          .hover((s) => s.opacity(0.9)).tooltip("Create a new drawing in this folder").on_mouse_down("left", (e4, cx) => { cx.stop_propagation(); actions.newDrawing(cx); })
+          .child("+ New drawing"))
+        .when(Boolean(actions.openLibrary), (el) => el.child(h_flex().id("picker-library").h(28).px(9).gap(5).items_center().rounded(6).border(1).border_color(t.border).bg(t.raised).text_size(12).text_color(t.foreground).cursor_pointer()
+          .hover((s) => s.bg(t.hover)).tooltip(`Browse all drawings (${libHint})`).on_mouse_down("left", (e4, cx) => { cx.stop_propagation(); actions.openLibrary(cx); })
+          .child("Drawings").child(div().text_size(11).text_color(t.muted).child(libHint))))
+        .when(Boolean(escHint), (el) => el.child(div().text_size(11).text_color(t.muted).child("Esc"))));
+    const folderBar = h_flex().flex_none().px(inPanel ? 16 : 0).py(inPanel ? 8 : 2).gap(10).items_center().justify_between()
+      .when(inPanel, (el) => el.border_b(1).border_color(t.border).bg(t.chrome ?? t.raised))
+      .child(h_flex().flex_1().min_w(0).gap(6).items_center()
+        .child(div().text_size(11).text_color(t.dim).flex_none().child("Folder:"))
+        .child(div().flex_1().min_w(0).text_size(11).text_color(t.muted).truncate().tooltip(this.folder).child(folderLabel)))
+      .child(h_flex().id("choose-folder").h(24).px(8).items_center().rounded(6).border(1).border_color(t.border).bg(t.surface ?? t.popover).text_size(11).text_color(t.foreground).cursor_pointer().flex_none()
+        .hover((s) => s.bg(t.hover)).tooltip("Choose where drawings are saved").on_mouse_down("left", (e4, cx) => { cx.stop_propagation(); actions.chooseFolder(cx); })
+        .child("Choose folder\u2026"));
+    const emptyState = v_flex().flex_1().min_h(160).items_center().justify_center().p(24).gap(10)
+      .child(div().text_size(14).font_medium().text_color(this.error ? danger : t.foreground).child(!this.loaded ? "Loading drawings\u2026" : this.error ? "Couldn't read folder" : "No drawings yet"))
+      .child(div().max_w(340).text_center().text_size(12).text_color(t.muted).child(
+        !this.loaded ? folderLabel : this.error ?? `Create your first drawing in ${folderLeaf}, or pick another folder.`
+      ))
+      .when(this.loaded, (el) => el.child(h_flex().mt(4).gap(8).items_center()
+        .child(h_flex().id("empty-new-drawing").h(30).px(12).items_center().rounded(6).bg(t.solid ?? "#6965db").text_color(t.solid_foreground ?? "#ffffff").text_size(12).font_medium().cursor_pointer()
+          .hover((s) => s.opacity(0.9)).on_mouse_down("left", (e4, cx) => { cx.stop_propagation(); actions.newDrawing(cx); }).child("+ New drawing"))
+        .child(h_flex().id("empty-choose-folder").h(30).px(12).items_center().rounded(6).border(1).border_color(t.border).bg(t.raised).text_size(12).text_color(t.foreground).cursor_pointer()
+          .hover((s) => s.bg(t.hover)).on_mouse_down("left", (e4, cx) => { cx.stop_propagation(); actions.chooseFolder(cx); }).child("Choose folder\u2026"))));
     const listHeight = Math.min(LIST_MAX, Math.max(n, 1) * (ROW + 2));
-    return v_flex().w_full().min_h(0).p(18).gap(10).bg(bg ?? t.popover).text_size(13).children([
-      h_flex().items_center().gap(10).children([
-        div().flex_1().text_size(15).font_semibold().text_color(t.foreground).child(title),
-        escHint ? div().text_size(11).text_color(t.muted).child("Esc") : div()
-      ]),
-      div().text_size(11).text_color(t.muted).truncate().child(tildify(this.folder)),
-      n ? v_flex().id("file-list").h(listHeight).min_h(0).gap(2).overflow_y_scrollbar().children(files) : div().mx(4).px(10).h(ROW).flex().items_center().text_color(t.muted).child(empty),
-      v_flex().gap(2).pt(6).border_t_1().border_color(t.input).children([
-        action(n, "+", "New drawing", (cx) => actions.newDrawing(cx)),
-        action(n + 1, "\u2026", "Choose folder", (cx) => actions.chooseFolder(cx))
-      ])
+    const listBody = n
+      ? (inPanel
+        ? v_flex().id("file-list").flex_1().min_h(0).py(6).gap(2).overflow_y_scrollbar().children(files)
+        : v_flex().id("file-list").h(listHeight).min_h(0).gap(2).overflow_y_scrollbar().children(files))
+      : emptyState;
+    return v_flex().w_full().when(inPanel, (el) => el.h_full()).min_h(0).p(inPanel ? 0 : 18).gap(inPanel ? 0 : 10).bg(bg ?? t.popover).text_size(13).children([
+      header,
+      folderBar,
+      listBody,
+      ...(inPanel ? [h_flex().flex_none().px(16).py(8).border_t(1).border_color(t.border).text_size(11).text_color(t.dim)
+        .child(`\u2191/\u2193 select \u00B7 \u21B5 open \u00B7 ${libHint} drawings library`)] : [])
     ]);
   }
 };
@@ -5226,10 +5256,13 @@ var Excalidraw = class extends View {
           fail("can't delete drawing", e4);
         }
         cx2.notify();
-      })
+      }),
+      openLibrary: () => openLibrary(this.inWindow)
     };
   }
   pickerKey(e4, cx) {
+    const k = e4.keystroke?.replace(/^ctrl-/, "cmd-");
+    if (k === "cmd-o") { cx.stop_propagation(); return openLibrary(this.inWindow); }
     if (e4.key === "escape") {
       if (this.picker?.confirmDelete) { this.picker.confirmDelete = null; cx.notify(); return; }
       if (this.overlay) closeOverlay(this.overlay);
@@ -5535,44 +5568,69 @@ var Excalidraw = class extends View {
   render(_cx) {
     if (this.libraryView) return this.libraryView.render(_cx); // herdr-mods
     const t = theme();
-    const root = div2().id("excalidraw").size_full().relative().overflow_hidden().bg(t.background ?? "#ffffff").on_size_change((size, cx) => {
-      this.size = size;
-      cx.notify();
-    });
     if (this.status === "pick") {
-      const list = this.picker.render(t, this.pickerActions(), this.overlay ? { title: "Open a drawing", escHint: true } : { title: "Open a drawing in this pane", escHint: Boolean(this.file), bg: t.background });
-      const host = this.overlay ? div2().id("excalidraw").w_full() : root;
+      const list = this.picker.render(t, this.pickerActions(), this.overlay
+        ? { title: "Open a drawing", escHint: true, inPanel: false }
+        : { title: "Excalidraw", escHint: false, bg: t.background, inPanel: true });
+      const host = this.overlay ? div2().id("excalidraw").w_full() : div2().id("excalidraw").size_full().bg(t.background ?? "#ffffff");
       return host.track_focus(this.focus).on_key_down((e4, cx) => this.pickerKey(e4, cx)).child(list);
     }
     if (this.status !== "ready") {
-      const message = this.status === "error" ? ["Can't open the drawing.", this.error] : ["Loading\u2026"];
-      return root.child(div2().p(16).flex().flex_col().items_start().gap(8).text_size(13).text_color(t.foreground ?? "#1e1e1e")
-        .children(message.map((m) => div2().child(m)))
-        .when(this.status === "error" && !this.inWindow, (el) => el.child(
-          div2().id("back-to-picker").mt(4).px(10).py(5).rounded(6).border(1).border_color(t.border ?? "#ced4da").bg(t.surface ?? "#ffffff").text_size(12).cursor_pointer()
+      const isErr = this.status === "error";
+      return div2().id("excalidraw").size_full().flex().flex_col().items_center().justify_center().p(24).gap(10).bg(t.background ?? "#ffffff").text_size(13)
+        .child(div2().text_size(14).font_medium().text_color(isErr ? (t.blocked ?? "#e03131") : (t.foreground ?? "#1e1e1e")).child(isErr ? "Can't open the drawing" : "Loading drawing\u2026"))
+        .when(isErr && !!this.error, (el) => el.child(div2().max_w(380).text_center().text_size(12).text_color(t.muted).child(this.error)))
+        .when(isErr && !this.inWindow, (el) => el.child(
+          div2().id("back-to-picker").mt(4).px(12).py(6).rounded(6).border(1).border_color(t.border ?? "#ced4da").bg(t.raised ?? t.surface ?? "#ffffff").text_size(12).text_color(t.foreground).cursor_pointer()
             .hover((s) => s.bg(t.hover ?? "#f1f0ff")).on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); this.closeDrawing(cx); }).child("Back to picker")
-        )));
+        ));
     }
     const bg = canvasColor(t); // herdr-mods: black in a dark theme, white in a light one
     const cursor = (el) => this.tool === "hand" || this.spaceDown ? el.cursor_grab() : this.tool === "text" ? el.cursor_text() : this.tool === "selection" ? el.cursor_default() : el.cursor_crosshair();
     const canvas = cursor(div2().id("canvas").absolute().top(0).left(0).size_full().bg(bg).overflow_hidden()).on_mouse_down("left", (e4, cx) => this.onDown(e4, cx)).on_mouse_down("middle", (e4, cx) => this.onPanStart(e4, cx)).on_mouse_move((e4, cx) => this.onMove(e4, cx)).on_mouse_up("left", (e4, cx) => this.onUp(cx)).on_mouse_up("middle", (e4, cx) => this.onUp(cx)).on_scroll_wheel((e4, cx) => this.onWheel(e4, cx)).on_pinch((e4, cx) => this.onPinch(e4, cx)).children(this.ground(t, _cx)) /* herdr-mods: the background under the drawing */.child(div2().absolute().left(this.scrollX * this.vz).top(this.scrollY * this.vz).size_full().children([...this.visibleLayerViews(), this.liveView, ...this.textEditor()])).children(this.connectDots(t)).children(this.bindOutline(t)) /* herdr-mods */.child(this.emptyHint());
-    const body = root.track_focus(this.focus).on_key_down((e4, cx) => this.onKey(e4, cx))
+    const stage = div2().flex_1().min_h(0).w_full().relative().overflow_hidden().on_size_change((size, cx) => {
+      this.size = size;
+      cx.notify();
+    }).children([
+      canvas,
+      this.toolbar(uiColors(t)),
+      this.stylePanel(uiColors(t)),
+      this.statusBar(uiColors(t)),
+      ...(this.inWindow ? [this.corner(t)] : []),
+      this.exportMenuEl(t, this.inWindow ? "bottom" : "top")
+    ]);
+    const shell = (this.inWindow
+      ? div2().id("excalidraw").size_full().relative().overflow_hidden().bg(t.background ?? "#ffffff").child(stage)
+      : div2().id("excalidraw").size_full().flex().flex_col().overflow_hidden().bg(t.background ?? "#ffffff").child(this.headerBar(t)).child(stage)
+    ).track_focus(this.focus).on_key_down((e4, cx) => this.onKey(e4, cx))
       .on_modifiers_changed((e4, cx) => { if (this.flow && !e4.modifiers?.platform && !e4.modifiers?.control) this.flowCommit(cx); }) // herdr-mods: letting go of ⌘/Ctrl adds the previews
       .on_key_up((e4, cx) => {
-      if (e4.key === "space") {
-        this.spaceDown = false;
-        cx.notify();
-      }
-    }).children([canvas, this.toolbar(uiColors(t)), this.stylePanel(uiColors(t)), this.statusBar(uiColors(t)), this.corner(t), this.exportMenuEl(t)]); // herdr-mods: theme colours, the corner card, the Export menu
-    if (this.inWindow) return this.windowFrame(t, body); // herdr-mods
-    return body;
+        if (e4.key === "space") {
+          this.spaceDown = false;
+          cx.notify();
+        }
+      });
+    if (this.inWindow) return this.windowFrame(t, shell); // herdr-mods
+    return shell;
   }
   /** A first step for an empty drawing; gone as soon as there is anything on the canvas. */
   emptyHint() {
     if (this.elements().length || this.editing || this.pointer) return div2();
-    return div2().absolute().top(0).left(0).size_full().flex().flex_col().items_center().justify_center().gap(6).text_color(uiColors(theme()).muted).children([ // herdr-mods
-      div2().text_size(16).child("Pick a tool above, then drag on the canvas"),
-      div2().text_size(12).child("R rectangle \xB7 O ellipse \xB7 A arrow \xB7 P draw \xB7 T text \u2014 double-click anywhere to write")
+    const ui = uiColors(theme());
+    const w = (this.size?.width ?? 800) / this.herdrZoom();
+    const styleOpen = !this.panelCollapsed && !["selection", "hand", "eraser"].includes(this.tool);
+    const chip = (k, label) => div2().px(7).py(3).flex().items_center().gap(5).rounded(6).border(1).border_color(ui.border).bg(ui.surface).text_size(11).text_color(ui.muted)
+      .child(div2().font_semibold().text_color(ui.foreground).child(k)).child(label);
+    return div2().absolute().top(0).left(styleOpen && w < 720 ? 156 : 0).right(0).bottom(0).px(24).flex().flex_col().items_center().justify_center().gap(10).children([
+      div2().text_size(15).font_medium().text_color(ui.foreground).text_center().child("Blank canvas \u2014 pick a tool above and drag"),
+      div2().flex().flex_wrap().justify_center().gap(6).children([
+        chip("R", "Rect"),
+        chip("O", "Ellipse"),
+        chip("A", "Arrow"),
+        chip("P", "Draw"),
+        chip("T", "Text")
+      ]),
+      div2().text_size(11).text_color(ui.muted).text_center().child("Double-click anywhere to write")
     ]);
   }
   textEditor() {
@@ -5607,12 +5665,13 @@ var Excalidraw = class extends View {
   toolbar(t) {
     const active = (id) => this.editing ? id === "text" : this.tool === id;
     const w = (this.size?.width ?? 800) / this.herdrZoom(), compact = w < 390;
-    const tool = (it) => div2().id(`tool-${it.id}`).role("button").accessibility_label(it.title).w(compact ? 26 : 34).h(compact ? 26 : 30).flex().items_center().justify_center().rounded(6).cursor_pointer().tooltip(`${it.title} \u2014 ${it.key}`).bg(active(it.id) ? t.selected : "#00000000").hover((s) => s.bg(t.hover)).on_mouse_down("left", (e4, cx) => {
+    const tool = (it) => div2().id(`tool-${it.id}`).role("button").accessibility_label(it.title).w(compact ? 26 : 32).h(compact ? 26 : 28).flex().items_center().justify_center().rounded(6).cursor_pointer().tooltip(`${it.title} \u2014 ${it.key}`).bg(active(it.id) ? t.selected : "#00000000").hover((s) => s.bg(t.hover)).on_mouse_down("left", (e4, cx) => {
       cx.stop_propagation();
       this.setTool(it.id, cx);
-    }).child(svg(`${ICONS}/${it.id}.svg`).size(compact ? 15 : 18).text_color(active(it.id) ? SELECTION : t.foreground));
-    return div2().absolute().top(8).left(0).w_full().px(4).flex().justify_center().child(
-      div2().flex().flex_wrap().justify_center().gap(2).p(compact ? 3 : 4).rounded(8).bg(t.surface).border(1).border_color(t.border).children(TOOLS.map(tool))
+    }).child(svg(`${ICONS}/${it.id}.svg`).size(compact ? 15 : 17).text_color(active(it.id) ? SELECTION : t.foreground));
+    return div2().absolute().top(10).left(0).w_full().px(8).flex().justify_center().child(
+      div2().flex().flex_wrap().justify_center().gap(2).p(compact ? 3 : 4).rounded(9).bg(t.surface).border(1).border_color(t.border)
+        .when(!isDark(theme()), (el) => el.shadow_sm()).children(TOOLS.map(tool))
     );
   }
   stylePanel(t) {
@@ -5620,37 +5679,41 @@ var Excalidraw = class extends View {
     const selected = [...this.selected].map((id) => map.get(id)).filter(Boolean);
     const drawing = !["selection", "hand", "eraser"].includes(this.tool);
     if (!drawing && !selected.length) return div2();
+    const w = (this.size?.width ?? 800) / this.herdrZoom(), h = (this.size?.height ?? 600) / this.herdrZoom(), compact = w < 390;
+    const topPx = compact ? 84 : 56;
+    const maxH = Math.max(160, Math.round(h - topPx - 58));
     const current = selected[0] ?? this.style;
-    const swatch = (prop, color) => div2().id(`${prop}-${color}`).w(20).h(20).rounded(4).cursor_pointer().border(current[prop] === color ? 2 : 1).border_color(current[prop] === color ? SELECTION : t.swatchBorder).bg(color === "transparent" ? t.surface : (toColor(color) ?? t.surface)).on_mouse_down("left", (e4, cx) => {
+    const swatch = (prop, color) => div2().id(`${prop}-${color}`).w(20).h(20).rounded(4).cursor_pointer().tooltip(color === "transparent" ? "Transparent" : color).border(current[prop] === color ? 2 : 1).border_color(current[prop] === color ? SELECTION : t.swatchBorder).bg(color === "transparent" ? t.surface : (toColor(color) ?? t.surface)).on_mouse_down("left", (e4, cx) => {
       cx.stop_propagation();
       this.applyStyle(prop, color, cx);
     }).child(color === "transparent" ? div2().text_size(11).text_center().text_color(t.muted).child("\u2205") : "");
-    const option = (prop, value, label) => this.button(`${prop}-${value}`, label, current[prop] === value, t, (cx) => this.applyStyle(prop, value, cx));
+    const option = (prop, value, label, tip) => this.button(`${prop}-${value}`, label, current[prop] === value, t, (cx) => this.applyStyle(prop, value, cx)).tooltip(tip ?? String(value));
     const row = (name, items) => div2().flex().flex_col().gap(4).child(div2().text_size(11).text_color(t.muted).child(name)).child(div2().flex().gap(4).children(items));
     const hasText = selected.some((e4) => e4.type === "text" || Z2(e4, map)) || this.tool === "text";
     const rows = [
       row("Stroke", STROKES.map((c2) => swatch("strokeColor", c2))),
       row("Background", BACKGROUNDS.map((c2) => swatch("backgroundColor", c2))),
-      row("Fill", [option("fillStyle", "hachure", "\u25A4"), option("fillStyle", "cross-hatch", "\u25A6"), option("fillStyle", "solid", "\u25A0")]),
-      row("Stroke width", [option("strokeWidth", 1, "\u2500"), option("strokeWidth", 2, "\u2501"), option("strokeWidth", 4, "\u25AC")]),
-      row("Stroke style", [option("strokeStyle", "solid", "\u2500\u2500"), option("strokeStyle", "dashed", "- -"), option("strokeStyle", "dotted", "\xB7\xB7\xB7")]),
-      row("Sloppiness", [option("roughness", 0, "0"), option("roughness", 1, "1"), option("roughness", 2, "2")])
+      row("Fill", [option("fillStyle", "hachure", "\u25A4", "Hachure"), option("fillStyle", "cross-hatch", "\u25A6", "Cross-hatch"), option("fillStyle", "solid", "\u25A0", "Solid")]),
+      row("Stroke width", [option("strokeWidth", 1, "\u2500", "Thin"), option("strokeWidth", 2, "\u2501", "Bold"), option("strokeWidth", 4, "\u25AC", "Extra bold")]),
+      row("Stroke style", [option("strokeStyle", "solid", "\u2500\u2500", "Solid"), option("strokeStyle", "dashed", "- -", "Dashed"), option("strokeStyle", "dotted", "\xB7\xB7\xB7", "Dotted")]),
+      row("Sloppiness", [option("roughness", 0, "0", "Architect"), option("roughness", 1, "1", "Artist"), option("roughness", 2, "2", "Cartoonist")])
     ];
-    if (hasText) rows.push(row("Font size", FONT_SIZES.map(([label, size]) => this.button(`fontSize-${size}`, label, (selected.find((e4) => e4.type === "text")?.fontSize ?? this.style.fontSize) === size, t, (cx) => this.applyStyle("fontSize", size, cx)))));
+    if (hasText) rows.push(row("Font size", FONT_SIZES.map(([label, size]) => this.button(`fontSize-${size}`, label, (selected.find((e4) => e4.type === "text")?.fontSize ?? this.style.fontSize) === size, t, (cx) => this.applyStyle("fontSize", size, cx)).tooltip(`Font size ${label}`))));
     if (this.panelCollapsed) {
-      return div2().id("style-panel-open").absolute().top(60).left(8).px(10).py(5).rounded(8).cursor_pointer().text_size(12).bg(t.surface).border(1).border_color(t.border).text_color(t.foreground).hover((s) => s.bg(t.hover)).tooltip("Show the style panel").on_mouse_down("left", (e4, cx) => {
+      return div2().id("style-panel-open").absolute().top(topPx).left(10).px(10).py(5).rounded(8).cursor_pointer().text_size(12).bg(t.surface).border(1).border_color(t.border).text_color(t.foreground).hover((s) => s.bg(t.hover)).tooltip("Show the style panel").on_mouse_down("left", (e4, cx) => {
         cx.stop_propagation();
         this.setPanelCollapsed(false, cx);
       }).child("Style \u25B8");
     }
     const header = div2().flex().items_center().justify_between().children([
       div2().text_size(12).font_semibold().child("Style"),
-      div2().id("style-panel-hide").px(6).rounded(4).cursor_pointer().text_color(t.muted).hover((s) => s.bg(t.hover)).tooltip("Hide the style panel").on_mouse_down("left", (e4, cx) => {
+      div2().id("style-panel-hide").px(6).py(2).rounded(4).cursor_pointer().text_size(11).text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Hide the style panel").on_mouse_down("left", (e4, cx) => {
         cx.stop_propagation();
         this.setPanelCollapsed(true, cx);
       }).child("Hide")
     ]);
-    return div2().id("style-panel").absolute().top(60).left(8).flex().flex_col().gap(10).p(10).rounded(8).bg(t.surface).border(1).border_color(t.border).text_color(t.foreground).on_mouse_down("left", (e4, cx) => cx.stop_propagation()).children([header, ...rows]);
+    return div2().id("style-panel").absolute().top(topPx).left(10).max_h(maxH).overflow_y_scroll().flex().flex_col().gap(10).p(10).rounded(9).bg(t.surface).border(1).border_color(t.border).text_color(t.foreground)
+      .when(!isDark(theme()), (el) => el.shadow_sm()).on_mouse_down("left", (e4, cx) => cx.stop_propagation()).children([header, ...rows]);
   }
   setPanelCollapsed(collapsed, cx) {
     this.panelCollapsed = collapsed;
@@ -5719,28 +5782,45 @@ var Excalidraw = class extends View {
     if (l.key) { if (!this.groundPaths || this.groundPaths.size > 64) this.groundPaths = new Map(); this.groundPaths.set(l.key, built); }
     return built;
   }
-  // herdr-mods: bottom right (clear of the tool bar and the zoom row), a card: the drawings window, the Export menu
-  // (export-menu.js, opens upward) and, in the panel, the drawing full size in a big window
-  corner(t) {
-    const ui = uiColors(t), dark = isDark(t);
+  headerBar(t) {
+    const ui = uiColors(t), dark = isDark(t), plat = herdrWindow()?.platform;
     const w = (this.size?.width ?? 800) / this.herdrZoom(), narrow = w < 460;
     const danger = t.blocked ?? "#e03131";
+    const name = basename(this.file ?? "Excalidraw").replace(/\.excalidraw$/, "");
+    const statusText = this.editing ? "Editing" : this.saveError ? "Save failed" : this.saving ? "Saving\u2026" : this.dirty ? "Unsaved" : this.lastText == null ? "New" : "Saved";
+    const btn = (id, label, tip, on, active) => div2().id(id).role("button").accessibility_label(typeof label === "string" ? label : tip).h(26).px(8).flex().items_center().gap(5).rounded(6).text_size(12).cursor_pointer()
+      .when(active, (el) => el.bg(t.selected ?? ui.selected)).text_color(t.foreground ?? ui.foreground)
+      .hover((st) => st.bg(t.hover ?? ui.hover)).tooltip(tip).on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); on(cx); }).child(label);
+    return div2().id("excalidraw-header").h(40).flex_none().px(10).gap(8).flex().items_center().justify_between()
+      .border_b(1).border_color(t.border ?? ui.border).bg(t.chrome ?? ui.surface)
+      .child(div2().flex_1().min_w(0).flex().items_center().gap(8)
+        .child(div2().min_w(0).truncate().text_size(13).font_semibold().text_color(t.foreground ?? ui.foreground).tooltip(this.file ?? "").child(name))
+        .child(div2().flex_none().px(6).py(1).rounded(99).bg(dark ? (t.raised ?? ui.surface) : ui.hover).text_size(11)
+          .text_color(this.saveError ? danger : (t.muted ?? ui.muted)).tooltip(this.saveError ? String(this.saveError) : statusText).child(statusText)))
+      .child(div2().flex_none().flex().items_center().gap(2)
+        .child(btn("library", div2().flex().items_center().gap(5).child("Drawings").when(w >= 540, (el) => el.child(div2().text_size(11).text_color(t.muted ?? ui.muted).child(glyphs("cmd-o", plat)))), "Every drawing: search, pin, rename, trash", () => openLibrary(this.inWindow), false))
+        .child(btn("export", this.exporting ? "Exporting\u2026" : "Export \u25BE", `Copy or save this drawing (${glyphs("alt-cmd-e", plat)})`, (cx) => this.toggleExportMenu(cx), !!this.exportMenu))
+        .child(btn("big", "\u2922", "Full size: open this drawing big, in a window (Esc closes it)", () => openWindow(this.file), false))
+        .child(div2().w(1).h(14).mx(2).flex_none().bg(t.border ?? ui.border))
+        .child(div2().id("delete-drawing").role("button").accessibility_label("Delete drawing").h(26).px(8).flex().items_center().rounded(6).text_size(12).cursor_pointer()
+          .text_color(this.confirmDelete ? danger : (t.muted ?? ui.muted))
+          .when(this.confirmDelete, (el) => el.bg(t.raised ?? ui.selected).border(1).border_color(danger))
+          .hover((st) => st.bg(t.hover ?? ui.hover).text_color(danger))
+          .tooltip(this.confirmDelete ? "Click again to delete this drawing" : "Delete this drawing")
+          .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); this.deleteOpenDrawing(cx); })
+          .child(this.confirmDelete ? "Delete?" : narrow ? "Del" : "Delete"))
+        .child(btn("close-drawing", narrow ? "\u00D7" : "Close", "Close drawing and return to picker (open or create another)", (cx) => this.closeDrawing(cx), false)));
+  }
+  // herdr-mods: bottom right in the big window: the drawings window and the Export menu
+  corner(t) {
+    const ui = uiColors(t), dark = isDark(t), plat = herdrWindow()?.platform;
     const btn = (id, label, tip, on, active) => div2().id(id).role("button").accessibility_label(typeof label === "string" ? label : tip).h(28).px(10).flex().items_center().gap(6).rounded(7).text_size(12).cursor_pointer()
       .when(active, (el) => el.bg(ui.selected)).text_color(ui.foreground)
       .hover((st) => st.bg(ui.hover)).tooltip(tip).on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); on(cx); }).child(label);
-    return div2().absolute().bottom(8).right(8).flex().items_center().gap(2).p(3).rounded(9).border(1).border_color(ui.border).bg(ui.surface)
+    return div2().absolute().bottom(10).right(10).flex().items_center().gap(2).p(3).rounded(9).border(1).border_color(ui.border).bg(ui.surface)
       .when(!dark, (el) => el.shadow_sm())
-      .child(btn("library", div2().flex().gap(6).child("Drawings").child(div2().text_color(ui.muted).child(glyphs("cmd-o", herdrWindow()?.platform))), "Every drawing: search, pin, rename, trash", () => openLibrary(this.inWindow), false))
-      .when(!!this.file, (el) => el.child(btn("export", this.exporting ? "Exporting\u2026" : "Export \u25BE", `Copy or save this drawing as PNG or SVG (${glyphs("alt-cmd-e", herdrWindow()?.platform)})`, (cx) => this.toggleExportMenu(cx), !!this.exportMenu)))
-      .when(!this.inWindow && !!this.file, (el) => el.child(btn("big", "\u2922", "Full size: open this drawing big, in a window (Esc closes it)", () => openWindow(this.file), false)))
-      .when(!this.inWindow && !!this.file, (el) => div2().id("delete-drawing").role("button").accessibility_label("Delete drawing").h(28).px(10).flex().items_center().rounded(7).text_size(12).cursor_pointer()
-        .text_color(this.confirmDelete ? danger : ui.muted)
-        .when(this.confirmDelete, (el2) => el2.bg(ui.selected))
-        .hover((st) => st.bg(ui.hover).text_color(danger))
-        .tooltip(this.confirmDelete ? "Click again to delete this drawing" : "Delete this drawing")
-        .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); this.deleteOpenDrawing(cx); })
-        .child(this.confirmDelete ? "Delete?" : narrow ? "Del" : "Delete"))
-      .when(!this.inWindow && !!this.file, (el) => el.child(btn("close-drawing", narrow ? "\u00D7" : "Close", "Close drawing and return to picker (open or create another)", (cx) => this.closeDrawing(cx), false)));
+      .child(btn("library", div2().flex().gap(6).child("Drawings").child(div2().text_color(ui.muted).child(glyphs("cmd-o", plat))), "Every drawing: search, pin, rename, trash", () => openLibrary(this.inWindow), false))
+      .when(!!this.file, (el) => el.child(btn("export", this.exporting ? "Exporting\u2026" : "Export \u25BE", `Copy or save this drawing (${glyphs("alt-cmd-e", plat)})`, (cx) => this.toggleExportMenu(cx), !!this.exportMenu)));
   }
   // herdr-mods: the Export menu opens with the selection and both PNG sizes worked out once (the selection's only when
   // shapes are selected); scope and look stay for this copy's session.
@@ -5758,27 +5838,32 @@ var Excalidraw = class extends View {
     } catch (e4) { notify({ title: "Couldn't open Export", body: String(e4?.message ?? e4), level: "warning" }); this.exportMenu = null; }
     cx.notify();
   }
-  exportMenuEl(t) {
+  exportMenuEl(t, anchor = "bottom") {
     if (!this.exportMenu || !this.file) return div2();
+    const plat = herdrWindow()?.platform;
     const m = menuModel({ sizes: this.exportMenu.sizes, scope: this.exportScope, look: this.exportLook, exporting: this.exporting, done: this.exportDone });
     const run = (kind, copy) => (cx) => { this.exportAs(kind, cx, { scope: m.scope, look: this.exportLook, copy }); cx.notify(); }; // it stays open: the row says Saving…, then where it went
     return exportMenu(div2, m, uiColors(t), t.blocked ?? "#eab308", {
       scope: (v, cx) => { this.exportScope = v; cx.notify(); }, look: (v, cx) => { this.exportLook = v; cx.notify(); },
       copy: run("png", true), png: run("png", false), svg: run("svg", false),
-    });
+    }, false, { anchor, copyKey: glyphs("cmd-shift-c", plat), pngSupported: !plat || plat === "macos" });
   }
   statusBar(t) {
-    const state = this.editing ? "Editing text \xB7 Esc to finish" : this.saveError ? `Save failed: ${this.saveError}` : this.saving ? "Saving\u2026" : this.dirty ? "Unsaved" : this.lastText == null ? "New file" : "Saved";
-    const w = (this.size?.width ?? 800) / this.herdrZoom(), narrow = w < 460, room = w - (narrow ? 370 : 560); // herdr-mods: logical px; the card takes ~220 of it
-    return div2().absolute().bottom(8).left(8).flex().gap(narrow ? 4 : 6).items_center().text_size(12).text_color(t.muted).children([
-      this.button("zoom-out", "\u2212", false, t, (cx) => this.zoomBy(1 / 1.2, null, cx)),
-      ...(narrow ? [] : [this.button("zoom-reset", `${Math.round(this.vz * 100)}%`, false, t, (cx) => this.setZoom(1, null, cx))]), // herdr-mods: a narrow panel keeps − + and the card
-      this.button("zoom-in", "+", false, t, (cx) => this.zoomBy(1.2, null, cx)),
-      this.button("undo", "\u21B6", false, t, (cx) => this.undo(cx)),
-      this.button("redo", "\u21B7", false, t, (cx) => this.redo(cx)),
-      ...(room < 90 ? [] : [div2().min_w(0).max_w(room).truncate().child(`${basename(this.file)} \xB7 ${state}`)]) // herdr-mods: Open… is the card's Drawings; the name gives way before the card
-
-    ]);
+    const plat = herdrWindow()?.platform;
+    const w = (this.size?.width ?? 800) / this.herdrZoom(), narrow = w < 360;
+    const canUndo = (this.history?.undoStack?.length ?? 0) > 0, canRedo = (this.history?.redoStack?.length ?? 0) > 0;
+    const b = (id, label, tip, on, enabled = true) => div2().id(id).role("button").accessibility_label(tip).h(26).px(7).flex().items_center().justify_center().rounded(6).text_size(13)
+      .cursor_pointer().text_color(enabled ? t.foreground : t.muted).when(!enabled, (el) => el.opacity(0.45))
+      .hover((s) => s.bg(t.hover)).tooltip(tip).on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); if (enabled) on(cx); }).child(label);
+    return div2().absolute().bottom(10).left(10).flex().items_center().gap(2).p(3).rounded(9).border(1).border_color(t.border).bg(t.surface)
+      .when(!isDark(theme()), (el) => el.shadow_sm()).children([
+        b("zoom-out", "\u2212", "Zoom out", (cx) => this.zoomBy(1 / 1.2, null, cx)),
+        ...(narrow ? [] : [b("zoom-reset", `${Math.round(this.vz * 100)}%`, "Reset zoom (Shift+0)", (cx) => this.setZoom(1, null, cx)).text_size(12)]),
+        b("zoom-in", "+", "Zoom in", (cx) => this.zoomBy(1.2, null, cx)),
+        div2().w(1).h(14).mx(2).bg(t.border),
+        b("undo", "\u21B6", `Undo (${glyphs("cmd-z", plat)})`, (cx) => this.undo(cx), canUndo),
+        b("redo", "\u21B7", `Redo (${glyphs("cmd-shift-z", plat)})`, (cx) => this.redo(cx), canRedo),
+      ]);
   }
   // ---- tools and styles --------------------------------------------------------------
   setTool(tool, cx) {

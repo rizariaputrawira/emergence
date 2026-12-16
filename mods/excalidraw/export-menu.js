@@ -21,7 +21,7 @@ export function menuModel({ sizes, scope, look, exporting, done = null }) {
 // The menu's element. div: gpui-kit's div (passed in, so this file loads under bun test); ui: theme.js uiColors;
 // warn: the attention colour; on: { scope(s, cx), look(l, cx), copy(cx), png(cx), svg(cx) }. inline: in the drawings
 // window's pane, in its place, rather than floating over the canvas.
-export function exportMenu(div, m, ui, warn, on, inline = false) {
+export function exportMenu(div, m, ui, warn, on, inline = false, { anchor = "bottom", copyKey = "Ctrl+Shift+C", pngSupported = true } = {}) {
   const stop = (fn) => (_e, cx) => { cx.stop_propagation(); if (!m.busy) fn(cx); };
   const seg = (id, options, value, pick) => div().id(id).flex().p(2).gap(2).rounded(6).border(1).border_color(ui.border).text_size(12).children(options.map(([v, label]) =>
     div().id(`${id}-${v}`).px(8).h(22).flex().items_center().rounded(4).cursor_pointer().when(v === value, (el) => el.bg(ui.selected))
@@ -30,13 +30,15 @@ export function exportMenu(div, m, ui, warn, on, inline = false) {
     .on_mouse_down("left", stop(fn))
     .child(div().flex().justify_between().gap(12).child(div().text_size(13).text_color(dim ? ui.muted : ui.foreground).child(label)).child(div().text_size(12).text_color(ui.muted).child(right)))
     .when(!!note, (el) => el.child(div().text_size(11).text_color(noteColor ?? ui.muted).child(note ?? "")));
-  return div().id("export-menu").when(!inline, (el) => el.absolute().bottom(48).right(8).max_w(300)).when(inline, (el) => el.w_full())
+  const copyRow = row(pngSupported ? m.rows[0] : { ...m.rows[0], dim: true }, pngSupported ? copyKey : "macOS only", null, on.copy);
+  const pngRow = row(pngSupported ? m.rows[1] : { ...m.rows[1], dim: true }, pngSupported ? m.png.label : "macOS only", pngSupported ? m.png.warning : null, on.png, warn);
+  const svgRow = row(m.rows[2], "", m.svg.note, on.svg);
+  const actionRows = pngSupported ? [copyRow, pngRow, svgRow] : [svgRow, copyRow, pngRow];
+  return div().id("export-menu").when(!inline, (el) => (anchor === "top" ? el.absolute().top(8).right(8) : el.absolute().bottom(48).right(8)).max_w(300)).when(inline, (el) => el.w_full())
     .p(6).flex().flex_col().gap(2).rounded(10).border(1).border_color(ui.border).bg(ui.surface)
     .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
     .when(!!m.scopes, (el) => el.child(div().pb(4).child(seg("export-scope", [["whole", "Whole drawing"], ["selection", "Selection"]], m.scope, on.scope))))
-    .child(row(m.rows[0], "Ctrl+Shift+C", null, on.copy))
-    .child(row(m.rows[1], m.png.label, m.png.warning, on.png, warn))
-    .child(row(m.rows[2], "", m.svg.note, on.svg))
+    .children(actionRows)
     .when(!!m.status, (el) => el.child(div().id("export-status").px(8).py(4).text_size(12).text_color(m.status?.error ? warn : ui.muted).child(m.status?.text ?? "")))
     .child(div().h(1).my(4).bg(ui.border))
     .child(div().px(8).h(30).flex().items_center().justify_between().child(div().text_size(13).text_color(ui.muted).child("Look"))

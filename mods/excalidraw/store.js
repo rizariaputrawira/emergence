@@ -11,6 +11,13 @@ import { samePath } from "./handoff.js";
 import { previewSvg } from "./preview.js";
 import * as fs from "fs/promises";
 
+export const fsOps = {
+  mkdir: (...a) => fs.mkdir(...a),
+  writeFile: (...a) => fs.writeFile(...a),
+  unlink: (...a) => fs.unlink(...a),
+  readdir: (...a) => fs.readdir(...a),
+};
+
 const hostOpts = () => ({ wsl: isWsl(), platform: herdrWindow()?.platform });
 const psQuote = (s) => String(s ?? "").replace(/['‘’‚‛]/g, "$&$&");
 
@@ -147,6 +154,50 @@ async function existingStartDir(initialDir, fallbackDir) {
   return null;
 }
 
+const WIN_PICKER_CS = [
+  "using System;",
+  "using System.Runtime.InteropServices;",
+  "public static class ExcalidrawFolderDialog {",
+  '  [ComImport, Guid("DC1C5A9C-E88A-4dde-A5A1-60F82A20AEF7")] class DialogCom {}',
+  '  [ComImport, Guid("42f85136-db7e-439c-85f1-e4075d135fc8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]',
+  "  interface IFolderDlg {",
+  "    [PreserveSig] int Open(IntPtr hwnd);",
+  "    void _1(); void _2(); void _3(); void _4(); void _5();",
+  "    void PutFlags(uint flags); void ReadFlags(out uint flags);",
+  "    void _8(); void PutDir(IItem dir);",
+  "    void _10(); void _11(); void _12(); void _13();",
+  "    void PutHeading([MarshalAs(UnmanagedType.LPWStr)] string heading);",
+  "    void _15(); void _16();",
+  "    void ReadChoice(out IItem item);",
+  "  }",
+  '  [ComImport, Guid("43826d1e-e718-42ee-bc55-a1e261c37bfe"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]',
+  "  interface IItem {",
+  "    void _0(); void _1();",
+  "    void ReadPath(uint mode, [MarshalAs(UnmanagedType.LPWStr)] out string text);",
+  "  }",
+  '  [DllImport("shell32.dll", CharSet = CharSet.Unicode)]',
+  "  static extern int SHCreateItemFromParsingName(string path, IntPtr ctx, ref Guid iid, out IItem item);",
+  '  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();',
+  "  public static int Run(string startDir, string heading, out string chosen) {",
+  "    chosen = null;",
+  "    var dlg = (IFolderDlg)new DialogCom();",
+  "    uint flags; dlg.ReadFlags(out flags);",
+  "    dlg.PutFlags(flags | 0x20u | 0x40u);",
+  "    if (!string.IsNullOrEmpty(heading)) dlg.PutHeading(heading);",
+  "    if (!string.IsNullOrEmpty(startDir)) {",
+  '      var iid = new Guid("43826d1e-e718-42ee-bc55-a1e261c37bfe");',
+  "      IItem initial;",
+  "      if (SHCreateItemFromParsingName(startDir, IntPtr.Zero, ref iid, out initial) == 0 && initial != null) dlg.PutDir(initial);",
+  "    }",
+  "    int hr = dlg.Open(GetForegroundWindow());",
+  "    if (hr != 0) return hr;",
+  "    IItem picked; dlg.ReadChoice(out picked);",
+  "    picked.ReadPath(0x80058000u, out chosen);",
+  "    return 0;",
+  "  }",
+  "}",
+].join("\n");
+
 export async function pickFolderAt(initialDir, prompt = "Folder with drawings", fallbackDir = null, fallbackPickFolder = null) {
   const start = await existingStartDir(initialDir, fallbackDir);
   const plat = herdrWindow()?.platform;
@@ -160,15 +211,11 @@ export async function pickFolderAt(initialDir, prompt = "Folder with drawings", 
     const psCmd = isWsl() ? "powershell.exe" : "powershell";
     const psScript = [
       "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false);",
-      "Add-Type -AssemblyName System.Windows.Forms;",
-      "$owner = New-Object System.Windows.Forms.Form -Property @{ TopMost = $true; ShowInTaskbar = $false; Opacity = 0 };",
-      "$d = New-Object System.Windows.Forms.FolderBrowserDialog;",
-      `$d.Description = '${psQuote(prompt)}';`,
-      "$d.ShowNewFolderButton = $true;",
-      winStart ? `$d.SelectedPath = '${psQuote(winStart)}';` : "",
-      "if ($d.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $d.SelectedPath } else { exit 2 }",
-    ].filter(Boolean).join(" ");
-    const r = await exec(psCmd, ["-NoProfile", "-STA", "-InputFormat", "None", "-Command", psScript]).catch(() => null);
+      `Add-Type -TypeDefinition @'\n${WIN_PICKER_CS}\n'@;`,
+      `$out = $null; $hr = [ExcalidrawFolderDialog]::Run('${psQuote(winStart)}', '${psQuote(prompt)}', [ref]$out);`,
+      "if ($hr -eq 0 -and $out) { Write-Output $out } elseif ($hr -eq -2147023673) { exit 2 } else { exit 1 }",
+    ].join("\n");
+    const r = await exec(psCmd, ["-NoProfile", "-STA", "-InputFormat", "None", "-Command", psScript], { timeout: 600000 }).catch(() => null);
     if (r?.code === 0) {
       const picked = String(r.stdout ?? "").replace(/\r\n/g, "\n").trim();
       return picked ? toHerdrFilePath(picked) : null;
@@ -184,14 +231,14 @@ export async function pickFolderAt(initialDir, prompt = "Folder with drawings", 
       "end run",
       prompt,
       start,
-    ]).catch(() => null);
+    ], { timeout: 600000 }).catch(() => null);
     if (r?.code === 0) {
       const picked = r.stdout.trim().replace(/\/+$/, "") || "/";
       return picked;
     }
     if (r && /User canceled|\(-128\)/i.test(r.stderr ?? "")) return null;
   } else if (plat === "linux" && start) {
-    const z = await exec("zenity", ["--file-selection", "--directory", `--title=${prompt}`, `--filename=${start.replace(/\/+$/, "")}/`]).catch(() => null);
+    const z = await exec("zenity", ["--file-selection", "--directory", `--title=${prompt}`, `--filename=${start.replace(/\/+$/, "")}/`], { timeout: 600000 }).catch(() => null);
     if (z?.code === 0 && z.stdout.trim()) return z.stdout.trim();
     if (z?.code === 1) return null;
   }
@@ -249,9 +296,9 @@ export async function writeText(path, text, expected) {
   const now = await readDrawingText(hp);
   if ((expected == null && now != null) || (expected != null && now !== expected)) throw new Error("The file changed outside Herdr. Reload before saving.");
   const tmp = `${hp}.${Date.now()}.saving`;
-  await fs.writeFile(tmp, text);
+  await fsOps.writeFile(tmp, text);
   const r = await moveFile(tmp, hp);
-  if (r.code !== 0) { await fs.unlink(tmp).catch(() => {}); throw new Error((r.stderr || "couldn't save it").trim()); }
+  if (r.code !== 0) { await fsOps.unlink(tmp).catch(() => {}); throw new Error((r.stderr || "couldn't save it").trim()); }
 }
 
 export const dir = () => `${appHome()}/data/excalidraw`;
@@ -331,7 +378,7 @@ export async function scan(now = Date.now()) {
     return fitWords({ ...ix, files: out });
   });
   const gone = Object.entries(index.files).filter(([, e]) => e.deleted != null && expired(e, now)).map(([n]) => n);
-  for (const n of gone) await fs.unlink(`${dir()}/.trash/${n}`).catch(() => {});
+  for (const n of gone) await fsOps.unlink(`${dir()}/.trash/${n}`).catch(() => {});
   return next;
 }
 
@@ -348,21 +395,21 @@ export async function markSeen(path) {
 // The drawing's preview file, renamed with its fingerprint; the old one goes.
 async function preview(name, sum, elements, old) {
   const file = `.previews/${name.slice(0, -EXT.length)}-${sum.replace(":", "-")}.svg`;
-  await fs.mkdir(`${dir()}/.previews`, { recursive: true }).catch(() => {});
+  await fsOps.mkdir(`${dir()}/.previews`, { recursive: true }).catch(() => {});
   try { await writeTextFile(`${dir()}/${file}`, previewSvg(elements), null); } catch { /* already there */ }
-  if (old && old !== file) await fs.unlink(`${dir()}/${old}`).catch(() => {});
+  if (old && old !== file) await fsOps.unlink(`${dir()}/${old}`).catch(() => {});
   return file;
 }
 
 // --- moving files (the file's path never changes on a rename: open.json and agents hold it) ---
 export async function trash(name) {
-  await fs.mkdir(`${dir()}/.trash`, { recursive: true }).catch(() => {});
+  await fsOps.mkdir(`${dir()}/.trash`, { recursive: true }).catch(() => {});
   await moveFile(`${dir()}/${name}`, `${dir()}/.trash/${name}`);
   await setEntry(name, { deleted: Date.now() });
 }
 // Back from the trash, under its name, or a free one if a drawing has taken it since. Returns the name it got.
 export async function restore(name) {
-  const taken = await fs.readdir(dir()).catch(() => []);
+  const taken = await fsOps.readdir(dir()).catch(() => []);
   const back = taken.includes(name) ? freeName(null, name.slice(0, -EXT.length), taken) : name;
   const r = await moveFile(`${dir()}/.trash/${name}`, `${dir()}/${back}`);
   if (r.code) throw new Error((r.stderr || "couldn't restore it").trim());
@@ -375,8 +422,8 @@ export async function restore(name) {
 // Out of the trash for good: the file, its preview and its entry.
 export async function deleteForever(name) {
   const { index } = await readIndex(), previewFile = index.files[name]?.preview;
-  await fs.unlink(`${dir()}/.trash/${name}`).catch(() => {});
-  if (previewFile) await fs.unlink(`${dir()}/${previewFile}`).catch(() => {});
+  await fsOps.unlink(`${dir()}/.trash/${name}`).catch(() => {});
+  if (previewFile) await fsOps.unlink(`${dir()}/${previewFile}`).catch(() => {});
   await updateIndex((ix) => { const { [name]: _gone, ...files } = ix.files; return { ...ix, files }; });
 }
 export async function duplicate(name, copy, entry) {
@@ -385,7 +432,7 @@ export async function duplicate(name, copy, entry) {
   await setEntry(copy, { ...entry, title: `${entry.title} copy`, named: true, by: "user", created: Date.now(), updated: Date.now(), pinned: false, preview: undefined, sum: null });
 }
 export async function create(name, title, repo) {
-  await fs.mkdir(dir(), { recursive: true }).catch(() => {});
+  await fsOps.mkdir(dir(), { recursive: true }).catch(() => {});
   const doc = { type: "excalidraw", version: 2, source: "herdr-excalidraw", elements: [], appState: { viewBackgroundColor: "#ffffff" }, files: {} };
   await writeTextFile(`${dir()}/${name}`, JSON.stringify(doc, null, 1) + "\n", null);
   await setEntry(name, { title, named: true, by: "user", repos: repo ? [repo] : [], created: Date.now(), updated: Date.now(), pinned: false, tags: [] });
