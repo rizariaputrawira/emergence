@@ -4,13 +4,9 @@
 shows which agent needs you, what each one did and what it cost. You can question and review their work without
 leaving Herdr.
 
-![Many agents. One clear picture. Emergence in Herdr, over an engraved map whose dotted trail leads to the Inbox, with its top row of icons named: Files, Git, Agents, Side chats, Excalidraw, Library, Usage, Shortcuts and Settings](preview.png)
-
-![Twelve parts of Emergence: the Inbox, agent graph, sub-agent steps, Jump, side chats, the Git panel, usage, harness comparison, CPU by agent, Excalidraw, the skills library and settings](docs/images/overview.png)
+> **Fork notice:** This repository ([rizariaputrawira/emergence](https://github.com/rizariaputrawira/emergence)) is a cross-platform (**macOS, Linux, Windows + WSL, and native Windows**) fork of [shoaibkhanz/emergence](https://github.com/shoaibkhanz/emergence). It adds a Zed-style **Files** panel, **Kanban** board, live **Quota** plan bars, **Antigravity (`agy`)** support, **Top bar** customization & unified panel sizing, and removes the retired **Library** (`mods/skills`) panel.
 
 ## Works with Claude Code, Codex, pi, omp and Antigravity
-
-![Claude Code, Codex, pi and omp, each with the icon Herdr shows for it](docs/images/harnesses.png)
 
 Every part that reads an agent's work reads your local logs (and runs across **macOS, Linux, Windows + WSL, and native Windows**):
 
@@ -38,12 +34,12 @@ Or run it yourself:
 curl -fsSL https://raw.githubusercontent.com/rizariaputrawira/emergence/main/install.sh | bash
 ```
 
-It clones to `~/code/emergence` (`EMERGENCE_DIR` moves it), links every mod, the optional theme and the [agent skills](#agent-skills)
-(into `~/.claude/skills` and `~/.agents/skills`), adds the [keys](#keys) and switches to the `emergence` layout (`⌘⇧L` / `Alt+Shift+L` cycles back). Old
+It clones to `~/code/emergence` (`EMERGENCE_DIR` moves it), links every mod (or copies them on Windows/WSL into `%USERPROFILE%\.config\herdr-app\`), the optional theme and the [agent skills](#agent-skills)
+(into `~/.claude/skills` and `~/.agents/skills`), adds the [keys](#keys) and switches to the `emergence` layout (`Ctrl+Shift+L` on Windows/Linux, `⌘⇧L` on macOS cycles back). Old
 copies of its mods move to `~/.config/herdr-app/replaced/` (credit to upstream [shoaibkhanz/emergence](https://github.com/shoaibkhanz/emergence)).
 
 Needs Herdr 0.1.15+, `git` and `python3` (`python` on native Windows). Pull requests need `gh` or `glab`; agents' Excalidraw drawings need Graphviz
-(`brew install graphviz`). fzf (`brew install fzf`) is optional: it makes [Jump](#jump-alte)'s search of a big repo's older
+(`brew install graphviz` on macOS, `apt install graphviz` on Ubuntu/Debian, or `winget install Graphviz.Graphviz` on Windows). fzf (`brew install fzf` / `apt install fzf` / `winget install junegunn.fzf`) is optional: it makes [Jump](#jump-alte)'s search of a big repo's older
 commits faster (about 0.1 s a search in PyTorch's 85,000 commits). Without it, `/usr/bin/grep` finds the same commits in
 the same order, more slowly (about 0.5 s there).
 
@@ -82,7 +78,7 @@ bash scripts/sync-windows.sh --all  # sync every mod
 
 ## What you get
 
-Screenshots below use made-up data from the base layout and the optional [Emergence theme](#theme).
+Screenshots below use made-up data from the base layout and the optional [Emergence theme](#theme) (some show macOS key glyphs from upstream; newer fork views such as Files, Kanban, Quota, and the updated top bar will be refreshed later).
 
 ### Top bar & panel sizing (Alt+Shift+M)
 
@@ -98,9 +94,9 @@ The top-right toolbar groups panels into three zones separated by hairline divid
 
 A Zed-style file explorer and editor in the side panel (`mods/files-plus`):
 
-- **Preview vs pinned tabs:** Single-click opens a preview tab (italic); double-click pins it; dirty tabs stay open and save atomically with `Ctrl+S` (with conflict detection and Cancel-first delete confirmation).
+- **Preview vs pinned tabs:** Single-click opens a preview tab (italic); double-click pins it; dirty tabs stay open, preserve unsaved drafts across workspace switches, and save atomically with `Ctrl+S` (with conflict detection and Cancel-first delete confirmation).
 - **Markdown, images & SVG:** Toggle Markdown files between **Source**, **Split**, and **Preview**; inspect PNG, JPEG, GIF, WebP, and SVG files inline.
-- **File tree & actions:** Filter files, create new files/folders, rename, delete, copy paths, and **Open in Default App** / **Reveal in File Manager** across macOS, Linux, WSL, and native Windows (SSH remote workspaces stay read-only).
+- **File tree & context menu:** Filter files, create new files/folders, rename, cut/copy/paste via clipboard, undoable Trash (`Delete (Undoable)`) vs Cancel-first Permanent Delete, Undo/Redo file-operation history, copy paths, and **Open in Default App** / **Reveal in File Manager** across macOS, Linux, WSL, and native Windows (SSH remote workspaces stay read-only).
 
 ### Kanban (Alt+Shift+B)
 
@@ -110,12 +106,10 @@ Every agent arranged in five status columns (`mods/agent-kanban`): **Needs you**
 
 ### Welcome
 
-![The welcome page: six things to try, what your agents can now do, and setup](docs/images/welcome.png)
-
 Opens once, the first time Herdr starts after you install or update, and never takes the keyboard from what you're
 typing. Six cards to try, each with your own key; each ticks the first time you really use it, by key, button or
 the card. Beside them: what the [agent skills](#agent-skills) let your agents do, with a prompt to copy and the agents
-found on your Mac, and the setup still missing (`gh` or `glab` for pull requests, Graphviz for drawings, the theme,
+found on this machine, and the setup still missing (`gh` or `glab` for pull requests, Graphviz for drawings, the theme,
 with a button to turn it on). Nothing goes online. **Settings › Welcome** opens it again.
 
 ### Agents (Alt+Shift+A)
@@ -162,7 +156,7 @@ outside the `emergence` layout.
 
 ![Jump: recent tabs, then every space with its agents and worktrees, and a preview of the one picked](docs/images/jump.png)
 
-- **Go back**: `⌘E` ↵ returns to your last tab. Your last three tabs are at the top.
+- **Go back**: `Alt+E` ↵ returns to your last tab. Your last three tabs are at the top.
 - **See what's happening**: every space and its tabs. Each agent shows what it's on and for how long: "working 12m",
   "needs you 3m".
 - **Find anything**: type part of a name, branch, agent or task. Type **needs you** for the agents waiting on you:
@@ -177,17 +171,17 @@ outside the `emergence` layout.
   spread over several words. With no prefix, you search sessions, spaces and worktrees, and the best 3 commits and
   drawings follow them.
 - **Commits** (`c:`): the newest 1,000 commits of the repo you're in, with the picked one's author, age and branch.
-  ↵ opens the Git log on it, `⌘↵` the Git window, `⌘O` its page on GitHub, GitLab, Bitbucket, Codeberg or Azure
+  ↵ opens the Git log on it, `Ctrl+Enter` (`⌘↵` on macOS) the Git window, `Ctrl+O` (`⌘O`) its page on GitHub, GitLab, Bitbucket, Codeberg or Azure
   DevOps. In a bigger repo, "Older commits" lists the rest the same way (faster with [fzf](#install)):
 
   ![Jump's c: listing the repo's newest commits, with the picked one's ID, author, age and branch](docs/images/jump-commits.png)
 - **Drawings** (`d:`): drawings by title, then by the words inside them, shown beside the title; new ones too (an
   agent's, before the drawings window has seen it). The preview is the drawing's picture. One an agent just made or
   changed gets its picture in a second or two, once the Excalidraw panel has shown since Herdr started; before that you
-  see its outline. ↵ opens it in the Excalidraw panel, `⌘↵` in its own window:
+  see its outline. ↵ opens it in the Excalidraw panel, `Ctrl+Enter` (`⌘↵`) in its own window:
 
   ![Jump's d: finding "retry" inside the rate-limits drawing, with the drawing's picture](docs/images/jump-drawings.png)
-- **Keys**: `↑`/`↓` or `ctrl-j`/`ctrl-k` move, `⌘↵` opens a commit or drawing in a window, `⌘O` opens a commit's
+- **Keys**: `↑`/`↓` or `ctrl-j`/`ctrl-k` move, `Ctrl+Enter` (`⌘↵`) opens a commit or drawing in a window, `Ctrl+O` (`⌘O`) opens a commit's
   web page, `ctrl-y` copies a commit's ID, a session's branch or a drawing's path, `ctrl-r` brings back your last
   search.
 
@@ -197,8 +191,6 @@ Unnamed tabs take their branch's name.
 
 Ask "why did you choose this?" without interrupting the work. A side chat is a second agent that starts with the
 first one's conversation. Nothing you type there reaches the original.
-
-![A side chat beside the agent it was started from](docs/images/side.png)
 
 - `Alt+Shift+S` or the **Side** button opens the Side panel and focuses an existing chat if one is running — it **never auto-starts a new agent** on tab click so tokens aren't spent unintentionally.
 - Press `Alt+/` (or click **Start side chat** / **`+`** in the Side header) to explicitly start a new side chat for the focused agent.
@@ -211,12 +203,12 @@ first one's conversation. Nothing you type there reaches the original.
 
 ![The Git panel's Pull requests tab, beside the agent's terminal](docs/images/prs.png)
 
-The **Git** button opens three tabs: **Changes**, **Git log** and **Pull requests**. `⌘⇧R` goes to Pull requests and
-`⌘⇧G` to Changes; pressed on its own tab, the key closes the panel. In all three, a changed PNG, JPEG, GIF or WebP shows
+The **Git** button opens three tabs: **Changes**, **Git log** and **Pull requests**. `Alt+Shift+R` goes to Pull requests and
+`Alt+Shift+G` to Changes; pressed on its own tab, the key closes the panel. In all three, a changed PNG, JPEG, GIF or WebP shows
 as its two pictures, before and after, side by side (for repos on this computer; a pull request's version you haven't
 fetched says so). An SVG's change stays a text diff.
 
-**Changes** shows the focused terminal's worktree's uncommitted files and their diffs, with find (`⌘F`). The picker at
+**Changes** shows the focused terminal's worktree's uncommitted files and their diffs, with find (`Ctrl+F`). The picker at
 the top switches worktree and says who's working in each.
 
 ![The Git log: every branch, worktree and tag of the repo in one tree, with a row for each worktree's uncommitted changes](docs/images/git-log.png)
@@ -239,7 +231,7 @@ the top switches worktree and says who's working in each.
 changes), or searches the repo's GitHub PRs or GitLab merge requests (Open · Closed · All). Either opens a file tree
 and unified or side-by-side diffs, long lines wrapped or scrolling sideways.
 - Comment inline with a tag (Statement · Question · Nit · Minor · Major) that posts as a badge. Reply, edit and
-  resolve. Find (`⌘F`) searches code and comments; `[` and `]` step through commits.
+  resolve. Find (`Ctrl+F`) searches code and comments; `[` and `]` step through commits.
 - On GitHub, the header shows the checks and "Conflicts with main".
 - Tick a file's **Viewed** box to set it aside until it changes. Ticks stay on this computer.
 - A PR's row shows the agents working on its branch here.
@@ -285,17 +277,17 @@ every session it has read.
 
 A whiteboard in the side panel, drawn by Herdr itself, no browser. Agents draw on it too, through the
 [`herdr-excalidraw` skill](#agent-skills): ask "draw how checkout works in Excalidraw".
-- Drawings are ordinary `.excalidraw` files, up to 8 MB. The canvas follows your theme, light or dark.
-- **Drawings** (`⌘O`): grouped by when each file changed, with search (titles, then the words inside, shown under the
+- Drawings are ordinary `.excalidraw` files, up to 8 MB, stored in your project's `.excalidraw` folder (default for the current project, with a project-scoped folder picker including the native Windows Explorer dialog on Windows/WSL) or `~/.config/herdr-app/data/excalidraw`. The canvas follows your theme, light or dark, and supports closing or deleting drawing tabs.
+- **Drawings** (`Ctrl+O` / `⌘O`): grouped by when each file changed, with search (titles, then the words inside, shown under the
   title), tabs for this repo, unfiled and pinned, and a pane to preview, pin, rename, file under repos or export
-  (`⌥⌘E`). A ring marks the open drawing and an amber dot one an agent changed since you looked. A Trash keeps deleted
+  (`Alt+Ctrl+E` / `⌥⌘E`). A ring marks the open drawing and an amber dot one an agent changed since you looked. A Trash keeps deleted
   drawings 30 days:
 
   ![The drawings window: four drawings from today, the open one ringed and three an agent changed marked amber, beside the picked drawing's picture and actions](docs/images/drawings.png)
-- **Export ▾** (`⌥⌘E`): copy as PNG, or save PNG or SVG to Downloads; the whole drawing or the selection, on the canvas's
+- **Export ▾** (`Alt+Ctrl+E` / `⌥⌘E`): copy as PNG, or save PNG or SVG to Downloads; the whole drawing or the selection, on the canvas's
   look or white paper (also `herdr-app do excalidraw.export-svg` / `export-png`). **⤢** opens a big window.
-- `⌘C`, `⌘X` and `⌘V` copy and paste shapes, also with excalidraw.com.
-- Drag from a shape's edge dots to connect it. `⌘` and an arrow key adds connected copies; `⌥` and an arrow key moves
+- `Ctrl+C`/`X`/`V` (`⌘C`/`⌘X`/`⌘V` on macOS) copy and paste shapes, also with excalidraw.com.
+- Drag from a shape's edge dots to connect it. `Ctrl`/`⌘` and an arrow key adds connected copies; `Alt`/`⌥` and an arrow key moves
   to the connected shape.
 
 ### Agent skills
@@ -318,25 +310,23 @@ added there. To leave one out for good, put its name on a line in `~/.config/her
 
 ### Sidebar
 
-<img src="docs/images/sidebar.png" alt="The sidebar open, and the window with it hidden: the tab bar has a button to show it, and says 1 needs you" width="650">
+A focused section's heading names the keys for the selected row, such as **⌫ delete  a archive**.
 
-A focused section's heading names the keys for the selected row, such as **← delete → archive**.
-
-- **Show or hide it**: `⌘B`, or the button in its top row. While it's hidden, the tab bar has a button to show it, and
-  says "1 needs you" when an agent is stuck; click that or press `⌘⇧I` for the Inbox.
+- **Show or hide it**: `Ctrl+Shift+B`, or the button in its top row. While it's hidden, the tab bar has a button to show it, and
+  says "1 needs you" when an agent is stuck; click that or press `Alt+Shift+I` for the Inbox.
 - **Fold a section**: click its heading. Folds are remembered.
 - **Spaces**: every worktree under its repo, with ↑/↓ commits and agent status. Worktrees with no open space fold into
   **Other worktrees**, whose **Clean up…** ticks the merged ones for a bulk delete.
   The bulk delete lists all the worktrees of the repo you open it from, open and archived ones too, and no other repo's.
-- **Delete or archive a worktree**: ← deletes it (`git worktree remove`), → archives it (hidden, still on disk; reopen
-  from `⌘E`). Both ask first, with Cancel selected, and right-click does the same.
+- **Delete or archive a worktree**: `⌫` deletes it (`git worktree remove`), `a` archives it (hidden, still on disk; reopen
+  from `Alt+E`). Both ask first, with Cancel selected, and right-click does the same. `←` / `→` fold, unfold, or jump to the parent repo.
   - Delete keeps the branch. With uncommitted changes it offers only the red **Delete permanently**, which loses them.
     It warns when commits aren't pushed or merged, and when commits on no branch would be lost.
-  - `⇧←` ticks several. Delete skips any with uncommitted changes, a failed check or commits on no branch, and says
+  - `Shift+⌫` ticks several. Delete skips any with uncommitted changes, a failed check or commits on no branch, and says
     why; only the red **Delete all N permanently** removes those.
   - Deleting a worktree also deletes its git-ignored files, such as `.env`, even when it says "clean".
 - **Find a space**: point at the Spaces heading for **Filter**, **Show the current space**, **Expand all** and
-  **Collapse all**. While the filter box is open, ← and → don't delete, archive or close; right-click and clicking
+  **Collapse all**. While the filter box is open, `⌫`, `a`, and `Shift+⌫` don't delete, archive or close; right-click and clicking
   **Clean up…** still can.
 - **See a branch's Git state**: point at a space or worktree for a card: what's to push or pull, what's not committed,
   how far behind main it is, whether it would conflict with main, and what its agent is on. A space without Git gets a
@@ -348,15 +338,13 @@ A focused section's heading names the keys for the selected row, such as **← d
   ended" means its session ended but the server still runs. A faded icon means probably that agent; a globe means
   your network can reach it. Click for its card, with **Open**, **Go to agent** and **Stop** (asks first).
 - **Side chats**: each open side chat and its state.
-- **Quota**: live **5h** and **7d** plan usage bars pinned above sidebar Settings for OMP, Antigravity, Claude Code, and Codex (`mods/quota`). Click a row for its detail popup, fold the header to collapse, or toggle individual harnesses in Settings.
+- **Quota**: live **5h** and **7d** plan usage bars pinned above sidebar Settings for OMP, Antigravity, Claude Code, and Codex (`mods/quota`), with multi-model quota grouping. Click a row for its detail popup, fold the header to collapse, or toggle individual harnesses in Settings.
 - **Working N**, under Ports, opens the graph on what's working.
 - **Sizes**: drag the edge (200 to 480 px) or the lines between sections. Under 200 px it hides.
 - **Settings** can hide the Inbox, Ports, Side chats, and Quota. With Ports or Quota hidden, nothing polls them.
-- **Close a space**: ← on a space with no worktrees asks first, then ends its terminals. The folder stays.
+- **Close a space**: `⌫` on a space with no worktrees asks first, then ends its terminals. The folder stays.
 
 ### Settings (Alt+Shift+,)
-
-<img src="docs/images/settings.png" alt="Emergence settings" width="400">
 
 Every Emergence setting in one dialog, saved as you change it: the [welcome page](#welcome), sub-agent history, the Agents graph's background (four
 kinds of dots, graph paper, topographic lines or none), its strength and grain, which sidebar sections show and whether they keep
@@ -406,10 +394,16 @@ lists them all.
 | Alt+Shift+O | layout | worktrees of this repo |
 | Ctrl+Shift+B | layout | hide the sidebar, or show it with the keyboard in Spaces (unless Spaces is folded) |
 | ↑ ↓ (or j k) · ↵ | sidebar | move · open (h l fold in Spaces) |
-| ← → | Spaces | fold · worktree: delete / archive · other space: close (not while filtering) |
+| ← → | Spaces | fold · unfold · jump to parent |
+| ⌫ · a · Shift+⌫ | Spaces | delete worktree or close plain space · archive worktree · bulk delete worktrees (all ask first; disabled while filtering) |
+| n · o · r | Spaces | new worktree · open worktree · rename branch/space |
 | ↵ ↓ · Esc | Spaces' filter box | to the first match · close it |
-| ctrl-j · ctrl-k · ctrl-l | sidebar | down (Spaces → Inbox → Ports → Side chats) · up · back to the terminal (also Esc) |
-| ↵ · ← | Ports | the port's card · stop it (asks first) |
+| ctrl-j · ctrl-k · ctrl-l | sidebar | down (Spaces → Inbox → Ports → Side chats → Quota) · up · back to the terminal (also Esc) |
+| ↵ · ⌫ | Ports | the port's card · stop it (asks first) |
+| ↑ ↓ · ↵ | Quota | move between harnesses · open detail popup |
+| Ctrl+F · Ctrl+S | Files | filter tree · save current file |
+| ↑ ↓ ← → · ↵ · / · p | Kanban | move across cards & columns · go to agent · filter · toggle preview |
+| Ctrl+O · Alt+Ctrl+E · Ctrl+Shift+C | Excalidraw | drawings library · export menu · copy PNG |
 | ↑ ↓ · ← → · A · ↵ | Agents | select · fold / unfold · Active or All · open (a sub-agent: its details) |
 | ← → · ↑ ↓ · Space · f · ↵ | sub-agent details | tabs · move · open a step · next failed step · go to its agent |
 | ↑ ↓ · ← → · ↵ · Esc | panels | list · tabs · open · step back, then back to the terminal |
@@ -418,8 +412,6 @@ lists them all.
 | ↑ ↓ · Esc | Git: Git log, in a commit's files (↵ or a click) | previous / next file · back to the commits |
 | ctrl-h · ctrl-l | side panel · terminal | to the terminal · into the side panel |
 | ctrl-h/j/k/l | terminals | between panes ([optional](#optional-ctrl-hjkl-between-panes)) |
-
-Not ⌘⇧J (Homerow's scroll mode); not ⌘⇧B (Blueprint).
 
 ## What it runs
 
@@ -435,13 +427,13 @@ What it reads, and what it writes:
   the command's message and output (keeping the commit's subject, SHA, branch, folder and PR links), never prompts,
   and caches them in Herdr's `data/usage/`. It runs local `git log` in the folders agents committed in
   (`git cat-file` in a removed worktree's repo), and remembers each folder's repo there.
-- **Files** reads and edits files in the focused workspace (atomic saves, Git status cache, image/SVG previews, and OS open/reveal).
+- **Files** reads and edits files in the focused workspace (atomic saves, clipboard copy/cut/paste, undoable trash stash, Git status cache, image/SVG previews, and OS open/reveal).
 - **Kanban** reads live agent and terminal state from Herdr.
 - **Quota** (`quota.py`) reads local harness quota/usage state for OMP, Antigravity, Claude Code, and Codex.
 - **Status bar** reads system metrics via `sysstats.py` (Linux/WSL `/proc` & `ss`/`lsof`, or Windows Win32 `ctypes` & `netstat`) or macOS tools, plus context from the last 4 MB of the focused agent's session, `~/.claude/settings.json`, Claude Code's model catalog cache, and omp's `config.yml` and `models.db`.
 - **Side chats** copy the conversation to Herdr's `data/side/chats/` (the last 20) for Claude Code, pi, omp, and Antigravity, and
   fork it with `opencode api` for OpenCode and `codex fork` (Codex's own copy of the session) for Codex.
-- **Excalidraw** reads and writes drawings in `~/.config/herdr-app/data/excalidraw`.
+- **Excalidraw** reads and writes `.excalidraw` drawings in the project's `.excalidraw` folder (or a user-chosen folder) and `~/.config/herdr-app/data/excalidraw`.
 - **Jump**'s `c:` in a repo with more than 1,000 commits writes its whole history (IDs, authors, dates, subjects) to
   one file per repo in your temp folder's `emergence-commits-<your user id>/` (only you can open it), rewritten when
   its branches or tags move.
@@ -462,9 +454,8 @@ commits of its own; otherwise pull yourself and rerun the install command.
 
 **Remove**: `herdr-app do layout.switch --name main`, delete the links
 (`find -H ~/.config/herdr-app/mods ~/.config/herdr-app/layouts ~/.config/herdr-app/themes ~/.claude/skills ~/.agents/skills -maxdepth 1 -lname "$HOME/code/emergence/*" -delete 2>/dev/null`,
-with your `EMERGENCE_DIR` if you moved it), then remove the `tabs-plus.*`, `side.chat`, `mod.open:jump`,
-`mod.open:emergence-keys`, `mod.open:emergence-settings`, `mod:spaces-plus`, `mod:inbox`, `mod:ports` and
-`mod:side-chats` entries from `~/.config/herdr-app/keys.json` and `omp` from `programs.json`, and delete the clone.
+with your `EMERGENCE_DIR` if you moved it; on Windows/WSL copy mode, delete the copied folders in `%USERPROFILE%\.config\herdr-app\mods\` containing `.emergence-source`, plus `layouts\emergence.json` and `themes\emergence.json`), then remove the `tabs-plus.*`, `side.chat`, `mod.open:jump`,
+`mod.open:emergence-keys`, `mod.open:emergence-settings`, `mod:agent-graph`, `mod:agent-kanban`, `mod:excalidraw`, `mod:files-plus`, `mod:pr-review`, `mod:usage`, `mod:spaces-plus`, `mod:inbox`, `mod:ports`, `mod:side-chats`, `mod:quota`, and `mod:jump` entries from `~/.config/herdr-app/keys.json` and `omp` from `programs.json`, and delete the clone.
 Drawings stay in `~/.config/herdr-app/data/excalidraw`, and side chats' conversation copies in
 `~/.config/herdr-app/data/side`.
 
@@ -535,8 +526,8 @@ worktree of the previewed branch again (`git worktree add`). Never use an older 
 herdr-app check ~/.config/herdr-app/mods/<name>   # load and render once
 (cd mods && bun test)                              # every mod; also python3 mods/usage/test_scan.py,
                                                   # python3 mods/agent-graph/test_subagents.py, python3 mods/side/test_side.py,
-                                                  # python3 mods/status-plus/test_sysstats.py, python3 mods/quota/test_quota.py,
-                                                  # python3 skills/herdr-excalidraw/test_dot2excalidraw.py
+                                                  # python3 mods/status-plus/test_context.py, python3 mods/status-plus/test_sysstats.py,
+                                                  # python3 mods/quota/test_quota.py, python3 skills/herdr-excalidraw/test_dot2excalidraw.py
 bash scripts/sync-windows.test.sh                   # sync-windows.sh in throwaway homes (WSL & Windows modes)
 bash install.test.sh                              # the installer and updater, in throwaway homes
 ln -s ../../scripts/pre-push .git/hooks/pre-push  # once: tests and herdr-app check on every mod before a push

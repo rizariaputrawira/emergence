@@ -129,7 +129,6 @@ shoot() {
   h app.zoom_reset; sleep 1 # these hold more: at 100%
   for v in overview compare output harnesses skills rhythm; do drive "[[\"shared\",\"demo.usage\",\"$v\"]]"; panel usage 1020; shot "usage-$v"; done
   drive '[["shared","demo.usage",null]]'
-  panel skills 1020; shot library
   panel excalidraw 1020 6; shots excalidraw
   drive "[[\"shared\",\"pr-review.open\",{\"repo\":\"$(place checkout)\",\"machine\":null,\"number\":42,\"at\":$(date +%s)000}]]"; panel prs 1100 10; shot prs
   drive "[[\"shared\",\"git.tab\",{\"tab\":\"log\",\"at\":$(date +%s)000}]]"; panel prs 1100 10; shot git-log

@@ -39,11 +39,17 @@ jobs:
         run: python3 mods/side/test_side.py
       - name: Status bar context reader tests
         run: python3 mods/status-plus/test_context.py
+      - name: Status bar sysstats reader tests
+        run: python3 mods/status-plus/test_sysstats.py
+      - name: Quota reader tests
+        run: python3 mods/quota/test_quota.py
       - name: Agents graph sub-agent reader tests
         run: python3 mods/agent-graph/test_subagents.py
       - name: Excalidraw skill converter tests (skipped without Graphviz)
         run: python3 skills/herdr-excalidraw/test_dot2excalidraw.py
       - name: Installer and updater against throwaway homes
         run: bash install.test.sh
+      - name: Windows sync script tests
+        run: bash scripts/sync-windows.test.sh
       - name: shellcheck
-        run: shellcheck -S warning -e SC1010 install.sh install.test.sh scripts/sync-shared.sh scripts/pre-push scripts/preview.sh scripts/preview.test.sh # SC1010: `herdr-app do` isn't a loop's do
+        run: shellcheck -S warning -e SC1010 install.sh install.test.sh scripts/sync-shared.sh scripts/sync-windows.sh scripts/sync-windows.test.sh scripts/pre-push scripts/preview.sh scripts/preview.test.sh # SC1010: `herdr-app do` isn't a loop's do

@@ -23,7 +23,6 @@ for v in cpu mem disk; do cut "system-$v" 1324x1516+938+243 "system-$v" 900; don
 cut context 1324x657+938+672 context 900
 # At 100%: 2 px each.
 for v in overview compare output harnesses skills rhythm; do cut "usage-$v" 2040x1826+1144+100 "usage-$v" 1400; done
-cut library 2040x1240+1144+100 library
 cut excalidraw 2040x1786+1144+100 excalidraw # above the "Updated to" note
 cut prs 2664x1700+536+84 prs 2000
 # The Git log's panel alone, down to its last commit (the rest of the panel is empty).

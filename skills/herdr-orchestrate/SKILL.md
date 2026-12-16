@@ -83,7 +83,7 @@ Done when every worker is working on its task, or you've told the person about t
 
 ## 5. Tell the person
 
-One line: the tab's name, what each worker is doing, that ⌘⇧I lists any agent that needs them, and that closing the tab
+One line: the tab's name, what each worker is doing, that `Alt+Shift+I` (`⌘⇧I` on macOS) lists any agent that needs them, and that closing the tab
 (or ending you) ends the workers.
 
 ## 6. Wait, then read
@@ -109,7 +109,7 @@ tab and what it asks, and wait for their answer. Press the key only after they s
 | "It's only the folder-trust dialog" | Trusting a folder lets the agent read and run there. That's theirs to decide. |
 | "It's a safe edit inside the scope I gave" | The worker asked because its rules weren't sure. The person decides. |
 | "Skipping prompts keeps the run from stalling" | It removes the person's check. A stall costs minutes; a wrong approval can't be undone. |
-| "They're busy, I'll unblock it" | Tell them. ⌘⇧I shows it the moment they look. |
+| "They're busy, I'll unblock it" | Tell them. `Alt+Shift+I` (`⌘⇧I` on macOS) shows it the moment they look. |
 
 ## 8. Verify, report, clean up
 

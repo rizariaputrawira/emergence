@@ -1,5 +1,20 @@
 # Changelog
 
+## Fork changes (since upstream v0.7.0)
+
+Summary of changes in [rizariaputrawira/emergence](https://github.com/rizariaputrawira/emergence) since upstream `v0.7.0`:
+
+- **Windows & WSL support:** dynamic `settings().wsl` path and Python (`python`/`python3`) resolution (`shared/exec-path.js`), cross-platform `sysstats.py` for Linux/WSL (`/proc`, `ss`/`lsof`, `du`) and native Windows (Win32 `ctypes`, `netstat`, `shutil.disk_usage`), WSL/Windows copy-mode in `install.sh` with `HerdrManual` discovery and fork URL, and `scripts/sync-windows.sh` (+ `sync-windows.test.sh`).
+- **Files panel (`mods/files-plus`, `Alt+Shift+F`):** Zed-style file explorer and editor with preview/pinned tabs, dirty draft preservation across workspace switches, Markdown Source/Split/Preview, inline image/SVG preview, right-click context menu, Cut/Copy/Paste clipboard, undoable Trash & Undo/Redo history, and Open in Default App / Reveal in File Manager.
+- **Kanban panel (`mods/agent-kanban`, `Alt+Shift+B`):** five-column agent status board (**Needs you**, **Working**, **Waiting**, **Done**, **Idle**) with space filter, search, column toggles, Full/Summary cards, pinning, and terminal jump.
+- **Quota sidebar section (`mods/quota`):** live **5h** and **7d** plan-quota bars pinned above Settings for OMP, Antigravity, Claude Code, and Codex, with multi-model grouping and a detail popup.
+- **Antigravity (`agy`) harness:** added across Side chats, Usage analytics, and Quota.
+- **Top bar & panel sizing (`mods/tabs-plus`):** grouped toolbar (**Code · Agents · Tools**), **Settings › Top bar panels** pin/overflow (`⋯`) toggles, and unified panel sizing / main terminal minimize-restore (`Alt+Shift+M`).
+- **Side chats (`mods/side`):** require explicit `Alt+/` or Start button instead of auto-starting on tab click, plus WSL slot fixes.
+- **Excalidraw (`mods/excalidraw`):** Windows/WSL & native Windows path/export support, default per-project `.excalidraw` folder, project-scoped folder picker with Windows Explorer dialog, tab close/delete actions, and UI/UX polish.
+- **UI/UX & safety audit:** moved destructive sidebar/Ports shortcuts off `←`/`→` to `⌫`/`a`/`Shift+⌫`, added responsive narrow layouts, raised Emergence theme contrast, added keyboard navigation/ARIA roles/tooltips, unified platform-aware shortcut glyphs, and added a 2 MB PR diff cap.
+- **Removed:** retired the Library tab and `mods/skills` mod (retaining Usage's Skills analytics tab and `skills/herdr-*` agent skills).
+
 ## v0.7.0 (2026-12-13)
 
 - **Works with Claude Code, Codex, pi and omp:** the README says what Emergence reads from each harness, with Herdr's icon for each ([#181](https://github.com/shoaibkhanz/emergence/pull/181)).

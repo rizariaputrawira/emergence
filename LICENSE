@@ -1,6 +1,7 @@
 MIT License
 
 Copyright (c) 2026 Shoaib Khan
+Copyright (c) 2026 rizariaputrawira (fork modifications)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -30,13 +31,15 @@ It identifies omp; no affiliation or endorsement is implied.
 
 Lucide's license follows, word for word. Its second notice, for the icons that came from the Feather project, covers
 these icons here. Each is drawn as the Lucide icon on that notice's list with the file's name, or the name given:
-mods/pr-review/: chevron-down, chevron-left, chevron-right, chevron-up, chevrons-left, chevrons-right,
-columns-2 (columns), x
-mods/skills/: back (chevron-left), close (x), code, open (external-link), shrink (minimize-2)
-mods/tabs-plus/: panel-left (sidebar)
-mods/ports/: database, external-link
+mods/agent-graph/: server
+mods/agent-kanban/: check, chevrons-left, chevrons-right, moon, plus, search, x
+mods/files-plus/: chevron-down, chevron-right, chevrons-left, chevrons-right, code, columns, external-link, panel-left (sidebar), search, trash-2, trash, x
 mods/port-card/: database
+mods/ports/: database, external-link
+mods/pr-review/: arrow-up, calendar, check, chevron-down, chevron-left, chevron-right, chevron-up, chevrons-left, chevrons-right, columns-2 (columns), external-link, search, triangle-alert (alert-triangle), x
+mods/row-menu/: trash
 mods/spaces-plus/: arrow-up, triangle-alert (alert-triangle)
+mods/tabs-plus/: more (more-horizontal), panel-left (sidebar)
 
 ISC License
 

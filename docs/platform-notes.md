@@ -7,7 +7,7 @@ These notes are from Herdr 0.1.18: that a hidden column counts as not shown; wha
 ## Every harness, every feature
 
 Anything that reads or shows what agents do (cards, sub-agents, steps, shells, files, cost, context) is built for
-Claude Code, Codex, pi and omp together, never for Claude Code first. Each harness has its own reader
+Claude Code, Codex, pi and omp together (and Antigravity where supported), never for Claude Code first. Each harness has its own reader
 (`mods/agent-graph/adapters/`, status-plus `context.py`); a feature isn't done until all four answer it, or until the
 UI says plainly that a harness has no such thing (pi has no background shells). Check it live with all four: the same
 small task in each, in throwaway repos, and a picture of the panel. What each one writes, and the traps, are in
@@ -16,7 +16,7 @@ small task in each, in throwaway repos, and a picture of the panel. What each on
 ## Sizes and zoom
 
 - `on_size_change` reports real px (zoom applied), not the logical px the manual says: divide by `settings().zoom`.
-  `mods/blueprint/main.js:39-43` agrees; a Library panel at 780 px with zoom 1.1 lays out as wide.
+  `mods/blueprint/main.js:39-43` agrees; a panel at 780 px (e.g. the former Library panel) with zoom 1.1 lays out as wide.
 - `PathBuilder` coordinates are zoom-scaled like element px: draw them in the same units as `.left()`/`.top()`.
   agent-graph's edges meet its cards at zoom 1.1 with no extra factor (blueprint's comment says otherwise).
 - A popup is as tall as its content (mod.json `height` is a cap): give the root `viewport_size().height * share / zoom`.
@@ -79,7 +79,7 @@ small task in each, in throwaway repos, and a picture of the panel. What each on
   ShellRoot); `herdr-app status` lists them by mod name, windows included. Hence `emergence.over` (RECIPE, Focus rule).
   `status` lists open toasts under `overlays` too (seen in 0.1.18, on one Mac, by command in a demo Herdr).
 - A handle doesn't report a focused child: with the keyboard in an `Input` inside the tracked element, `is_focused()`
-  is false, and that `InputState`'s `focus` / `blur` events didn't fire in a layout panel (the Library). Its `focus`
+  is false, and that `InputState`'s `focus` / `blur` events didn't fire in a layout panel (e.g. the former Library). Its `focus`
   event wasn't seen in the sidebar either.
 - `exec(cmd, args, {cwd, on})`: `args` is an array.
 - `herdr-app check` misses a missing import (`shared is not defined`): it throws at render time, once data arrives.

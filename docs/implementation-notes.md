@@ -322,8 +322,7 @@ empty; Save runs `space.rename {id, name}`), in the same kind of overlay.
 
 ## Updates
 
-- Updates: finds the clone with `git -C <appHome>/mods/tabs-plus rev-parse --show-toplevel` (the mod is a link into
-  it), only on `main` with this repo as `origin`; at start and every hour, `git fetch` of the public HTTPS URL into
+- Updates: finds the clone with `git -C <appHome>/mods/tabs-plus rev-parse --show-toplevel` (or `.emergence-source` on Windows/WSL copy mode), only on `main` with `rizariaputrawira/emergence` as `origin`; at start and every hour, `git fetch` of the public HTTPS URL into
   `origin/main` (an ssh origin would ask for a passphrase); behind with no local commits shows the chip. Its click
   runs one `bash -c`: fetch again, `git merge --ff-only`, `install.sh`, and `layout.switch` main → emergence when
   `mods/` or `layouts/` changed since the last whole update (`refs/emergence/updated`, so a retry after a
@@ -423,7 +422,7 @@ The other commands don't have it, because they ran nothing:
   config, which also turns off background maintenance (`maintenance.auto` and `gc.auto`): a commit can start it, and
   on a Mac it crashed in a folder that a test had already deleted.
 - **Checked separately, by hand:** more layouts, folders and programs, and the commands those tests never run there:
-  `worktree remove`, and the reads in Disk, Ports, Skills, tab names and drawings. Also the Git commands that `gh` and
+  `worktree remove`, and the reads in Disk, Ports, tab names and drawings. Also the Git commands that `gh` and
   `glab` start before they connect. **Nothing after they connect was tested,** and in the committed tests they aren't installed.
 
 The sidebar's Git card has the option too, with its own tests ("Its facts" above, and `hover-git.test.js`), and PR
@@ -728,7 +727,7 @@ file opens or it closes).
     "finished", "idle" in their colours), then what it's doing and the branch, or "Probably: it runs in this
     agent's scratchpad / worktree". For a server outside Herdr: "Claude app", "Codex in iTerm", "Started by a
     Claude session that has ended", "Started outside Herdr", then "in <worktree>" whole.
-  - A `surface` box: the address with "This Mac only" / "Your network" and copy, then the command in `dim`.
+  - A `surface` box: the address with "This computer only" / "Your network" and copy, then the command in `dim`.
   - Folder (only when it isn't the agent's; a scratchpad reads "Claude scratchpad/…", home as `~`, cut from the
     start), Running ("2d 20h · N% CPU · size"; an orphan's age in `working` past an hour), Also on.
   - Buttons: Go to agent / Go to terminal, Stop, Open. The Stop question states the deciding fact and never a
@@ -971,7 +970,7 @@ file opens or it closes).
 
 ## The System popup
 
-It has the Library's segmented tabs (CPU, Memory, Disk), a 15px headline with a `dim` caption and a 6px meter (`accent`,
+It uses segmented tabs (CPU, Memory, Disk), a 15px headline with a `dim` caption and a 6px meter (`accent`,
 `working`, `blocked`), then "By agent" (32px rows: mark, branch, value; ≥ 1% CPU or ≥ 100 MB; click goes to the
 agent), "Everything else" (`dim`), and "Top processes" (8: name, a `:port` chip unless it's an agent's own, owner
 branch or —, value). Disk: free of total, then every worktree of the open terminals' repos by size (`du -sk`, one
