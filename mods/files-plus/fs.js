@@ -10,6 +10,7 @@ import {
   formatBytes,
   joinPath,
   isInsideRoot,
+  isDescendantOrSame,
   validateEntryName,
   defaultAppCommand,
   revealCommand,
@@ -17,6 +18,7 @@ import {
 import { toExecPath } from "./exec-path.js";
 
 export const PICTURES_FOLDER = "data/files-plus/pictures";
+export const TRASH_FOLDER = "data/files-plus/trash";
 const SVG_HEAD = 65536;
 const T = { timeout: 5000 };
 const scans = globalThis[Symbol.for("herdr.repoStatus.v2")] ??= new Map();
@@ -421,4 +423,122 @@ export async function revealInFileManager(fullPath, { platform, wsl, isDir, exec
     return { error: r.stderr || `Failed to reveal with ${cmd}` };
   }
   return { ok: true };
+}
+
+async function ensureParentDir(fullPath, { platform, wsl, exec }) {
+  const sepIdx = Math.max(fullPath.lastIndexOf("/"), fullPath.lastIndexOf("\\"));
+  if (sepIdx <= 0) return;
+  const parent = fullPath.slice(0, sepIdx);
+  if (platform === "windows" && !wsl) {
+    await exec(
+      "powershell",
+      ["-NoProfile", "-Command", `& { param($d) New-Item -ItemType Directory -Force -Path $d | Out-Null } '${psQuote(parent)}'`],
+      T
+    ).catch(() => {});
+  } else {
+    await exec("mkdir", ["-p", "--", parent], T).catch(() => {});
+  }
+}
+
+export async function moveEntry(root, oldRel, newRel, { platform, wsl, exec }) {
+  if (!isInsideRoot(root, oldRel) || !isInsideRoot(root, newRel)) return { error: "Invalid path" };
+  if (oldRel === newRel) return { path: newRel, noop: true };
+  if (isDescendantOrSame(oldRel, newRel)) return { error: "Cannot move a folder into itself" };
+  const src = joinPath(root, oldRel);
+  const dst = joinPath(root, newRel);
+  const srcSt = await statFile(src, null, { platform, wsl }, exec);
+  if (!srcSt.exists) return { error: "Source no longer exists" };
+  const dstSt = await statFile(dst, null, { platform, wsl }, exec);
+  if (dstSt.exists) return { error: "An entry with that name already exists" };
+  await ensureParentDir(dst, { platform, wsl, exec });
+  if (platform === "windows" && !wsl) {
+    const r = await exec(
+      "powershell",
+      ["-NoProfile", "-Command", `& { param($s,$d) Move-Item -LiteralPath $s -Destination $d -ErrorAction Stop } '${psQuote(src)}' '${psQuote(dst)}'`],
+      T
+    );
+    if (r.code !== 0) return { error: r.stderr || "Could not move entry" };
+  } else {
+    const r = await exec("mv", ["--", src, dst], T);
+    if (r.code !== 0) return { error: r.stderr || "Could not move entry" };
+  }
+  return { path: newRel };
+}
+
+export async function copyEntry(root, srcRel, dstRel, { platform, wsl, exec }) {
+  if (!isInsideRoot(root, srcRel) || !isInsideRoot(root, dstRel)) return { error: "Invalid path" };
+  if (isDescendantOrSame(srcRel, dstRel)) return { error: "Cannot copy a folder into itself" };
+  const src = joinPath(root, srcRel);
+  const dst = joinPath(root, dstRel);
+  const srcSt = await statFile(src, null, { platform, wsl }, exec);
+  if (!srcSt.exists) return { error: "Source no longer exists" };
+  const dstSt = await statFile(dst, null, { platform, wsl }, exec);
+  if (dstSt.exists) return { error: "An entry with that name already exists" };
+  await ensureParentDir(dst, { platform, wsl, exec });
+  if (platform === "windows" && !wsl) {
+    const r = await exec(
+      "powershell",
+      ["-NoProfile", "-Command", `& { param($s,$d) Copy-Item -LiteralPath $s -Destination $d -Recurse -ErrorAction Stop } '${psQuote(src)}' '${psQuote(dst)}'`],
+      T
+    );
+    if (r.code !== 0) return { error: r.stderr || "Could not copy entry" };
+  } else {
+    const r = await exec("cp", ["-RP", "--", src, dst], T);
+    if (r.code !== 0) return { error: r.stderr || "Could not copy entry" };
+  }
+  return { path: dstRel };
+}
+
+export async function stashEntry(root, relPath, stashId, { platform, wsl, exec, appHome }) {
+  if (!isInsideRoot(root, relPath)) return { error: "Invalid path" };
+  const fullPath = joinPath(root, relPath);
+  if (fullPath === root) return { error: "Cannot trash workspace root" };
+  const st = await statFile(fullPath, null, { platform, wsl }, exec);
+  if (!st.exists) return { error: "This entry no longer exists" };
+  const homeDir = toExecPath(appHome(), { wsl, platform });
+  const trashDir = joinPath(homeDir, TRASH_FOLDER);
+  const stashPath = joinPath(trashDir, stashId);
+  if (platform === "windows" && !wsl) {
+    const cmd = `& { param($s,$d,$dir) New-Item -ItemType Directory -Force -Path $dir | Out-Null; try { Move-Item -LiteralPath $s -Destination $d -ErrorAction Stop } catch { Copy-Item -LiteralPath $s -Destination $d -Recurse -ErrorAction Stop; Remove-Item -LiteralPath $s -Recurse -Force -ErrorAction Stop } } '${psQuote(fullPath)}' '${psQuote(stashPath)}' '${psQuote(trashDir)}'`;
+    const r = await exec("powershell", ["-NoProfile", "-Command", cmd], T);
+    if (r.code !== 0) return { error: r.stderr || "Could not trash entry" };
+  } else {
+    await exec("mkdir", ["-p", "--", trashDir], T).catch(() => {});
+    const r = await exec("mv", ["--", fullPath, stashPath], T);
+    if (r.code !== 0) return { error: r.stderr || "Could not trash entry" };
+  }
+  return { stashPath };
+}
+
+export async function restoreStash(stashPath, root, relPath, { platform, wsl, exec }) {
+  if (!stashPath || !isInsideRoot(root, relPath)) return { error: "Invalid restore target" };
+  const dst = joinPath(root, relPath);
+  const dstSt = await statFile(dst, null, { platform, wsl }, exec);
+  if (dstSt.exists) return { error: "An entry with that name already exists" };
+  await ensureParentDir(dst, { platform, wsl, exec });
+  if (platform === "windows" && !wsl) {
+    const cmd = `& { param($s,$d) try { Move-Item -LiteralPath $s -Destination $d -ErrorAction Stop } catch { Copy-Item -LiteralPath $s -Destination $d -Recurse -ErrorAction Stop; Remove-Item -LiteralPath $s -Recurse -Force -ErrorAction Stop } } '${psQuote(stashPath)}' '${psQuote(dst)}'`;
+    const r = await exec("powershell", ["-NoProfile", "-Command", cmd], T);
+    if (r.code !== 0) return { error: r.stderr || "Could not restore entry" };
+  } else {
+    const r = await exec("mv", ["--", stashPath, dst], T);
+    if (r.code !== 0) return { error: r.stderr || "Could not restore entry" };
+  }
+  return { path: relPath };
+}
+
+export async function dropTrashStashes(exec, stashPaths, { platform, wsl } = {}) {
+  const list = (stashPaths ?? []).filter(Boolean);
+  if (!list.length) return;
+  if (platform === "windows" && !wsl) {
+    for (const p of list) {
+      await exec(
+        "powershell",
+        ["-NoProfile", "-Command", `& { param($p) Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue } '${psQuote(p)}'`],
+        T
+      ).catch(() => {});
+    }
+    return;
+  }
+  await exec("rm", ["-rf", "--", ...list], T).catch(() => {});
 }

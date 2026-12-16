@@ -14,6 +14,14 @@ import {
   flattenTree,
   defaultAppCommand,
   revealCommand,
+  splitName,
+  nextCopyName,
+  isDescendantOrSame,
+  shortcutHint,
+  normalizeTreeKey,
+  createHistory,
+  pushHistory,
+  historyLabel,
 } from "./lib.js";
 
 describe("validateEntryName", () => {
@@ -139,5 +147,62 @@ describe("OS command builders", () => {
       args: ["/select,C:\\a.pdf"],
       allowExitOne: true,
     });
+  });
+});
+
+describe("tree clipboard, naming, shortcuts, and history helpers", () => {
+  test("splitName separates stem and extension for files, preserves dotfiles and folders", () => {
+    expect(splitName("index.test.js")).toEqual({ stem: "index.test", ext: ".js" });
+    expect(splitName(".env")).toEqual({ stem: ".env", ext: "" });
+    expect(splitName(".env.local")).toEqual({ stem: ".env", ext: ".local" });
+    expect(splitName("src.v1", true)).toEqual({ stem: "src.v1", ext: "" });
+    expect(splitName("Makefile")).toEqual({ stem: "Makefile", ext: "" });
+  });
+
+  test("nextCopyName handles duplicate and copy-paste collisions cleanly", () => {
+    expect(nextCopyName("a.js", ["a.js"])).toBe("a copy.js");
+    expect(nextCopyName("a.js", ["a.js", "a copy.js"])).toBe("a copy 2.js");
+    expect(nextCopyName("a copy.js", ["a.js", "a copy.js", "a copy 2.js"])).toBe("a copy 3.js");
+    expect(nextCopyName("src", ["src", "src copy"], true)).toBe("src copy 2");
+    expect(nextCopyName("a.js", ["b.js"], false, { allowOriginal: true })).toBe("a.js");
+    expect(nextCopyName("a.js", ["a.js"], false, { allowOriginal: true })).toBe("a copy.js");
+  });
+
+  test("isDescendantOrSame checks folder containment accurately", () => {
+    expect(isDescendantOrSame("src", "src")).toBe(true);
+    expect(isDescendantOrSame("src", "src/utils")).toBe(true);
+    expect(isDescendantOrSame("src", "src2/utils")).toBe(false);
+    expect(isDescendantOrSame("", "a.js")).toBe(true);
+    expect(isDescendantOrSame("src", null)).toBe(false);
+  });
+
+  test("shortcutHint returns macOS or Linux/Windows hints", () => {
+    expect(shortcutHint("cut", "macos")).toBe("⌘X");
+    expect(shortcutHint("cut", "linux")).toBe("Ctrl+X");
+    expect(shortcutHint("redo", "macos")).toBe("⇧⌘Z");
+    expect(shortcutHint("deletePermanent", "windows")).toBe("Shift+Del");
+    expect(shortcutHint("rename", "macos")).toBe("F2");
+  });
+
+  test("normalizeTreeKey normalizes modifier ordering, fn- prefix, and cmd/ctrl", () => {
+    expect(normalizeTreeKey({ keystroke: "alt-cmd-c" })).toEqual({ primary: true, alt: true, shift: false, key: "c" });
+    expect(normalizeTreeKey({ keystroke: "shift-ctrl-alt-c" })).toEqual({ primary: true, alt: true, shift: true, key: "c" });
+    expect(normalizeTreeKey({ keystroke: "fn-delete" })).toEqual({ primary: false, alt: false, shift: false, key: "delete" });
+    expect(normalizeTreeKey({ keystroke: "cmd-shift-z" })).toEqual({ primary: true, alt: false, shift: true, key: "z" });
+  });
+
+  test("pushHistory clears redo, enforces limit, and returns evicted entries", () => {
+    const h = createHistory();
+    h.redo.push({ kind: "trash", stashPath: "/tmp/redo-stash" });
+    const r1 = pushHistory(h, { kind: "create-file", path: "a.js" }, 2);
+    expect(r1.evicted).toEqual([{ kind: "trash", stashPath: "/tmp/redo-stash" }]);
+    expect(h.redo).toEqual([]);
+
+    pushHistory(h, { kind: "rename", oldPath: "a.js", newPath: "b.js" }, 2);
+    const r3 = pushHistory(h, { kind: "trash", origPath: "b.js", stashPath: "/tmp/s3" }, 2);
+    expect(r3.evicted).toEqual([{ kind: "create-file", path: "a.js" }]);
+    expect(h.undo.length).toBe(2);
+    expect(historyLabel(h.undo.at(-1))).toBe("Trash");
+    expect(historyLabel({ kind: "copy", label: "Duplicate" })).toBe("Duplicate");
   });
 });

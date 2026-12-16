@@ -45,6 +45,13 @@ import {
   serializeSession,
   deserializeSession,
   flattenTree,
+  nextCopyName,
+  isDescendantOrSame,
+  shortcutHint,
+  normalizeTreeKey,
+  createHistory,
+  pushHistory,
+  historyLabel,
 } from "./lib.js";
 import {
   location,
@@ -56,6 +63,11 @@ import {
   createFolder,
   renameEntry,
   deleteEntry,
+  moveEntry,
+  copyEntry,
+  stashEntry,
+  restoreStash,
+  dropTrashStashes,
   openInDefaultApp,
   revealInFileManager,
 } from "./fs.js";
@@ -117,6 +129,11 @@ export default class FilesPlus extends View {
     this.menuTarget = null;
     this.pendingDelete = null;
     this.pendingClose = null;
+    this.clipboard = null;
+    this.histories = new Map();
+    this.trashStashes = new Set();
+    this.stashSeq = 0;
+    this.mutating = false;
 
     this.sessions = this.loadSessions();
     this.tabState = { tabs: [], active: null };
@@ -153,6 +170,117 @@ export default class FilesPlus extends View {
     const list = [...this.copies];
     this.copies.clear();
     await dropImageCopies(exec, list, this.platformOpts());
+    const stashes = [...this.trashStashes];
+    this.trashStashes.clear();
+    await dropTrashStashes(exec, stashes, this.platformOpts());
+  }
+
+  getHistory() {
+    const key = this.context?.key ?? "__default__";
+    let hist = this.histories.get(key);
+    if (!hist) {
+      hist = createHistory();
+      this.histories.set(key, hist);
+    }
+    return hist;
+  }
+
+  recordHistory(entry, cx) {
+    const { evicted } = pushHistory(this.getHistory(), entry);
+    const stashes = evicted.map((e) => e?.stashPath).filter(Boolean);
+    if (stashes.length) {
+      for (const s of stashes) this.trashStashes.delete(s);
+      cx?.spawn?.(() => dropTrashStashes(exec, stashes, this.platformOpts()));
+    }
+  }
+
+  remapPaths(oldPath, newPath, isDir) {
+    if (oldPath === newPath) return;
+    const mapPath = (p) => {
+      if (p === oldPath) return newPath;
+      if (isDir && p.startsWith(`${oldPath}/`)) return `${newPath}${p.slice(oldPath.length)}`;
+      return p;
+    };
+    for (const [k, d] of [...this.tabData.entries()]) {
+      if (k === oldPath || (isDir && k.startsWith(`${oldPath}/`))) {
+        const nextKey = mapPath(k);
+        this.tabData.delete(k);
+        d.path = nextKey;
+        this.tabData.set(nextKey, d);
+      }
+    }
+    this.tabState = renameTabs(this.tabState, oldPath, newPath, isDir);
+    if (isDir) {
+      for (const f of [...this.folders]) {
+        if (f === oldPath || f.startsWith(`${oldPath}/`)) {
+          this.folders.delete(f);
+          this.folders.add(mapPath(f));
+        }
+      }
+    }
+    if (this.selectedPath) this.selectedPath = mapPath(this.selectedPath);
+    if (this.clipboard && this.clipboard.root === this.root) {
+      if (this.clipboard.path === oldPath || (isDir && this.clipboard.path.startsWith(`${oldPath}/`))) {
+        this.clipboard = { ...this.clipboard, path: mapPath(this.clipboard.path) };
+      }
+    }
+    this.persistSession();
+  }
+
+  async refreshDirs(dirs, context) {
+    const seen = new Set();
+    for (const dir of dirs) {
+      const d = dir ?? "";
+      if (seen.has(d)) continue;
+      seen.add(d);
+      if (d === "" || this.folders.has(d)) {
+        await this.loadFolder(d, context);
+      }
+    }
+  }
+
+  async listSiblingNames(dirRel) {
+    const full = dirRel ? joinPath(this.root, dirRel) : this.root;
+    const list = await listDirectory(full, this.on, this.platformOpts(), exec);
+    return new Set(list.map((e) => e.name));
+  }
+
+  snapshotAffectedTabs(targetPath, isDir) {
+    const matches = (p) => p === targetPath || (isDir && p.startsWith(`${targetPath}/`));
+    const out = [];
+    for (const t of this.tabState.tabs) {
+      if (!matches(t.path)) continue;
+      const d = this.tabData.get(t.path);
+      out.push({
+        tab: { ...t },
+        wasActive: this.tabState.active === t.path,
+        dirty: Boolean(t.dirty),
+        savedText: d?.savedText ?? null,
+        draft: d?.editor ? d.editor.value() : (d?.draft ?? null),
+      });
+    }
+    return out;
+  }
+
+  restoreClosedTabs(closedTabs, cx) {
+    if (!closedTabs?.length) return;
+    const tabs = [...this.tabState.tabs];
+    let active = this.tabState.active;
+    for (const item of closedTabs) {
+      if (!tabs.some((t) => t.path === item.tab.path)) {
+        tabs.push({ ...item.tab });
+      }
+      if (item.wasActive) active = item.tab.path;
+    }
+    if (!active) active = tabs[0]?.path ?? null;
+    this.tabState = { tabs, active };
+    this.persistSession();
+    for (const item of closedTabs) {
+      const restoreDraft = item.dirty && item.draft != null
+        ? { draft: item.draft, savedText: item.savedText }
+        : null;
+      this.loadTab(item.tab.path, cx, { quiet: true, restoreDraft });
+    }
   }
 
   panelShowing() {
@@ -437,7 +565,7 @@ export default class FilesPlus extends View {
     this.tabData.delete(path);
   }
 
-  loadTab(path, cx, { quiet = false } = {}) {
+  loadTab(path, cx, { quiet = false, restoreDraft = null } = {}) {
     if (!this.root) return;
     const context = this.context, root = this.root, on = this.on;
     const prev = this.tabData.get(path);
@@ -480,19 +608,25 @@ export default class FilesPlus extends View {
 
       if (res.kind === "text" || res.kind === "md" || (res.kind === "svg" && res.text != null)) {
         const text = res.text ?? "";
-        if (data.savedText === text && data.editor) {
+        const savedText = restoreDraft?.savedText ?? text;
+        const initialValue = restoreDraft?.draft ?? text;
+        if (!restoreDraft && data.savedText === text && data.editor) {
           cx2.notify();
           return;
         }
         data.editor?.release?.();
-        data.savedText = text;
-        data.draft = text;
+        data.savedText = savedText;
+        data.draft = initialValue;
         data.rev = (data.rev ?? 0) + 1;
+        if (tab && restoreDraft) {
+          tab.dirty = initialValue !== savedText;
+          if (tab.dirty && tab.preview) tab.preview = false;
+        }
         const readonly = Boolean(on);
         const s = settings(), t = theme();
         const ed = EditorState.new({
           language: editorLanguage(path),
-          value: text,
+          value: initialValue,
           readonly,
           font_family: s?.font_family,
           font_size: s?.font_size,
@@ -638,26 +772,91 @@ export default class FilesPlus extends View {
   openTreeMenu(target) {
     this.menuTarget = target;
     const local = !this.on;
-    const items = target.dir
+    const platform = this.platformOpts().platform;
+    const hint = (a) => shortcutHint(a, platform);
+    const canPaste = local && Boolean(this.clipboard && this.clipboard.root === this.root);
+    const hist = this.getHistory();
+    const undoTop = hist.undo.at(-1);
+    const redoTop = hist.redo.at(-1);
+    const undoLabel = undoTop ? `Undo ${historyLabel(undoTop)}` : "Undo";
+    const redoLabel = redoTop ? `Redo ${historyLabel(redoTop)}` : "Redo";
+
+    const historyItems = local
       ? [
-          ...(local ? [["New File…", "files-plus.menu-new-file", {}, ICON("file-plus")]] : []),
-          ...(local ? [["New Folder…", "files-plus.menu-new-folder", {}, ICON("folder-plus")]] : []),
-          ...(local ? [["Reveal in File Manager", "files-plus.menu-reveal", {}, ICON("external-link"), "", true]] : []),
-          ["Copy Relative Path", "files-plus.menu-copy-rel", {}, ICON("copy"), "", !local],
-          ["Copy Path", "files-plus.menu-copy-abs", {}, ICON("copy")],
-          ...(local ? [["Rename…", "files-plus.menu-rename", {}, ICON("pencil"), "", true]] : []),
-          ...(local ? [["Delete…", "files-plus.menu-delete", {}, ICON("trash"), "", false, true]] : []),
+          [undoLabel, "files-plus.menu-undo", {}, ICON("undo-2"), hint("undo"), true, false, { disabled: !undoTop }],
+          [redoLabel, "files-plus.menu-redo", {}, ICON("redo-2"), hint("redo"), false, false, { disabled: !redoTop }],
         ]
-      : [
-          ["Open", "files-plus.menu-open", {}, ICON("file"), "↵"],
-          ...(local ? [["Open in Default App", "files-plus.menu-open-default", {}, ICON("external-link")]] : []),
-          ...(local ? [["Reveal in File Manager", "files-plus.menu-reveal", {}, ICON("folder-open")]] : []),
-          ["Copy Relative Path", "files-plus.menu-copy-rel", {}, ICON("copy"), "", true],
-          ["Copy Path", "files-plus.menu-copy-abs", {}, ICON("copy")],
-          ...(local ? [["Rename…", "files-plus.menu-rename", {}, ICON("pencil"), "", true]] : []),
-          ...(local ? [["Delete…", "files-plus.menu-delete", {}, ICON("trash"), "", false, true]] : []),
-        ];
-    openOverlay({ mod: "row-menu", kind: "popup", width: 230, height: Math.min(340, 16 + items.length * 32), props: { items } });
+      : [];
+
+    let items;
+    if (target.isRoot) {
+      items = [
+        ...(local ? [["New File…", "files-plus.menu-new-file", {}, ICON("file-plus")]] : []),
+        ...(local ? [["New Folder…", "files-plus.menu-new-folder", {}, ICON("folder-plus")]] : []),
+        ...(local ? [["Reveal in File Manager", "files-plus.menu-reveal", {}, ICON("external-link"), "", true]] : []),
+        ...(local ? [["Paste", "files-plus.menu-paste", {}, ICON("clipboard-paste"), hint("paste"), true, false, { disabled: !canPaste }]] : []),
+        ...historyItems,
+        ["Copy Path", "files-plus.menu-copy-abs", {}, ICON("copy"), hint("copyPath"), true],
+        ["Collapse All Entries", "files-plus.menu-collapse-all", {}, ICON("collapse-all"), "", true],
+      ];
+    } else if (target.dir) {
+      const expanded = this.folders.has(target.path);
+      items = [
+        ...(local ? [["New File…", "files-plus.menu-new-file", {}, ICON("file-plus")]] : []),
+        ...(local ? [["New Folder…", "files-plus.menu-new-folder", {}, ICON("folder-plus")]] : []),
+        ...(local ? [["Reveal in File Manager", "files-plus.menu-reveal", {}, ICON("external-link"), "", true]] : []),
+        ...(local
+          ? [
+              ["Cut", "files-plus.menu-cut", {}, ICON("scissors"), hint("cut"), true],
+              ["Copy", "files-plus.menu-copy", {}, ICON("copy"), hint("copy")],
+              ["Duplicate", "files-plus.menu-duplicate", {}, ICON("copy-plus"), hint("duplicate")],
+              ["Paste", "files-plus.menu-paste", {}, ICON("clipboard-paste"), hint("paste"), false, false, { disabled: !canPaste }],
+            ]
+          : []),
+        ...historyItems,
+        ["Copy Path", "files-plus.menu-copy-abs", {}, ICON("copy"), hint("copyPath"), true],
+        ["Copy Relative Path", "files-plus.menu-copy-rel", {}, ICON("copy"), hint("copyRelPath")],
+        [expanded ? "Collapse Folder" : "Expand Folder", "files-plus.menu-toggle-folder", {}, ICON(expanded ? "chevron-down" : "chevron-right"), "", true],
+        ["Collapse All Entries", "files-plus.menu-collapse-all", {}, ICON("collapse-all")],
+        ...(local
+          ? [
+              ["Rename…", "files-plus.menu-rename", {}, ICON("pencil"), hint("rename"), true],
+              ["Trash", "files-plus.menu-trash", {}, ICON("trash"), hint("trash")],
+              ["Delete Permanently…", "files-plus.menu-delete", {}, ICON("trash-2"), hint("deletePermanent"), false, true, { danger: true }],
+            ]
+          : []),
+      ];
+    } else {
+      items = [
+        ["Open", "files-plus.menu-open", {}, ICON("file"), hint("open")],
+        ...(local ? [["Open in Default App", "files-plus.menu-open-default", {}, ICON("external-link")]] : []),
+        ...(local ? [["Reveal in File Manager", "files-plus.menu-reveal", {}, ICON("folder-open")]] : []),
+        ...(local ? [["New File…", "files-plus.menu-new-file", {}, ICON("file-plus"), "", true]] : []),
+        ...(local ? [["New Folder…", "files-plus.menu-new-folder", {}, ICON("folder-plus")]] : []),
+        ...(local
+          ? [
+              ["Cut", "files-plus.menu-cut", {}, ICON("scissors"), hint("cut"), true],
+              ["Copy", "files-plus.menu-copy", {}, ICON("copy"), hint("copy")],
+              ["Duplicate", "files-plus.menu-duplicate", {}, ICON("copy-plus"), hint("duplicate")],
+              ["Paste", "files-plus.menu-paste", {}, ICON("clipboard-paste"), hint("paste"), false, false, { disabled: !canPaste }],
+            ]
+          : []),
+        ...historyItems,
+        ["Copy Path", "files-plus.menu-copy-abs", {}, ICON("copy"), hint("copyPath"), true],
+        ["Copy Relative Path", "files-plus.menu-copy-rel", {}, ICON("copy"), hint("copyRelPath")],
+        ["Collapse All Entries", "files-plus.menu-collapse-all", {}, ICON("collapse-all"), "", true],
+        ...(local
+          ? [
+              ["Rename…", "files-plus.menu-rename", {}, ICON("pencil"), hint("rename"), true],
+              ["Trash", "files-plus.menu-trash", {}, ICON("trash"), hint("trash")],
+              ["Delete Permanently…", "files-plus.menu-delete", {}, ICON("trash-2"), hint("deletePermanent"), false, true, { danger: true }],
+            ]
+          : []),
+      ];
+    }
+    const splits = items.filter((it) => it[5]).length;
+    const height = Math.min(540, 14 + items.length * 31 + splits * 9);
+    openOverlay({ mod: "row-menu", kind: "popup", width: 260, height, props: { items } });
   }
 
   startInlineEdit(mode, target, cx) {
@@ -694,6 +893,7 @@ export default class FilesPlus extends View {
         if (!res.error) {
           this.inlineEdit = null;
           this.inlineBox.blur();
+          this.recordHistory({ kind: "create-file", path: res.path }, cx2);
           await this.loadFolder(parentDir(res.path), this.context);
           this.openFileTab(res.path, cx2, { preview: false });
         }
@@ -704,6 +904,7 @@ export default class FilesPlus extends View {
           this.inlineEdit = null;
           this.inlineBox.blur();
           this.folders.add(res.path);
+          this.recordHistory({ kind: "create-folder", path: res.path }, cx2);
           await this.loadFolder(parentDir(res.path), this.context);
           await this.loadFolder(res.path, this.context);
           this.persistSession();
@@ -715,24 +916,8 @@ export default class FilesPlus extends View {
           this.inlineBox.blur();
           const oldPath = ed.targetPath, newPath = res.path;
           if (oldPath !== newPath) {
-            for (const [k, d] of [...this.tabData.entries()]) {
-              if (k === oldPath || (ed.isDir && k.startsWith(`${oldPath}/`))) {
-                const nextKey = k === oldPath ? newPath : `${newPath}${k.slice(oldPath.length)}`;
-                this.tabData.delete(k);
-                d.path = nextKey;
-                this.tabData.set(nextKey, d);
-              }
-            }
-            this.tabState = renameTabs(this.tabState, oldPath, newPath, ed.isDir);
-            if (ed.isDir) {
-              for (const f of [...this.folders]) {
-                if (f === oldPath || f.startsWith(`${oldPath}/`)) {
-                  this.folders.delete(f);
-                  this.folders.add(f === oldPath ? newPath : `${newPath}${f.slice(oldPath.length)}`);
-                }
-              }
-            }
-            this.persistSession();
+            this.remapPaths(oldPath, newPath, ed.isDir);
+            this.recordHistory({ kind: "rename", oldPath, newPath, isDir: ed.isDir }, cx2);
           }
           await this.loadFolder(parentDir(newPath), this.context);
         }
@@ -777,10 +962,294 @@ export default class FilesPlus extends View {
       const { state, removed } = dropDeletedTabs(this.tabState, target.path, target.dir);
       for (const r of removed) this.releaseTabData(r.path, cx2);
       this.tabState = state;
-      this.folders.delete(target.path);
+      if (target.dir) {
+        for (const f of [...this.folders]) {
+          if (isDescendantOrSame(target.path, f)) {
+            this.folders.delete(f);
+            this.entries.delete(f);
+          }
+        }
+      }
+      if (this.clipboard?.root === this.root && isDescendantOrSame(target.path, this.clipboard.path)) {
+        this.clipboard = null;
+      }
       this.persistSession();
       await this.loadFolder(parentDir(target.path), this.context);
       cx2.notify();
+    });
+  }
+
+  cutEntry(target, cx) {
+    if (this.on || !this.root || !target?.path || target.isRoot) return;
+    this.clipboard = { mode: "cut", root: this.root, path: target.path, isDir: Boolean(target.dir) };
+    cx.notify();
+  }
+
+  copyEntryToClipboard(target, cx) {
+    if (this.on || !this.root || !target?.path || target.isRoot) return;
+    this.clipboard = { mode: "copy", root: this.root, path: target.path, isDir: Boolean(target.dir) };
+    cx.notify();
+  }
+
+  pasteInto(target, cx) {
+    const clip = this.clipboard;
+    if (this.on || !this.root || !clip || clip.root !== this.root || this.mutating) return;
+    const destDir = !target || target.isRoot ? "" : (target.dir ? target.path : parentDir(target.path));
+    const context = this.context;
+    this.mutating = true;
+    cx.spawn(async (cx2) => {
+      try {
+        if (clip.isDir && isDescendantOrSame(clip.path, destDir)) {
+          notify({
+            title: "Paste failed",
+            body: clip.mode === "cut" ? "Cannot move a folder into itself" : "Cannot copy a folder into itself",
+            level: "error",
+          });
+          return;
+        }
+        const siblings = await this.listSiblingNames(destDir).catch(() => new Set());
+        const srcName = baseName(clip.path);
+        if (clip.mode === "cut") {
+          const newPath = destDir ? `${destDir}/${srcName}` : srcName;
+          if (newPath === clip.path) {
+            this.clipboard = null;
+            return;
+          }
+          if (siblings.has(srcName)) {
+            notify({ title: "Paste failed", body: `"${srcName}" already exists in destination`, level: "error" });
+            return;
+          }
+          const srcParent = parentDir(clip.path);
+          const res = await moveEntry(this.root, clip.path, newPath, { ...this.platformOpts(), exec });
+          if (res?.error) {
+            notify({ title: "Paste failed", body: res.error, level: "error" });
+            return;
+          }
+          this.clipboard = null;
+          this.remapPaths(clip.path, newPath, clip.isDir);
+          if (destDir) this.folders.add(destDir);
+          this.selectedPath = newPath;
+          this.recordHistory({ kind: "move", oldPath: clip.path, newPath, isDir: clip.isDir }, cx2);
+          await this.refreshDirs([srcParent, destDir], context);
+        } else {
+          const nextName = nextCopyName(srcName, siblings, clip.isDir, { allowOriginal: true });
+          const newPath = destDir ? `${destDir}/${nextName}` : nextName;
+          const res = await copyEntry(this.root, clip.path, newPath, { ...this.platformOpts(), exec });
+          if (res?.error) {
+            notify({ title: "Paste failed", body: res.error, level: "error" });
+            return;
+          }
+          if (destDir) this.folders.add(destDir);
+          this.selectedPath = newPath;
+          this.recordHistory({ kind: "copy", srcPath: clip.path, dstPath: newPath, isDir: clip.isDir, label: "Copy" }, cx2);
+          await this.refreshDirs([destDir], context);
+        }
+      } finally {
+        this.mutating = false;
+        cx2.notify();
+      }
+    });
+  }
+
+  duplicateEntry(target, cx) {
+    if (this.on || !this.root || !target?.path || target.isRoot || this.mutating) return;
+    const destDir = parentDir(target.path);
+    const context = this.context;
+    this.mutating = true;
+    cx.spawn(async (cx2) => {
+      try {
+        const siblings = await this.listSiblingNames(destDir).catch(() => new Set());
+        const nextName = nextCopyName(baseName(target.path), siblings, Boolean(target.dir), { allowOriginal: false });
+        const newPath = destDir ? `${destDir}/${nextName}` : nextName;
+        const res = await copyEntry(this.root, target.path, newPath, { ...this.platformOpts(), exec });
+        if (res?.error) {
+          notify({ title: "Duplicate failed", body: res.error, level: "error" });
+          return;
+        }
+        this.selectedPath = newPath;
+        this.recordHistory({ kind: "copy", srcPath: target.path, dstPath: newPath, isDir: Boolean(target.dir), label: "Duplicate" }, cx2);
+        await this.refreshDirs([destDir], context);
+      } finally {
+        this.mutating = false;
+        cx2.notify();
+      }
+    });
+  }
+
+  trashEntry(target, cx) {
+    if (this.on || !this.root || !target?.path || target.isRoot || this.mutating) return;
+    const context = this.context;
+    const stashId = `${Date.now()}-${++this.stashSeq}`;
+    const closedTabs = this.snapshotAffectedTabs(target.path, Boolean(target.dir));
+    this.mutating = true;
+    cx.spawn(async (cx2) => {
+      try {
+        const res = await stashEntry(this.root, target.path, stashId, { ...this.platformOpts(), exec, appHome });
+        if (res?.error) {
+          notify({ title: "Trash failed", body: res.error, level: "error" });
+          return;
+        }
+        this.trashStashes.add(res.stashPath);
+        const { state, removed } = dropDeletedTabs(this.tabState, target.path, Boolean(target.dir));
+        for (const r of removed) this.releaseTabData(r.path, cx2);
+        this.tabState = state;
+        if (target.dir) {
+          for (const f of [...this.folders]) {
+            if (isDescendantOrSame(target.path, f)) {
+              this.folders.delete(f);
+              this.entries.delete(f);
+            }
+          }
+        }
+        if (this.clipboard?.root === this.root && isDescendantOrSame(target.path, this.clipboard.path)) {
+          this.clipboard = null;
+        }
+        this.persistSession();
+        this.recordHistory(
+          { kind: "trash", origPath: target.path, isDir: Boolean(target.dir), stashPath: res.stashPath, closedTabs },
+          cx2
+        );
+        await this.refreshDirs([parentDir(target.path)], context);
+      } finally {
+        this.mutating = false;
+        cx2.notify();
+      }
+    });
+  }
+
+  undo(cx) {
+    if (this.on || !this.root || this.mutating) return;
+    const hist = this.getHistory();
+    const entry = hist.undo.at(-1);
+    if (!entry) return;
+    const context = this.context;
+    const opts = { ...this.platformOpts(), exec };
+    this.mutating = true;
+    cx.spawn(async (cx2) => {
+      try {
+        let res;
+        if (entry.kind === "create-file" || entry.kind === "create-folder") {
+          const isDir = entry.kind === "create-folder";
+          res = await deleteEntry(this.root, entry.path, opts);
+          if (res?.error) { notify({ title: "Undo failed", body: res.error, level: "error" }); return; }
+          const { state, removed } = dropDeletedTabs(this.tabState, entry.path, isDir);
+          for (const r of removed) this.releaseTabData(r.path, cx2);
+          this.tabState = state;
+          if (isDir) {
+            for (const f of [...this.folders]) {
+              if (isDescendantOrSame(entry.path, f)) { this.folders.delete(f); this.entries.delete(f); }
+            }
+          }
+          this.persistSession();
+          hist.undo.pop();
+          hist.redo.push(entry);
+          await this.refreshDirs([parentDir(entry.path)], context);
+        } else if (entry.kind === "rename" || entry.kind === "move") {
+          res = await moveEntry(this.root, entry.newPath, entry.oldPath, opts);
+          if (res?.error) { notify({ title: "Undo failed", body: res.error, level: "error" }); return; }
+          this.remapPaths(entry.newPath, entry.oldPath, entry.isDir);
+          hist.undo.pop();
+          hist.redo.push(entry);
+          await this.refreshDirs([parentDir(entry.newPath), parentDir(entry.oldPath)], context);
+        } else if (entry.kind === "copy") {
+          res = await deleteEntry(this.root, entry.dstPath, opts);
+          if (res?.error) { notify({ title: "Undo failed", body: res.error, level: "error" }); return; }
+          const { state, removed } = dropDeletedTabs(this.tabState, entry.dstPath, entry.isDir);
+          for (const r of removed) this.releaseTabData(r.path, cx2);
+          this.tabState = state;
+          if (entry.isDir) {
+            for (const f of [...this.folders]) {
+              if (isDescendantOrSame(entry.dstPath, f)) { this.folders.delete(f); this.entries.delete(f); }
+            }
+          }
+          this.persistSession();
+          hist.undo.pop();
+          hist.redo.push(entry);
+          await this.refreshDirs([parentDir(entry.dstPath)], context);
+        } else if (entry.kind === "trash") {
+          res = await restoreStash(entry.stashPath, this.root, entry.origPath, opts);
+          if (res?.error) { notify({ title: "Undo failed", body: res.error, level: "error" }); return; }
+          this.trashStashes.delete(entry.stashPath);
+          entry.stashPath = null;
+          hist.undo.pop();
+          hist.redo.push(entry);
+          this.selectedPath = entry.origPath;
+          this.restoreClosedTabs(entry.closedTabs, cx2);
+          await this.refreshDirs([parentDir(entry.origPath)], context);
+        }
+      } finally {
+        this.mutating = false;
+        cx2.notify();
+      }
+    });
+  }
+
+  redo(cx) {
+    if (this.on || !this.root || this.mutating) return;
+    const hist = this.getHistory();
+    const entry = hist.redo.at(-1);
+    if (!entry) return;
+    const context = this.context;
+    const opts = { ...this.platformOpts(), exec };
+    this.mutating = true;
+    cx.spawn(async (cx2) => {
+      try {
+        let res;
+        if (entry.kind === "create-file") {
+          res = await createFile(this.root, entry.path, { ...opts, writeTextFile });
+          if (res?.error) { notify({ title: "Redo failed", body: res.error, level: "error" }); return; }
+          hist.redo.pop();
+          hist.undo.push(entry);
+          this.selectedPath = entry.path;
+          await this.refreshDirs([parentDir(entry.path)], context);
+        } else if (entry.kind === "create-folder") {
+          res = await createFolder(this.root, entry.path, opts);
+          if (res?.error) { notify({ title: "Redo failed", body: res.error, level: "error" }); return; }
+          this.folders.add(entry.path);
+          this.persistSession();
+          hist.redo.pop();
+          hist.undo.push(entry);
+          this.selectedPath = entry.path;
+          await this.refreshDirs([parentDir(entry.path), entry.path], context);
+        } else if (entry.kind === "rename" || entry.kind === "move") {
+          res = await moveEntry(this.root, entry.oldPath, entry.newPath, opts);
+          if (res?.error) { notify({ title: "Redo failed", body: res.error, level: "error" }); return; }
+          this.remapPaths(entry.oldPath, entry.newPath, entry.isDir);
+          hist.redo.pop();
+          hist.undo.push(entry);
+          await this.refreshDirs([parentDir(entry.oldPath), parentDir(entry.newPath)], context);
+        } else if (entry.kind === "copy") {
+          res = await copyEntry(this.root, entry.srcPath, entry.dstPath, opts);
+          if (res?.error) { notify({ title: "Redo failed", body: res.error, level: "error" }); return; }
+          hist.redo.pop();
+          hist.undo.push(entry);
+          this.selectedPath = entry.dstPath;
+          await this.refreshDirs([parentDir(entry.dstPath)], context);
+        } else if (entry.kind === "trash") {
+          const stashId = `${Date.now()}-${++this.stashSeq}`;
+          const closedTabs = this.snapshotAffectedTabs(entry.origPath, entry.isDir);
+          res = await stashEntry(this.root, entry.origPath, stashId, { ...opts, appHome });
+          if (res?.error) { notify({ title: "Redo failed", body: res.error, level: "error" }); return; }
+          entry.stashPath = res.stashPath;
+          entry.closedTabs = closedTabs;
+          this.trashStashes.add(res.stashPath);
+          const { state, removed } = dropDeletedTabs(this.tabState, entry.origPath, entry.isDir);
+          for (const r of removed) this.releaseTabData(r.path, cx2);
+          this.tabState = state;
+          if (entry.isDir) {
+            for (const f of [...this.folders]) {
+              if (isDescendantOrSame(entry.origPath, f)) { this.folders.delete(f); this.entries.delete(f); }
+            }
+          }
+          this.persistSession();
+          hist.redo.pop();
+          hist.undo.push(entry);
+          await this.refreshDirs([parentDir(entry.origPath)], context);
+        }
+      } finally {
+        this.mutating = false;
+        cx2.notify();
+      }
     });
   }
 
@@ -792,13 +1261,22 @@ export default class FilesPlus extends View {
     const target = this.menuTarget;
     if (cmd === "menu-open" && target && !target.dir) this.openFileTab(target.path, cx, { preview: false });
     else if (cmd === "menu-open-default" && target) this.openExternal(target.path, cx);
-    else if (cmd === "menu-reveal" && target) this.revealTarget(target.path, target.dir, cx);
-    else if (cmd === "menu-copy-rel" && target) cx.write_to_clipboard(target.path);
-    else if (cmd === "menu-copy-abs" && target && this.root) cx.write_to_clipboard(joinPath(this.root, target.path));
+    else if (cmd === "menu-reveal" && target) this.revealTarget(target.isRoot ? "" : target.path, Boolean(target.dir), cx);
+    else if (cmd === "menu-copy-rel" && target && !target.isRoot) cx.write_to_clipboard(target.path);
+    else if (cmd === "menu-copy-abs" && target && this.root) cx.write_to_clipboard(target.isRoot ? this.root : joinPath(this.root, target.path));
     else if (cmd === "menu-new-file") this.startInlineEdit("new-file", target, cx);
     else if (cmd === "menu-new-folder") this.startInlineEdit("new-folder", target, cx);
-    else if (cmd === "menu-rename" && target) this.startInlineEdit("rename", target, cx);
-    else if (cmd === "menu-delete" && target) this.askDelete(target);
+    else if (cmd === "menu-cut" && target) this.cutEntry(target, cx);
+    else if (cmd === "menu-copy" && target) this.copyEntryToClipboard(target, cx);
+    else if (cmd === "menu-duplicate" && target) this.duplicateEntry(target, cx);
+    else if (cmd === "menu-paste") this.pasteInto(target, cx);
+    else if (cmd === "menu-undo") this.undo(cx);
+    else if (cmd === "menu-redo") this.redo(cx);
+    else if (cmd === "menu-toggle-folder" && target?.dir && !target.isRoot) this.toggleFolder(target.path, cx);
+    else if (cmd === "menu-collapse-all") this.collapseAll(cx);
+    else if (cmd === "menu-rename" && target && !target.isRoot) this.startInlineEdit("rename", target, cx);
+    else if (cmd === "menu-trash" && target && !target.isRoot) this.trashEntry(target, cx);
+    else if (cmd === "menu-delete" && target && !target.isRoot) this.askDelete(target);
     else if (cmd === "confirm-delete") this.performDelete(cx);
     else if (cmd === "confirm-save-close" && this.pendingClose) {
       const p = this.pendingClose;
@@ -845,6 +1323,8 @@ export default class FilesPlus extends View {
         this.filterQuery = "";
         this.filterBox.set_value("");
         this.filterBox.blur();
+      } else if (this.clipboard?.mode === "cut") {
+        this.clipboard = null;
       } else if (this.panelWidth < NARROW_PANEL_PX && this.narrowView === "editor") {
         this.narrowView = "tree";
       } else {
@@ -856,9 +1336,73 @@ export default class FilesPlus extends View {
     }
 
     if (!this.focusHandle.is_focused()) return;
+    const tk = normalizeTreeKey(e);
     const rows = flattenTree(this.entries, this.folders, this.marks, this.root, this.filterQuery, TOTAL);
+
+    if (tk.primary && !tk.alt && !tk.shift && tk.key === "z") {
+      if (!this.on) this.undo(cx);
+      cx.stop_propagation();
+      return;
+    }
+    if ((tk.primary && tk.shift && !tk.alt && tk.key === "z") || (tk.primary && !tk.shift && !tk.alt && tk.key === "y")) {
+      if (!this.on) this.redo(cx);
+      cx.stop_propagation();
+      return;
+    }
+    if (tk.primary && !tk.alt && !tk.shift && tk.key === "v") {
+      if (!this.on) {
+        const target = rows.find((r) => r.path === this.selectedPath) ?? { path: "", dir: true, isRoot: true };
+        this.pasteInto(target, cx);
+      }
+      cx.stop_propagation();
+      return;
+    }
+
     if (!rows.length) return;
     const idx = rows.findIndex((r) => r.path === this.selectedPath);
+    const selectedRow = idx >= 0 ? rows[idx] : null;
+    if (selectedRow) {
+      if (tk.primary && tk.alt && !tk.shift && tk.key === "c") {
+        if (this.root) cx.write_to_clipboard(joinPath(this.root, selectedRow.path));
+        cx.stop_propagation();
+        return;
+      }
+      if (tk.primary && tk.alt && tk.shift && tk.key === "c") {
+        cx.write_to_clipboard(selectedRow.path);
+        cx.stop_propagation();
+        return;
+      }
+      if (tk.primary && !tk.alt && !tk.shift && tk.key === "c") {
+        if (!this.on) this.copyEntryToClipboard(selectedRow, cx);
+        cx.stop_propagation();
+        return;
+      }
+      if (tk.primary && !tk.alt && !tk.shift && tk.key === "x") {
+        if (!this.on) this.cutEntry(selectedRow, cx);
+        cx.stop_propagation();
+        return;
+      }
+      if (tk.primary && !tk.alt && !tk.shift && tk.key === "d") {
+        if (!this.on) this.duplicateEntry(selectedRow, cx);
+        cx.stop_propagation();
+        return;
+      }
+      if (!tk.primary && !tk.alt && !tk.shift && tk.key === "f2") {
+        if (!this.on) this.startInlineEdit("rename", selectedRow, cx);
+        cx.stop_propagation();
+        return;
+      }
+      if ((!tk.primary && !tk.alt && tk.shift && tk.key === "delete") || (tk.primary && tk.shift && !tk.alt && tk.key === "backspace")) {
+        if (!this.on) this.askDelete(selectedRow);
+        cx.stop_propagation();
+        return;
+      }
+      if ((!tk.primary && !tk.alt && !tk.shift && tk.key === "delete") || (tk.primary && !tk.shift && !tk.alt && tk.key === "backspace")) {
+        if (!this.on) this.trashEntry(selectedRow, cx);
+        cx.stop_propagation();
+        return;
+      }
+    }
     if (k === "down") {
       const next = rows[Math.min(rows.length - 1, idx + 1)];
       if (next) this.selectedPath = next.path;
@@ -1047,9 +1591,15 @@ export default class FilesPlus extends View {
           .overflow_y_scrollbar()
           .track_scroll(this.treeScroll)
           .p(6)
+          .on_mouse_down("right", (_e, cx) => {
+            cx.stop_propagation();
+            this.openTreeMenu({ path: "", dir: true, isRoot: true });
+            cx.notify();
+          })
           .children(
             rows.map((row) => {
               const sel = row.path === this.selectedPath || row.path === this.tabState.active;
+              const isCut = this.clipboard?.mode === "cut" && this.clipboard.root === this.root && isDescendantOrSame(this.clipboard.path, row.path);
               return h_flex()
                 .id(`file-${row.path}`)
                 .h(28)
@@ -1060,6 +1610,7 @@ export default class FilesPlus extends View {
                 .items_center()
                 .rounded(6)
                 .cursor_pointer()
+                .when(isCut, (el) => el.opacity(0.5))
                 .when(sel, (el) => el.bg(t.selected))
                 .when(!sel, (el) => el.hover((s) => s.bg(t.hover)))
                 .on_mouse_down("right", (e, cx) => {

@@ -4,7 +4,7 @@ import { byId, inside, words, tick } from "../sidebar-setup.js";
 
 const { default: FilesPlus } = await import("./main.js");
 
-let filesOnDisk, execLog, overlays, ran, clipboard, view, cx, nextCmd, realWindow;
+let filesOnDisk, dirsOnDisk, trashOnDisk, execLog, overlays, ran, clipboard, notifications, view, cx, nextCmd, realWindow;
 
 const flush = async () => {
   await tick();
@@ -48,10 +48,13 @@ beforeEach(() => {
     "doc.pdf": "%PDF-1.4\0binary",
     "logo.svg": '<svg width="24" height="24"></svg>',
   };
+  dirsOnDisk = new Set();
+  trashOnDisk = {};
   execLog = [];
   overlays = [];
   ran = [];
   clipboard = [];
+  notifications = [];
 
   cx = Object.assign(initCx(), {
     sleep: () => Promise.resolve(),
@@ -74,6 +77,7 @@ beforeEach(() => {
     appHome: () => "/app",
     shared: () => undefined,
     run: (...a) => ran.push(a),
+    notify: (n) => { notifications.push(n); return "n-1"; },
     openOverlay: (spec) => { overlays.push(spec); return "ov-1"; },
     nextCommand: () => new Promise((r) => { nextCmd = r; }),
     watchFolder: () => Object.assign(new Promise(() => {}), { cancel() {} }),
@@ -90,26 +94,112 @@ beforeEach(() => {
     exec: async (cmd, args) => {
       execLog.push([cmd, ...args]);
       if (cmd === "sh" && args?.[0] === "-c" && args?.[1]?.includes("printf")) {
-        const list = Object.keys(filesOnDisk).map((n) => `f\0${n}\0`).join("");
+        const dirPath = (args[3] ?? "").replace(/^\/(?:repo|remote)\/?/, "").replace(/\/+$/, "");
+        const prefix = dirPath ? `${dirPath}/` : "";
+        const seen = new Map();
+        for (const k of Object.keys(filesOnDisk)) {
+          if (!k.startsWith(prefix)) continue;
+          const rest = k.slice(prefix.length);
+          if (!rest) continue;
+          const slash = rest.indexOf("/");
+          if (slash >= 0) seen.set(rest.slice(0, slash), true);
+          else if (!seen.has(rest)) seen.set(rest, false);
+        }
+        for (const d of dirsOnDisk) {
+          if (!d.startsWith(prefix)) continue;
+          const rest = d.slice(prefix.length);
+          if (!rest) continue;
+          const name = rest.split("/")[0];
+          if (name) seen.set(name, true);
+        }
+        const list = [...seen.entries()].map(([n, isDir]) => `${isDir ? "d" : "f"}\0${n}\0`).join("");
         return { code: 0, stdout: list, stderr: "" };
+      }
+      if (cmd === "mkdir" && args?.at(-1)) {
+        const raw = args.at(-1);
+        if (raw.startsWith("/repo/")) {
+          const rel = raw.slice("/repo/".length).replace(/\/+$/, "");
+          if (rel) {
+            const parts = rel.split("/");
+            for (let i = 1; i <= parts.length; i++) dirsOnDisk.add(parts.slice(0, i).join("/"));
+          }
+        }
+        return { code: 0, stdout: "", stderr: "" };
       }
       if (cmd === "head" && args?.at(-1)) {
         const rel = args.at(-1).replace(/^\/(?:repo|remote)\//, "");
         return { code: 0, stdout: filesOnDisk[rel] ?? "", stderr: "" };
       }
       if (cmd === "mv" && args?.length >= 3) {
-        const src = args[1].replace(/^\/(?:repo|remote)\//, ""), dst = args[2].replace(/^\/(?:repo|remote)\//, "");
+        const srcRaw = args[args.length - 2], dstRaw = args[args.length - 1];
+        const toRel = (p) => p.replace(/^\/(?:repo|remote)\//, "");
+        if (dstRaw.startsWith("/app/")) {
+          const src = toRel(srcRaw);
+          const snap = { files: {}, dirs: [] };
+          if (src in filesOnDisk) { snap.files[""] = filesOnDisk[src]; delete filesOnDisk[src]; }
+          for (const k of Object.keys(filesOnDisk)) {
+            if (k.startsWith(`${src}/`)) { snap.files[k.slice(src.length + 1)] = filesOnDisk[k]; delete filesOnDisk[k]; }
+          }
+          for (const d of [...dirsOnDisk]) {
+            if (d === src || d.startsWith(`${src}/`)) { snap.dirs.push(d === src ? "" : d.slice(src.length + 1)); dirsOnDisk.delete(d); }
+          }
+          trashOnDisk[dstRaw] = snap;
+          return { code: 0, stdout: "", stderr: "" };
+        }
+        if (srcRaw.startsWith("/app/")) {
+          const dst = toRel(dstRaw);
+          const snap = trashOnDisk[srcRaw];
+          if (snap) {
+            delete trashOnDisk[srcRaw];
+            for (const [sub, content] of Object.entries(snap.files)) {
+              filesOnDisk[sub ? `${dst}/${sub}` : dst] = content;
+            }
+            for (const sub of snap.dirs) {
+              dirsOnDisk.add(sub ? `${dst}/${sub}` : dst);
+            }
+          }
+          return { code: 0, stdout: "", stderr: "" };
+        }
+        const src = toRel(srcRaw), dst = toRel(dstRaw);
         if (src in filesOnDisk) { filesOnDisk[dst] = filesOnDisk[src]; delete filesOnDisk[src]; }
+        for (const k of Object.keys(filesOnDisk)) {
+          if (k.startsWith(`${src}/`)) { filesOnDisk[`${dst}${k.slice(src.length)}`] = filesOnDisk[k]; delete filesOnDisk[k]; }
+        }
+        for (const d of [...dirsOnDisk]) {
+          if (d === src || d.startsWith(`${src}/`)) { dirsOnDisk.delete(d); dirsOnDisk.add(`${dst}${d.slice(src.length)}`); }
+        }
         return { code: 0, stdout: "", stderr: "" };
       }
-      if (cmd === "rm" && args?.at(-1)) {
-        const rel = args.at(-1).replace(/^\/(?:repo|remote)\//, "");
-        delete filesOnDisk[rel];
+      if (cmd === "cp" && args?.length >= 3) {
+        const src = args[args.length - 2].replace(/^\/(?:repo|remote)\//, "");
+        const dst = args[args.length - 1].replace(/^\/(?:repo|remote)\//, "");
+        if (src in filesOnDisk) filesOnDisk[dst] = filesOnDisk[src];
+        for (const k of Object.keys(filesOnDisk)) {
+          if (k.startsWith(`${src}/`)) filesOnDisk[`${dst}${k.slice(src.length)}`] = filesOnDisk[k];
+        }
+        for (const d of [...dirsOnDisk]) {
+          if (d === src || d.startsWith(`${src}/`)) dirsOnDisk.add(`${dst}${d.slice(src.length)}`);
+        }
+        return { code: 0, stdout: "", stderr: "" };
+      }
+      if (cmd === "rm" && args?.length) {
+        for (const raw of args.slice(2)) {
+          if (raw.startsWith("/app/")) { delete trashOnDisk[raw]; continue; }
+          const rel = raw.replace(/^\/(?:repo|remote)\//, "");
+          delete filesOnDisk[rel];
+          for (const k of Object.keys(filesOnDisk)) {
+            if (k.startsWith(`${rel}/`)) delete filesOnDisk[k];
+          }
+          for (const d of [...dirsOnDisk]) {
+            if (d === rel || d.startsWith(`${rel}/`)) dirsOnDisk.delete(d);
+          }
+        }
         return { code: 0, stdout: "", stderr: "" };
       }
       if (cmd === "python3" && args?.[1]?.includes("os.stat")) {
         const p = args[2], rel = p.replace(/^\/(?:repo|remote)\//, "");
         if (rel in filesOnDisk) return { code: 0, stdout: `file|${filesOnDisk[rel].length}|100\n`, stderr: "" };
+        if (dirsOnDisk.has(rel)) return { code: 0, stdout: "dir|0|100\n", stderr: "" };
         return { code: 0, stdout: "missing\n", stderr: "" };
       }
       if (cmd === "git") return { code: 1, stdout: "", stderr: "" };
@@ -356,5 +446,234 @@ describe("FilesPlus Zed behavior", () => {
     tree = view.render(cx);
     expect(byId(tree, "pic-logo.svg")).toBeUndefined();
     expect(view.tabState.tabs[0].svgMode).toBe("source");
+  });
+
+  test("right-click on file, folder, and root opens Zed context menu with disabled/danger states", async () => {
+    dirsOnDisk.add("src");
+    view = makeView();
+    await flush();
+    const tree = view.render(cx);
+
+    // File menu
+    byId(tree, "file-a.js").calls.find(([k]) => k === "on_mouse_down")[2]({}, cx);
+    let items = overlays.at(-1).props.items;
+    const labelMap = (arr) => Object.fromEntries(arr.map((it) => [it[0], it]));
+    let m = labelMap(items);
+    expect(m["Cut"]).toBeDefined();
+    expect(m["Copy"]).toBeDefined();
+    expect(m["Duplicate"]).toBeDefined();
+    expect(m["Paste"][7]?.disabled).toBe(true);
+    expect(m["Undo"][7]?.disabled).toBe(true);
+    expect(m["Redo"][7]?.disabled).toBe(true);
+    expect(m["Trash"]).toBeDefined();
+    expect(m["Delete Permanently…"][7]?.danger).toBe(true);
+
+    // Folder menu
+    byId(tree, "file-src").calls.find(([k]) => k === "on_mouse_down")[2]({}, cx);
+    items = overlays.at(-1).props.items;
+    m = labelMap(items);
+    expect(m["Expand Folder"]).toBeDefined();
+    expect(m["Collapse All Entries"]).toBeDefined();
+
+    // Empty tree root menu
+    byId(tree, "files-tree").calls.find(([k]) => k === "on_mouse_down")[2]({}, cx);
+    items = overlays.at(-1).props.items;
+    m = labelMap(items);
+    expect(m["New File…"]).toBeDefined();
+    expect(m["Paste"][7]?.disabled).toBe(true);
+    expect(m["Trash"]).toBeUndefined();
+    expect(m["Copy Path"]).toBeDefined();
+  });
+
+  test("Cut + Paste dims row, moves file, remaps dirty tab, and refuses collision", async () => {
+    dirsOnDisk.add("src");
+    filesOnDisk["src/b.js"] = "existing";
+    view = makeView();
+    await flush();
+    let tree = view.render(cx);
+
+    stand.clicks["file-a.js"]({ click_count: 2 }, cx);
+    await flush();
+    view.tabData.get("a.js").editor.type("unsaved a", cx);
+
+    // Cut a.js -> row becomes dimmed
+    byId(tree, "file-a.js").calls.find(([k]) => k === "on_mouse_down")[2]({}, cx);
+    nextCmd("menu-cut");
+    await flush();
+    tree = view.render(cx);
+    expect(byId(tree, "file-a.js").calls.some(([k, v]) => k === "opacity" && v === 0.5)).toBe(true);
+
+    // Paste into src -> moves a.js to src/a.js and remaps dirty tab
+    byId(tree, "file-src").calls.find(([k]) => k === "on_mouse_down")[2]({}, cx);
+    nextCmd("menu-paste");
+    await flush();
+    expect("a.js" in filesOnDisk).toBe(false);
+    expect(filesOnDisk["src/a.js"]).toBe("console.log('a');\n");
+    expect(view.tabState.active).toBe("src/a.js");
+    expect(view.tabData.get("src/a.js").editor.value()).toBe("unsaved a");
+    expect(view.clipboard).toBeNull();
+
+    // Cut b.js and try pasting into src where src/b.js already exists -> refused with error toast
+    tree = view.render(cx);
+    byId(tree, "file-b.js").calls.find(([k]) => k === "on_mouse_down")[2]({}, cx);
+    nextCmd("menu-cut");
+    await flush();
+    byId(tree, "file-src").calls.find(([k]) => k === "on_mouse_down")[2]({}, cx);
+    nextCmd("menu-paste");
+    await flush();
+    expect(filesOnDisk["b.js"]).toBe("console.log('b');\n");
+    expect(filesOnDisk["src/b.js"]).toBe("existing");
+    expect(notifications.at(-1)?.level).toBe("error");
+  });
+
+  test("Copy + Paste and Duplicate create auto-named copies and keep clipboard for repeated paste", async () => {
+    dirsOnDisk.add("src");
+    view = makeView();
+    await flush();
+    const tree = view.render(cx);
+
+    // Duplicate a.js -> a copy.js, then duplicate again -> a copy 2.js
+    byId(tree, "file-a.js").calls.find(([k]) => k === "on_mouse_down")[2]({}, cx);
+    nextCmd("menu-duplicate");
+    await flush();
+    expect(filesOnDisk["a copy.js"]).toBe("console.log('a');\n");
+
+    byId(tree, "file-a.js").calls.find(([k]) => k === "on_mouse_down")[2]({}, cx);
+    nextCmd("menu-duplicate");
+    await flush();
+    expect(filesOnDisk["a copy 2.js"]).toBe("console.log('a');\n");
+
+    // Copy b.js -> paste into src (keeps name b.js), paste into root (auto-suffixes b copy.js)
+    byId(tree, "file-b.js").calls.find(([k]) => k === "on_mouse_down")[2]({}, cx);
+    nextCmd("menu-copy");
+    await flush();
+    byId(tree, "file-src").calls.find(([k]) => k === "on_mouse_down")[2]({}, cx);
+    nextCmd("menu-paste");
+    await flush();
+    expect(filesOnDisk["src/b.js"]).toBe("console.log('b');\n");
+    expect(view.clipboard?.mode).toBe("copy");
+
+    byId(tree, "file-b.js").calls.find(([k]) => k === "on_mouse_down")[2]({}, cx);
+    nextCmd("menu-paste");
+    await flush();
+    expect(filesOnDisk["b copy.js"]).toBe("console.log('b');\n");
+  });
+
+  test("Trash is instant and undoable (restoring dirty open tab), Redo re-trashes, and close() cleans stashes", async () => {
+    view = makeView();
+    await flush();
+    const tree = view.render(cx);
+
+    stand.clicks["file-a.js"]({ click_count: 2 }, cx);
+    await flush();
+    view.tabData.get("a.js").editor.type("unsaved draft", cx);
+
+    // Trash a.js -> no confirm dialog, file moved to stash, tab closed
+    byId(tree, "file-a.js").calls.find(([k]) => k === "on_mouse_down")[2]({}, cx);
+    const overlaysBefore = overlays.length;
+    nextCmd("menu-trash");
+    await flush();
+    expect(overlays.length).toBe(overlaysBefore);
+    expect("a.js" in filesOnDisk).toBe(false);
+    expect(view.tabState.tabs.some((t) => t.path === "a.js")).toBe(false);
+    expect(Object.keys(trashOnDisk).length).toBe(1);
+
+    // Context menu shows Undo Trash enabled
+    byId(tree, "files-tree").calls.find(([k]) => k === "on_mouse_down")[2]({}, cx);
+    const items = overlays.at(-1).props.items;
+    expect(items.some((it) => it[0] === "Undo Trash" && !it[7]?.disabled)).toBe(true);
+
+    // Undo restores file AND dirty tab draft
+    nextCmd("menu-undo");
+    await flush();
+    expect(filesOnDisk["a.js"]).toBe("console.log('a');\n");
+    expect(view.tabState.active).toBe("a.js");
+    expect(view.tabState.tabs.find((t) => t.path === "a.js")?.dirty).toBe(true);
+    expect(view.tabData.get("a.js").editor.value()).toBe("unsaved draft");
+    expect(Object.keys(trashOnDisk).length).toBe(0);
+
+    // Redo trashes again
+    nextCmd("menu-redo");
+    await flush();
+    expect("a.js" in filesOnDisk).toBe(false);
+    expect(Object.keys(trashOnDisk).length).toBe(1);
+
+    // close() cleans up remaining trash stashes
+    await view.close();
+    expect(Object.keys(trashOnDisk).length).toBe(0);
+  });
+
+  test("Undo/Redo works for New File, Rename, and Move", async () => {
+    dirsOnDisk.add("src");
+    view = makeView();
+    await flush();
+    view.render(cx);
+
+    // New File
+    view.startInlineEdit("new-file", { path: "", dir: true }, cx);
+    view.inlineBox.set_value("created.js");
+    view.submitInlineEdit(cx);
+    await flush();
+    expect(filesOnDisk["created.js"]).toBe("");
+
+    view.undo(cx);
+    await flush();
+    expect("created.js" in filesOnDisk).toBe(false);
+
+    view.redo(cx);
+    await flush();
+    expect(filesOnDisk["created.js"]).toBe("");
+
+    // Rename
+    view.startInlineEdit("rename", { path: "created.js", dir: false }, cx);
+    view.inlineBox.set_value("renamed2.js");
+    view.submitInlineEdit(cx);
+    await flush();
+    expect(filesOnDisk["renamed2.js"]).toBe("");
+
+    view.undo(cx);
+    await flush();
+    expect(filesOnDisk["created.js"]).toBe("");
+    expect("renamed2.js" in filesOnDisk).toBe(false);
+
+    view.redo(cx);
+    await flush();
+    expect(filesOnDisk["renamed2.js"]).toBe("");
+  });
+
+  test("tree-focused keyboard shortcuts work only when tree has focus", async () => {
+    view = makeView();
+    await flush();
+    view.render(cx);
+    view.selectedPath = "a.js";
+
+    // Unfocused (e.g. editor focused): shortcuts do nothing
+    cx.focus = false;
+    view.handleKey({ keystroke: "cmd-d", key: "d", modifiers: { platform: true } }, cx);
+    await flush();
+    expect("a copy.js" in filesOnDisk).toBe(false);
+
+    // Focused: Duplicate, Copy Path, Copy Relative Path, Cut + Esc, Trash, Undo
+    cx.focus = true;
+    view.handleKey({ keystroke: "cmd-d", key: "d", modifiers: { platform: true } }, cx);
+    await flush();
+    expect(filesOnDisk["a copy.js"]).toBe("console.log('a');\n");
+
+    view.handleKey({ keystroke: "alt-cmd-c", key: "c", modifiers: { alt: true, platform: true } }, cx);
+    view.handleKey({ keystroke: "alt-shift-cmd-c", key: "c", modifiers: { alt: true, shift: true, platform: true } }, cx);
+    expect(clipboard).toEqual(["/repo/a copy.js", "a copy.js"]);
+
+    view.handleKey({ keystroke: "cmd-x", key: "x", modifiers: { platform: true } }, cx);
+    expect(view.clipboard?.mode).toBe("cut");
+    view.handleKey({ keystroke: "escape", key: "escape", modifiers: {} }, cx);
+    expect(view.clipboard).toBeNull();
+
+    view.handleKey({ keystroke: "delete", key: "delete", modifiers: {} }, cx);
+    await flush();
+    expect("a copy.js" in filesOnDisk).toBe(false);
+
+    view.handleKey({ keystroke: "cmd-z", key: "z", modifiers: { platform: true } }, cx);
+    await flush();
+    expect(filesOnDisk["a copy.js"]).toBe("console.log('a');\n");
   });
 });

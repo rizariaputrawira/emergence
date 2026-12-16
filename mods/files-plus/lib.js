@@ -346,3 +346,102 @@ export function revealCommand(fullPath, { platform = "linux", wsl = false, isDir
   const target = isDir ? fullPath : parentDir(fullPath) || "/";
   return { cmd: "xdg-open", args: [target] };
 }
+
+// ── File Tree Clipboard, Naming, Shortcuts & History ─────────────────────────
+
+export const HISTORY_LIMIT = 50;
+
+export function splitName(name, isDir = false) {
+  const s = String(name ?? "");
+  if (isDir) return { stem: s, ext: "" };
+  const idx = s.lastIndexOf(".");
+  if (idx <= 0) return { stem: s, ext: "" };
+  return { stem: s.slice(0, idx), ext: s.slice(idx) };
+}
+
+export function nextCopyName(name, existingNames, isDir = false, { allowOriginal = false } = {}) {
+  const existing = existingNames instanceof Set ? existingNames : new Set(existingNames ?? []);
+  if (allowOriginal && !existing.has(name)) return name;
+  const { stem, ext } = splitName(name, isDir);
+  const base = stem.replace(/ copy(?: \d+)?$/, "");
+  const first = `${base} copy${ext}`;
+  if (!existing.has(first)) return first;
+  for (let n = 2; ; n++) {
+    const candidate = `${base} copy ${n}${ext}`;
+    if (!existing.has(candidate)) return candidate;
+  }
+}
+
+export function isDescendantOrSame(ancestorRel, candidateRel) {
+  if (candidateRel == null) return false;
+  const a = String(ancestorRel ?? "").replace(/^\/+|\/+$/g, "");
+  const c = String(candidateRel).replace(/^\/+|\/+$/g, "");
+  if (!a) return true;
+  return c === a || c.startsWith(`${a}/`);
+}
+
+export function shortcutHint(action, platform = "linux") {
+  const mac = platform === "macos";
+  switch (action) {
+    case "open": return "↵";
+    case "cut": return mac ? "⌘X" : "Ctrl+X";
+    case "copy": return mac ? "⌘C" : "Ctrl+C";
+    case "duplicate": return mac ? "⌘D" : "Ctrl+D";
+    case "paste": return mac ? "⌘V" : "Ctrl+V";
+    case "undo": return mac ? "⌘Z" : "Ctrl+Z";
+    case "redo": return mac ? "⇧⌘Z" : "Ctrl+Shift+Z";
+    case "copyPath": return mac ? "⌥⌘C" : "Ctrl+Alt+C";
+    case "copyRelPath": return mac ? "⇧⌥⌘C" : "Ctrl+Alt+Shift+C";
+    case "rename": return "F2";
+    case "trash": return mac ? "⌘⌫" : "Del";
+    case "deletePermanent": return mac ? "⇧⌘⌫" : "Shift+Del";
+    default: return "";
+  }
+}
+
+export function normalizeTreeKey(e) {
+  const ks = String(e?.keystroke ?? "").toLowerCase();
+  const mods = e?.modifiers ?? {};
+  let primary = Boolean(mods.platform || mods.control);
+  let alt = Boolean(mods.alt);
+  let shift = Boolean(mods.shift);
+  let key = String(e?.key ?? "").toLowerCase();
+
+  if (ks) {
+    const parts = ks.split("-");
+    const last = parts.pop();
+    for (const m of parts) {
+      if (m === "cmd" || m === "ctrl" || m === "platform" || m === "control") primary = true;
+      else if (m === "alt" || m === "option") alt = true;
+      else if (m === "shift") shift = true;
+    }
+    if (last && !key) key = last;
+    else if (last) key = last;
+  }
+  return { primary, alt, shift, key };
+}
+
+export function createHistory() {
+  return { undo: [], redo: [] };
+}
+
+export function pushHistory(hist, entry, limit = HISTORY_LIMIT) {
+  const evicted = hist.redo.splice(0, hist.redo.length);
+  hist.undo.push(entry);
+  while (hist.undo.length > limit) {
+    evicted.push(hist.undo.shift());
+  }
+  return { evicted };
+}
+
+export function historyLabel(entry) {
+  switch (entry?.kind) {
+    case "create-file": return "New File";
+    case "create-folder": return "New Folder";
+    case "rename": return "Rename";
+    case "move": return "Move";
+    case "copy": return entry.label || "Copy";
+    case "trash": return "Trash";
+    default: return "";
+  }
+}
