@@ -11,8 +11,8 @@ import { foldTitle } from "./fold-title.js";
 import { zoom, fitWindow } from "./window-fit.js";
 import { QuotaPopup } from "./popup.js";
 import {
-  NAMES, SUPPORTED, HEADER_H, ROW_H, PAD_B, POLL_MS,
-  enabledHarnesses, levelOf, mergeQuota, rowsOf, blockHeight, barFillPx,
+  NAMES, SUPPORTED, HEADER_H, GROUP_HEADER_H, ROW_H, PAD_B, POLL_MS,
+  enabledHarnesses, levelOf, mergeQuota, rowsOf, sidebarItemsOf, blockHeight, barFillPx,
 } from "./lib.js";
 
 
@@ -120,7 +120,7 @@ export default class Quota extends View {
       return h_flex().gap(4).min_w(0).items_center()
         .child(div().flex_none().text_size(10).text_color(t.dim).child(label))
         .child(div().w(trackW).min_w(16).h(4).rounded(2).bg(t.raised))
-        .child(div().w(24).flex_none().text_right().text_size(10).text_color(t.dim).child("–"));
+        .child(div().w(28).flex_none().whitespace_nowrap().text_right().text_size(10).text_color(t.dim).child("–"));
     }
     const used = Math.round(win.usedPct);
     const ink = inkFor(t, levelOf(win.usedPct));
@@ -129,7 +129,7 @@ export default class Quota extends View {
       .child(div().flex_none().text_size(10).text_color(t.dim).child(label))
       .child(div().w(trackW).min_w(16).h(4).rounded(2).bg(t.raised).overflow_hidden()
         .when(fill > 0, (el) => el.child(div().w(fill).h(4).rounded(2).bg(ink))))
-      .child(div().w(24).flex_none().text_right().text_size(10).text_color(ink).child(`${used}%`));
+      .child(div().w(28).flex_none().whitespace_nowrap().text_right().text_size(10).text_color(ink).child(`${used}%`));
   }
 
   key(k, cx, rows) {
@@ -137,30 +137,55 @@ export default class Quota extends View {
     if (k === "ctrl-k") return run("side-chats.up");
     if (k === "ctrl-l" || k === "escape") return run("tabs-plus.back");
     if (k === "r") { this.fetchQuota(cx); return; }
-    const i = rows.findIndex((r) => r.id === this.cur);
+    const i = rows.findIndex((r) => r.rowKey === this.cur);
     if (k === "up" || k === "down") {
       const j = Math.max(0, Math.min(rows.length - 1, (i < 0 ? 0 : i) + (k === "up" ? -1 : 1)));
-      this.cur = rows[j]?.id ?? null;
+      this.cur = rows[j]?.rowKey ?? null;
       cx.notify();
     } else if (k === "enter" && (i >= 0 || rows.length)) {
       const target = rows[i >= 0 ? i : 0];
-      if (target) openOverlay({ mod: "quota", props: { popup: true, harness: target.id, snapshot: this.state }, kind: "dialog", ...fitWindow(440, 420) });
+      if (target) openOverlay({ mod: "quota", props: { popup: true, harness: target.harnessId, snapshot: this.state }, kind: "dialog", ...fitWindow(440, 420) });
     }
   }
 
   row(t, r, trackW, compact, ringed) {
-    const sel = ringed && this.cur === r.id;
-    return h_flex().id(`quota-row-${r.id}`).h(ROW_H).px(compact ? 6 : 10).gap(compact ? 4 : 6).flex_none().items_center().rounded(6).cursor_pointer().overflow_hidden()
+    const sel = ringed && this.cur === r.rowKey;
+    return h_flex().id(`quota-row-${r.rowKey}`).h(ROW_H).px(compact ? 6 : 10).gap(compact ? 4 : 6).flex_none().items_center().rounded(6).cursor_pointer().overflow_hidden()
       .tooltip(r.tooltip)
       .when(sel, (el) => el.bg(t.selected))
       .hover((s) => s.bg(t.hover))
       .when(r.stale, (el) => el.opacity(0.55))
-      .on_click(() => openOverlay({ mod: "quota", props: { popup: true, harness: r.id, snapshot: this.state }, kind: "dialog", ...fitWindow(440, 420) }))
+      .on_click(() => openOverlay({ mod: "quota", props: { popup: true, harness: r.harnessId, snapshot: this.state }, kind: "dialog", ...fitWindow(440, 420) }))
       .child(image(r.icon).w(14).h(14).flex_none().rounded(4))
-      .child(div().w(compact ? 36 : 44).flex_none().truncate().text_size(12).text_color(t.foreground).child(r.short))
-      .child(div().flex_1().min_w(0))
+      .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.foreground).child(r.label))
       .child(this.bar(t, r.w5h, "5h", trackW))
       .child(this.bar(t, r.w7d, "7d", trackW));
+  }
+
+  childRow(t, r, trackW, compact, ringed) {
+    const sel = ringed && this.cur === r.rowKey;
+    return h_flex().id(`quota-row-${r.rowKey}`).h(ROW_H).pl(4).pr(compact ? 6 : 10).gap(compact ? 4 : 6).flex_none().items_center().rounded(6).cursor_pointer().overflow_hidden()
+      .tooltip(r.tooltip)
+      .when(sel, (el) => el.bg(t.selected))
+      .hover((s) => s.bg(t.hover))
+      .when(r.stale, (el) => el.opacity(0.55))
+      .on_click(() => openOverlay({ mod: "quota", props: { popup: true, harness: r.harnessId, snapshot: this.state }, kind: "dialog", ...fitWindow(440, 420) }))
+      .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.foreground).child(r.label))
+      .child(this.bar(t, r.w5h, "5h", trackW))
+      .child(this.bar(t, r.w7d, "7d", trackW));
+  }
+
+  group(t, g, trackW, compact, ringed) {
+    return v_flex().id(`quota-group-${g.harnessId}`).flex_none()
+      .child(h_flex().id(`quota-group-head-${g.harnessId}`).h(GROUP_HEADER_H).px(compact ? 6 : 10).gap(compact ? 4 : 6).flex_none().items_center().rounded(6).cursor_pointer().overflow_hidden()
+        .tooltip(g.tooltip)
+        .hover((s) => s.bg(t.hover))
+        .when(g.stale, (el) => el.opacity(0.55))
+        .on_click(() => openOverlay({ mod: "quota", props: { popup: true, harness: g.harnessId, snapshot: this.state }, kind: "dialog", ...fitWindow(440, 420) }))
+        .child(image(g.icon).w(14).h(14).flex_none().rounded(4))
+        .child(div().flex_1().min_w(0).truncate().text_size(11.5).font_medium().text_color(t.muted).child(g.name)))
+      .child(v_flex().ml(compact ? 12 : 16).pl(compact ? 6 : 8).border_l_1().border_color(t.border)
+        .children(g.rows.map((r) => this.childRow(t, r, trackW, compact, ringed))));
   }
 
   render(cx) {
@@ -186,20 +211,22 @@ export default class Quota extends View {
     this.wasVisible = visible;
 
     const enabled = enabledHarnesses(shared("quota.harnesses"), this.knownMap, this.state?.available);
-    const rows = off || hidden ? [] : rowsOf(this.state, enabled, Date.now());
+    const items = off || hidden ? [] : sidebarItemsOf(this.state, enabled, Date.now());
+    const rows = items.flatMap((it) => (it.kind === "group" ? it.rows : [it]));
+    const groupCount = items.filter((it) => it.kind === "group").length;
     const hasError = !off && !hidden && !rows.length && Boolean(this.lastError);
-    const px = blockHeight({ off, hidden, folded, rowCount: hasError ? 1 : rows.length });
+    const px = blockHeight({ off, hidden, folded, rowCount: hasError ? 1 : rows.length, groupCount: hasError ? 0 : groupCount });
     this.resizeTo(px);
 
     const ringed = this.fh.is_focused();
-    if (!rows.some((r) => r.id === this.cur)) this.cur = rows[0]?.id ?? null;
+    if (!rows.some((r) => r.rowKey === this.cur)) this.cur = rows[0]?.rowKey ?? null;
     const root = v_flex().id("quota").size_full().min_h(0).bg(t.chrome).text_size(12)
       .track_focus(this.fh).on_key_down((e, cx2) => this.key(e.keystroke, cx2, rows));
     if (px === 0) return root;
 
     const sidePx = Math.round(find(layout(), "sidebar")?.size?.px ?? 268);
     const compact = sidePx < 240;
-    const trackW = Math.max(18, Math.min(80, Math.floor((sidePx - (compact ? 168 : 196)) / 2)));
+    const trackW = Math.max(18, Math.min(80, Math.floor((sidePx - (compact ? 196 : 228)) / 2)));
 
     const header = h_flex().h(HEADER_H).px(16).flex_none().items_center().border_t_1().border_color(t.border)
       .child(foldTitle(t, {
@@ -230,6 +257,6 @@ export default class Quota extends View {
 
     return root.child(header)
       .child(v_flex().id("quota-rows").px(6).pb(PAD_B).flex_none()
-        .children(rows.map((r) => this.row(t, r, trackW, compact, ringed))));
+        .children(items.map((it) => (it.kind === "group" ? this.group(t, it, trackW, compact, ringed) : this.row(t, it, trackW, compact, ringed)))));
   }
 }

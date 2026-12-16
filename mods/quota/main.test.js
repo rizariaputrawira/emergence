@@ -1,7 +1,7 @@
 import { describe, test, expect, beforeEach } from "bun:test";
 import { stand, colors, initCx } from "../stand-ins.js";
 import { byId, val, tick } from "../sidebar-setup.js";
-import { HEADER_H, ROW_H, PAD_B, POLL_MS } from "./lib.js";
+import { HEADER_H, GROUP_HEADER_H, ROW_H, PAD_B, POLL_MS } from "./lib.js";
 
 const { default: Quota } = await import("./main.js");
 
@@ -111,6 +111,38 @@ describe("Quota sidebar strip", () => {
     shares["sidebar.folds"] = {};
     cx.every(POLL_MS);
     expect(execCalls).toBe(2);
+  });
+
+  test("expands multi-group harnesses into separate rows and opens parent harness popup", async () => {
+    shares["quota.data"] = {
+      fetchedAt: 1797387573186,
+      harnesses: {
+        omp: SAMPLE.harnesses.omp,
+        antigravity: {
+          status: "ok",
+          groups: [
+            { id: "gemini-models", name: "Gemini Models", windows: [{ id: "5h", label: "5h", usedPct: 14, resetsAt: null }, { id: "7d", label: "7d", usedPct: 60, resetsAt: null }] },
+            { id: "claude-and-gpt-models", name: "Claude and GPT models", windows: [{ id: "5h", label: "5h", usedPct: 100, resetsAt: null }, { id: "7d", label: "7d", usedPct: 50, resetsAt: null }] },
+          ],
+        },
+      },
+    };
+    const view = Object.create(Quota.prototype), cx = initCx();
+    view.init({}, cx);
+    const root = view.render(cx);
+    expect(quotaPx).toBe(HEADER_H + 3 * ROW_H + GROUP_HEADER_H + PAD_B);
+    const grp = byId(root, "quota-group-antigravity");
+    const head = byId(root, "quota-group-head-antigravity");
+    const g1 = byId(root, "quota-row-antigravity:gemini-models");
+    const g2 = byId(root, "quota-row-antigravity:claude-and-gpt-models");
+    expect(grp).toBeTruthy();
+    expect(head).toBeTruthy();
+    expect(g1).toBeTruthy();
+    expect(g2).toBeTruthy();
+    val(head, "on_click")();
+    val(g2, "on_click")();
+    expect(overlays[0]).toMatchObject({ mod: "quota", props: { popup: true, harness: "antigravity" }, kind: "dialog" });
+    expect(overlays[1]).toMatchObject({ mod: "quota", props: { popup: true, harness: "antigravity" }, kind: "dialog" });
   });
 });
 

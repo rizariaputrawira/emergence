@@ -12,6 +12,7 @@ export const SUPPORTED = ORDER;
 export const NAMES = Object.fromEntries(ORDER.map((h) => [h, HARNESSES[h].name]));
 
 export const HEADER_H = 30;
+export const GROUP_HEADER_H = 22;
 export const ROW_H = 26;
 export const PAD_B = 6;
 export const POLL_MS = 180000;
@@ -119,10 +120,73 @@ export function rowsOf(state, enabled, now = Date.now()) {
   return enabled.map((h) => summarizeHarness(h, map[h], now)).filter(Boolean);
 }
 
-export function blockHeight({ off, hidden, folded, rowCount }) {
+export function shortGroupLabel(name) {
+  return String(name ?? "")
+    .replace(/\s*\([^)]*\)\s*/g, " ")
+    .replace(/\s+models?$/i, "")
+    .replace(/\s+and\s+/gi, "/")
+    .trim();
+}
+
+export function sidebarItemsOf(state, enabled, now = Date.now()) {
+  const out = [];
+  for (const h of rowsOf(state, enabled, now)) {
+    if (h.groups.length <= 1) {
+      out.push({
+        kind: "single",
+        rowKey: h.id,
+        harnessId: h.id,
+        label: h.short,
+        icon: h.icon,
+        stale: h.stale,
+        sub: false,
+        w5h: h.w5h,
+        w7d: h.w7d,
+        tooltip: h.tooltip,
+      });
+      continue;
+    }
+    const rows = h.groups.map((g, i) => {
+      const parts = (g.windows ?? []).map((w) => {
+        const rst = formatReset(w.resetsAt, now);
+        return `${w.label}: ${Math.round(w.usedPct)}% used${rst ? ` (resets in ${rst})` : ""}`;
+      });
+      const lines = [`${h.name} · ${g.name}`, ...parts];
+      if (h.stale && h.error) lines.push(`Stale (${h.error})`);
+      return {
+        rowKey: `${h.id}:${g.id}`,
+        harnessId: h.id,
+        label: shortGroupLabel(g.name) || h.short,
+        icon: h.icon,
+        stale: h.stale,
+        sub: i > 0,
+        w5h: findWin(g, "5h"),
+        w7d: findWin(g, "7d"),
+        tooltip: lines.join("\n"),
+      };
+    });
+    out.push({
+      kind: "group",
+      harnessId: h.id,
+      name: h.name,
+      short: h.short,
+      icon: h.icon,
+      stale: h.stale,
+      tooltip: h.tooltip,
+      rows,
+    });
+  }
+  return out;
+}
+
+export function sidebarRowsOf(state, enabled, now = Date.now()) {
+  return sidebarItemsOf(state, enabled, now).flatMap((it) => (it.kind === "group" ? it.rows : [it]));
+}
+
+export function blockHeight({ off, hidden, folded, rowCount, groupCount = 0 }) {
   if (off || hidden || !rowCount) return 0;
   if (folded) return HEADER_H;
-  return HEADER_H + rowCount * ROW_H + PAD_B;
+  return HEADER_H + rowCount * ROW_H + groupCount * GROUP_HEADER_H + PAD_B;
 }
 
 export function barFillPx(usedPct, trackW) {

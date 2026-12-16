@@ -1,7 +1,7 @@
 import { describe, test, expect } from "bun:test";
 import {
-  ORDER, HEADER_H, ROW_H, PAD_B,
-  enabledHarnesses, levelOf, formatReset, summarizeHarness, mergeQuota, rowsOf, blockHeight, barFillPx,
+  ORDER, HEADER_H, GROUP_HEADER_H, ROW_H, PAD_B,
+  enabledHarnesses, levelOf, formatReset, summarizeHarness, mergeQuota, rowsOf, shortGroupLabel, sidebarItemsOf, sidebarRowsOf, blockHeight, barFillPx,
 } from "./lib.js";
 
 describe("enabledHarnesses", () => {
@@ -84,6 +84,31 @@ describe("summarizeHarness & mergeQuota & rowsOf", () => {
     expect(next.available).toEqual({ omp: true, claude: false });
     expect(rowsOf(next, ["omp", "claude"], 200).map((r) => r.id)).toEqual(["omp"]);
   });
+
+  test("shortGroupLabel & sidebarRowsOf expand multi-group harnesses into one row per group", () => {
+    expect(shortGroupLabel("Gemini Models")).toBe("Gemini");
+    expect(shortGroupLabel("Claude and GPT models")).toBe("Claude/GPT");
+    expect(shortGroupLabel("All models")).toBe("All");
+
+    const state = {
+      harnesses: {
+        omp: { status: "ok", groups: [{ id: "g1", name: "openai-codex (plus)", windows: [{ id: "5h", label: "5h", usedPct: 10 }, { id: "7d", label: "7d", usedPct: 59 }] }] },
+        antigravity: {
+          status: "ok",
+          groups: [
+            { id: "gemini-models", name: "Gemini Models", windows: [{ id: "5h", label: "5h", usedPct: 14 }, { id: "7d", label: "7d", usedPct: 60 }] },
+            { id: "claude-and-gpt-models", name: "Claude and GPT models", windows: [{ id: "5h", label: "5h", usedPct: 100 }, { id: "7d", label: "7d", usedPct: 50 }] },
+          ],
+        },
+      },
+    };
+    const rows = sidebarRowsOf(state, ["omp", "antigravity"], now);
+    expect(rows.map((r) => [r.rowKey, r.harnessId, r.label, r.sub, r.w5h?.usedPct, r.w7d?.usedPct])).toEqual([
+      ["omp", "omp", "OMP", false, 10, 59],
+      ["antigravity:gemini-models", "antigravity", "Gemini", false, 14, 60],
+      ["antigravity:claude-and-gpt-models", "antigravity", "Claude/GPT", true, 100, 50],
+    ]);
+  });
 });
 
 describe("blockHeight", () => {
@@ -93,5 +118,6 @@ describe("blockHeight", () => {
     expect(blockHeight({ off: false, hidden: false, folded: false, rowCount: 0 })).toBe(0);
     expect(blockHeight({ off: false, hidden: false, folded: true, rowCount: 2 })).toBe(HEADER_H);
     expect(blockHeight({ off: false, hidden: false, folded: false, rowCount: 3 })).toBe(HEADER_H + 3 * ROW_H + PAD_B);
+    expect(blockHeight({ off: false, hidden: false, folded: false, rowCount: 3, groupCount: 1 })).toBe(HEADER_H + 3 * ROW_H + GROUP_HEADER_H + PAD_B);
   });
 });
