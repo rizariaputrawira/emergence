@@ -4,16 +4,16 @@ import { glyphs } from "./glyphs.js";
 
 export const GROUPS = [
   ["Panels", [
-    [{ action: "tabs-plus.kanban" }, "Kanban: every agent in columns by status"],
     [{ action: "tabs-plus.files" }, "Files: the repo's files"],
     [{ action: "tabs-plus.git-changes" }, "Changes: what's changed in the repo, in the Git panel"],
-    [{ action: "tabs-plus.graph" }, "Agents: every agent, its worktree and PR"],
-    [{ action: "tabs-plus.excalidraw" }, "Excalidraw: the whiteboard, open or closed"],
     [{ action: "tabs-plus.prs" }, "Git: review pull requests and compare branches"],
+    [{ action: "tabs-plus.kanban" }, "Kanban: every agent in columns by status"],
+    [{ action: "tabs-plus.graph" }, "Agents: every agent, its worktree and PR"],
+    [{ action: "tabs-plus.side" }, "Side: your chat with the agent you're on, or a new one"],
+    [{ action: "tabs-plus.excalidraw" }, "Excalidraw: the whiteboard, open or closed"],
     [{ action: "tabs-plus.skills" }, "Library: every skill and plugin"],
     [{ action: "tabs-plus.usage" }, "Usage: what your agents cost and deliver"],
-    [{ action: "tabs-plus.side" }, "Side: your chat with the agent you're on, or a new one"],
-    [{ action: "tabs-plus.minimize" }, "Minimize or show the terminal area (full-width panel)"],
+    [{ action: "tabs-plus.minimize" }, "Hide or show the terminal area (full-width panel)"],
     [{ action: "side.chat" }, "New side chat: ask the focused agent something, in a copy beside it"],
     [{ keys: "↑ ↓ · ← → · ↵ · Esc" }, "In a panel: step through · switch tabs · open · step back, then to the terminal"],
     [{ keys: "Ctrl+H · Ctrl+L" }, "From a panel to the terminal · from the terminal into the panel"],

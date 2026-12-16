@@ -23,7 +23,7 @@ const PANELS = [
 const OURS = PANELS.filter(([id]) => id !== "files").map(([id]) => id);
 const WIDEN_MS = 500; // a full-size press this soon after the last one that counted is ignored (wide)
 const WIDE_PANELS = new Set(["prs", "kanban", "files"]);
-const GROUPS = [["kanban", "files", "prs"], ["graph", "side"], ["excalidraw", "skills", "usage"]]; // the buttons: code, agents, tools
+const GROUPS = [["files", "prs"], ["kanban", "graph", "side"], ["excalidraw", "skills", "usage"]]; // the buttons: code, agents, tools
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -167,6 +167,7 @@ export default class Tabs extends View {
     this.wideFrom = null;
     this.restoringMain = false;
     if (shared("tabs-plus.wide")) setShared("tabs-plus.wide", false); // only to clear the icon: full size goes by wideFrom
+    if (shared("tabs-plus.mainHidden")) setShared("tabs-plus.mainHidden", false);
     // A dialog signal saved open (Herdr crashed with one up) would stop every list taking the keyboard when shown: our
     // dialogs are closed by a restart or layout switch, so close it, as moved on (no list takes the keyboard back).
     if (shared(OVER)?.open) setShared(OVER, overSignal(false, true));
@@ -227,13 +228,13 @@ export default class Tabs extends View {
     return Math.min(saved && saved <= max ? saved : PANELS.find(p => p[0] === id)?.[3] ?? 368, max);
   }
 
-  show(id) {
+  show(id, forcePx = false) {
     if (this.wideFrom?.id && this.wideFrom.id !== id) {
       this.wideFrom = null;
       setShared("tabs-plus.wide", false);
     }
     run("layout.select", { stack: "panel-body", child: id });
-    run("layout.resize", { id: "panel", ...(find(layout(), "main")?.hidden ? { weight: 1 } : { px: this.widthOf(id) }) });
+    run("layout.resize", { id: "panel", ...(!forcePx && find(layout(), "main")?.hidden ? { weight: 1 } : { px: this.widthOf(id) }) });
     run("layout.show", { id: "panel" });
   }
 
@@ -247,6 +248,7 @@ export default class Tabs extends View {
       this.wideFrom = null;
       setShared("tabs-plus.wide", false);
     }
+    setShared("tabs-plus.mainHidden", true);
     run("layout.hide", { id: "main" });
     run("layout.resize", { id: "panel", weight: 1 });
   }
@@ -254,6 +256,7 @@ export default class Tabs extends View {
   restoreMain(resizePanel = true) {
     const root = layout(), main = find(root, "main"), panel = find(root, "panel"), body = find(root, "panel-body");
     if (!main?.hidden) return;
+    if (shared("tabs-plus.mainHidden")) setShared("tabs-plus.mainHidden", false);
     if (resizePanel && panel && !panel.hidden && body?.active) run("layout.resize", { id: "panel", px: this.widthOf(body.active) });
     run("layout.show", { id: "main" });
   }
@@ -336,16 +339,20 @@ export default class Tabs extends View {
         const carry = shared("panel.carry"), fresh = carry && carry.at !== this.carried ? carry : null; // each carry once
         if (fresh) this.carried = fresh.at;
         const want = panelOnSwitch({ stored: this.panels[space.id], enabled, carry: fresh, now: Date.now() });
+        const mainHidden = Boolean(find(layout(), "main")?.hidden);
         if (want !== now) {
           this.pending = { want, until: Date.now() + 1000 };
           this.remember(panel, body);
-          if (want) this.show(want);
-          else {
+          if (want) {
+            if (mainHidden) this.restoreMain(false);
+            this.show(want, mainHidden);
+          } else {
             this.restoreMain(false);
             run("layout.hide", { id: "panel" });
           }
           return;
         }
+        if (mainHidden) this.restoreMain();
       }
     }
     // Until the restore lands (or something else won), the old state isn't a choice.
@@ -418,6 +425,7 @@ export default class Tabs extends View {
     const space = spaces().find(p => p.active);
     const shown = (space?.tabs ?? []).filter(tab => !tab.settled || tab.active); // settled: on the inbox's shelf (the shown one stays)
     const active = shown.findIndex(tab => tab.active);
+    const prevSelected = this.selected;
     const selected = shown[active]?.id;
     if (selected !== this.selected || active !== this.selectedIndex) {
       this.selected = selected;
@@ -425,8 +433,10 @@ export default class Tabs extends View {
       if (active >= 0) this.scroll.scroll_to_item(active);
     }
     const stop = (_e, cx) => cx.stop_propagation();
-    const button = (id, label, action) => div().id(id).size(26).flex_none().flex().items_center().justify_center().rounded(6).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
+    const button = (id, label, action, a11y) => div().id(id).size(26).flex_none().flex().items_center().justify_center().rounded(6).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
+      .role("button").when(Boolean(a11y), el => el.accessibility_label(a11y))
       .on_mouse_down("left", stop).on_click(action).child(label);
+    const sep = () => div().w(1).h(14).mx(4).flex_none().bg(t.border);
     const item = (c, i) => {
       const program = panes().find(p => p.tab === c.id && p.program?.agent)?.program ?? panes().find(p => p.tab === c.id)?.program;
       const name = /^tb\d+$/.test(c.name) ? program?.name ?? "Terminal" : c.name;
@@ -466,12 +476,18 @@ export default class Tabs extends View {
     const panel = find(root, "panel"), body = find(root, "panel-body");
     const blocks = new Set((body?.children ?? []).map(c => c.id));
     const enabled = [...(shared("workspace.panels") ?? ["files"]), ...OURS].filter(id => blocks.has(id));
+    const prevSpace = this.space;
     this.syncPanel(space, panel, body, enabled);
     const mainHidden = Boolean(find(root, "main")?.hidden);
+    const tabSwitched = prevSelected !== undefined && Boolean(selected) && selected !== prevSelected;
+    const spaceSwitched = prevSpace !== undefined && Boolean(space?.id) && space.id !== prevSpace;
     if (mainHidden && (!panel || panel.hidden)) {
+      if (shared("tabs-plus.mainHidden")) setShared("tabs-plus.mainHidden", false);
       if (!this.restoringMain) { this.restoringMain = true; run("layout.show", { id: "main" }); }
     } else {
       this.restoringMain = false;
+      if (mainHidden && tabSwitched && !spaceSwitched) this.restoreMain();
+      else if (!spaceSwitched && Boolean(shared("tabs-plus.mainHidden")) !== mainHidden) setShared("tabs-plus.mainHidden", mainHidden);
     }
     // A panel wider than the window can hold (the layout's saved state, another window's width) comes back in.
     // Not PRs at full size: wide() hides the sidebar as it resizes, and the old sidebar width would undo it.
@@ -481,13 +497,17 @@ export default class Tabs extends View {
     const minKey = bound.find((b) => b.action === "tabs-plus.minimize")?.keys;
     const minButton = (panel && !panel.hidden) || mainHidden ? [
       mainHidden
-        ? h_flex().id("terminal-minimize").h(28).px(8).gap(6).flex_none().items_center().rounded(8).text_size(12)
-            .bg(t.chrome).text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground)).on_mouse_down("left", stop)
-            .on_click(() => this.toggleMain()).tooltip(minKey ? `Show terminal (${glyphs(minKey)})` : "Show terminal")
-            .child(svg("mods/tabs-plus/terminal-show.svg").size(15)).child("Terminal")
+        ? h_flex().id("terminal-minimize").h(28).px(9).gap(6).flex_none().items_center().rounded(8).text_size(12)
+            .bg(t.selected).border(1).border_color(t.border).text_color(t.foreground).hover(s => s.border_color(t.input))
+            .role("button").accessibility_label("Show terminal")
+            .on_mouse_down("left", stop).on_click(() => this.toggleMain())
+            .tooltip(minKey ? `Show terminal (${glyphs(minKey)})` : "Show terminal")
+            .child(svg("mods/tabs-plus/terminal-show.svg").size(15).text_color(t.accent)).child("Show terminal")
         : h_flex().id("terminal-minimize").size(28).flex_none().items_center().justify_center().rounded(8)
-            .bg(t.selected).text_color(t.foreground).hover(s => s.bg(t.hover)).on_mouse_down("left", stop)
-            .on_click(() => this.toggleMain()).tooltip(minKey ? `Minimize terminal (${glyphs(minKey)})` : "Minimize terminal")
+            .bg(t.chrome).text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground))
+            .role("button").accessibility_label("Hide terminal")
+            .on_mouse_down("left", stop).on_click(() => this.toggleMain())
+            .tooltip(minKey ? `Hide terminal (${glyphs(minKey)})` : "Hide terminal")
             .child(svg("mods/tabs-plus/terminal-hide.svg").size(15)),
     ] : [];
     const panelButton = ([id, label, icon]) => {
@@ -496,9 +516,15 @@ export default class Tabs extends View {
       const named = on || shared("tabs.names") === true;
       return h_flex().id(`panel-${id}`).h(28).px(named ? 10 : 7).gap(6).flex_none().items_center().rounded(8)
         .text_size(12).bg(on ? t.selected : t.chrome).text_color(on ? t.foreground : t.muted)
-        .hover(s => s.bg(t.hover)).on_mouse_down("left", stop)
+        .when(on, el => el.border(1).border_color(t.border).hover(s => s.border_color(t.input)))
+        .when(!on, el => el.hover(s => s.bg(t.hover).text_color(t.foreground)))
+        .role("button").accessibility_label(on ? `${label}, open` : label)
+        .on_mouse_down("left", stop)
         .on_click(() => this.toggle(id)).tooltip(key ? `${label} (${glyphs(key)})` : label).child(svg(icon).size(15)).when(named, el => el.child(label));
     };
+    const keysKey = bound.find((b) => b.action === "mod.open:emergence-keys")?.keys;
+    const settingsKey = bound.find((b) => b.action === "mod.open:emergence-settings")?.keys;
+    const groups = GROUPS.map((ids) => ids.filter((id) => enabled.includes(id))).filter((ids) => ids.length);
     // Hidden only: a button to show the sidebar, and who needs you (the Inbox is hidden with it).
     const needs = needsLabel(needYou(agents(), terminals())), railKey = bound.find((b) => b.action === "tabs-plus.rail")?.keys;
     const hiddenOnly = side !== "hidden" ? [] : [
@@ -512,26 +538,32 @@ export default class Tabs extends View {
     return h_flex().size_full().min_w(0).px(10).pl(lightsPadding).gap(3).items_center().bg(t.chrome)
       .on_mouse_up("left", () => { this.pressed = null; })
       .children(hiddenOnly)
-      .on_scroll_wheel(e => { if (Math.abs(e.delta.y) >= 1) run(e.delta.y > 0 ? "tab.prev" : "tab.next"); })
+      .on_scroll_wheel(e => { if (Math.abs(e.delta.y) >= 1) { this.restoreMain(); run(e.delta.y > 0 ? "tab.prev" : "tab.next"); } })
       .child(h_flex().id("tab-scroll").flex_1().min_w(0).h_full().items_center().gap(3).overflow_x_scrollbar().track_scroll(this.scroll)
         .on_size_change((_size, cx) => { if (active >= 0) { this.scroll.scroll_to_item(active); cx.notify(); } })
         .children(shown.map(item)))
-      .child(button("tab-new", "+", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 })))
+      .child(button("tab-new", "+", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 }), "New tab").tooltip("New tab"))
+      .when(Boolean(minButton.length || groups.length), (el) => el.child(sep()))
       .children(minButton)
-      .children(GROUPS.map((ids) => ids.filter((id) => enabled.includes(id))).filter((ids) => ids.length)
-        .map((ids) => h_flex().pl(10).gap(2).flex_none().items_center().children(ids.map((id) => panelButton(PANELS.find((p) => p[0] === id))))))
-      .child(div().w(8).flex_none())
-      .child(button("emergence-keys", svg("mods/tabs-plus/keyboard.svg").size(14), () => run("mod.open", { name: "emergence-keys" })).tooltip("Emergence keys (Alt+Shift+/)"))
-      .child(button("emergence-settings", svg("mods/tabs-plus/settings.svg").size(14), () => run("mod.open", { name: "emergence-settings" })).tooltip("Emergence settings (Alt+Shift+,)"))
+      .when(Boolean(minButton.length && groups.length), (el) => el.child(sep()))
+      .children(groups.flatMap((ids, i) => [
+        ...(i ? [sep()] : []),
+        h_flex().gap(2).flex_none().items_center().children(ids.map((id) => panelButton(PANELS.find((p) => p[0] === id)))),
+      ]))
+      .child(sep())
+      .child(button("emergence-keys", svg("mods/tabs-plus/keyboard.svg").size(14), () => run("mod.open", { name: "emergence-keys" }), "Emergence keys").tooltip(keysKey ? `Emergence keys (${glyphs(keysKey)})` : "Emergence keys"))
+      .child(button("emergence-settings", svg("mods/tabs-plus/settings.svg").size(14), () => run("mod.open", { name: "emergence-settings" }), "Emergence settings").tooltip(settingsKey ? `Emergence settings (${glyphs(settingsKey)})` : "Emergence settings"))
       .when(Boolean(this.update), (el) => {
         const u = this.update, ink = u.error ? t.blocked : t.accent;
         return el.child(h_flex().id("emergence-update").h(26).px(8).gap(6).flex_none().items_center().rounded(6).text_size(12).text_color(ink)
+          .role("button").accessibility_label(u.busy ? "Updating Emergence" : u.error ? "Emergence update failed, retry" : "Update Emergence")
           .hover((s) => s.bg(t.hover)).on_mouse_down("left", stop).on_click((_e, cx) => { this.applyUpdate(cx); cx.notify(); })
           .tooltip(u.busy ? "Pulling Emergence and relinking its mods…" : u.error ? `Update failed: ${u.error}. Click to try again.` : `Emergence has ${u.behind} new commit${u.behind === 1 ? "" : "s"} on GitHub. Click to update.`)
           .child(div().size(6).rounded(3).flex_none().bg(ink)).child(u.busy ? "Updating…" : u.error ? "Update failed" : "Update"));
       })
-      .when(w?.buttons, el => el.child(button("minimize", w.platform === "windows" ? svg("mods/tabs-plus/win-min.svg").size(16) : "−", () => run("window.minimize")))
-        .child(button("maximize", w.platform === "windows" ? svg(`mods/tabs-plus/${w.maximized ? "win-restore" : "win-max"}.svg`).size(16) : "□", () => run("window.maximize")))
-        .child(button("close-window", w.platform === "windows" ? svg("mods/tabs-plus/win-close.svg").size(16) : svg("mods/pane/close.svg").size(13), () => run("window.close"))));
+      .when(w?.buttons, el => el.child(div().w(1).h(14).ml(6).mr(4).flex_none().bg(t.border))
+        .child(button("minimize", w.platform === "windows" ? svg("mods/tabs-plus/win-min.svg").size(16) : "−", () => run("window.minimize"), "Minimize window").tooltip("Minimize window"))
+        .child(button("maximize", w.platform === "windows" ? svg(`mods/tabs-plus/${w.maximized ? "win-restore" : "win-max"}.svg`).size(16) : "□", () => run("window.maximize"), w.maximized ? "Restore window" : "Maximize window").tooltip(w.maximized ? "Restore window" : "Maximize window"))
+        .child(button("close-window", w.platform === "windows" ? svg("mods/tabs-plus/win-close.svg").size(16) : svg("mods/pane/close.svg").size(13), () => run("window.close"), "Close window").tooltip("Close window").hover(s => s.bg(t.hover).text_color(t.blocked))));
   }
 }

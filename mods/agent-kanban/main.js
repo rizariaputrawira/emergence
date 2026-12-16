@@ -139,6 +139,7 @@ export default class AgentKanban extends View {
     const scope = this.scopeValue();
     const summary = this.cardsMode() === "summary";
     const wide = Boolean(shared("tabs-plus.wide"));
+    const mainHidden = Boolean(shared("tabs-plus.mainHidden"));
 
     return h_flex()
       .id("ak-header")
@@ -266,7 +267,7 @@ export default class AgentKanban extends View {
           openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 })
         )
       )
-      .when(this.isPanel, (el) =>
+      .when(this.isPanel && !mainHidden, (el) =>
         el.child(
           this.iconBtn(
             t,

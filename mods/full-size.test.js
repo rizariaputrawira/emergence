@@ -179,3 +179,12 @@ describe("a reload at full size", () => {
     expect(ends()).toEqual({ panel: DRAGGED, sidebar: "shown", wide: false, button: FULL_TIP });
   });
 });
+
+test("pr-widen is hidden while tabs-plus.mainHidden is true and shown when false", async () => {
+  await start();
+  expect(button()).toBeDefined();
+  put("shared", { "tabs-plus.mainHidden": true });
+  expect(button()).toBeUndefined();
+  put("shared", { "tabs-plus.mainHidden": false });
+  expect(button()).toBeDefined();
+});

@@ -707,14 +707,14 @@ export default class PrReview extends View {
     const refresh = btn("pr-refresh", "refresh", "Refresh", (cx) => entry.refresh?.(cx), Boolean(busy));
     const start = (el, size) => el.child(this.repoLine(t, size, name, branch, machine)).when(!ownBack, (el) => el.child(this.tabBar(t)));
     if (this.panel) {
-      const wide = Boolean(shared("tabs-plus.wide")); // full size is tabs-plus' (its wide)
+      const wide = Boolean(shared("tabs-plus.wide")), mainHidden = Boolean(shared("tabs-plus.mainHidden")); // full size is tabs-plus' (its wide)
       return h_flex().h(42).flex_none().pl(back ? 8 : 14).pr(8).gap(8).items_center().border_b(1).border_color(t.border)
         .when(Boolean(back), (el) => el.child(btn("pr-back", "chevron-left", "Back", back.press))
           .child(div().min_w(0).truncate().font_semibold().child(back.title))
           .child(div().flex_1()))
         .when(!back, (el) => start(el, 13))
         .child(refresh)
-        .child(btn("pr-widen", wide ? "chevrons-right" : "chevrons-left", wide ? "Back to the panel" : "Full size, beside the agent", () => run("tabs-plus.wide")))
+        .when(!mainHidden, (el) => el.child(btn("pr-widen", wide ? "chevrons-right" : "chevrons-left", wide ? "Back to the panel" : "Full size, beside the agent", () => run("tabs-plus.wide"))))
         .child(btn("pr-expand", "maximize-2", "Open in window", () => this.popOut()));
     }
     return start(h_flex().h(40).flex_none().pl(16).pr(6).gap(8).items_center().bg(t.surface).border_b(1).border_color(t.border)

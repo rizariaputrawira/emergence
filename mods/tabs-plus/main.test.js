@@ -714,12 +714,12 @@ describe("the welcome page (mods/emergence-welcome)", () => {
 });
 
 describe("the Kanban panel (block kanban)", () => {
-  test("renders its button immediately to the left of Files and opens at 860 px", async () => {
-    body.children = [{ id: "kanban" }, { id: "files" }, { id: "prs" }];
+  test("renders its button in the Agents group and opens at 860 px", async () => {
+    body.children = [{ id: "files" }, { id: "prs" }, { id: "kanban" }, { id: "graph" }, { id: "side" }];
     stand.herdr.keys = () => [{ action: "tabs-plus.kanban", keys: "alt-shift-b" }];
     const drawn = view().render(cx);
     const barIds = all(drawn).map((n) => val(n, "id")).filter((id) => typeof id === "string" && id.startsWith("panel-"));
-    expect(barIds.slice(0, 3)).toEqual(["panel-kanban", "panel-files", "panel-prs"]);
+    expect(barIds).toEqual(["panel-files", "panel-prs", "panel-kanban", "panel-graph", "panel-side"]);
     expect(val(byId(drawn, "panel-kanban"), "tooltip")).toBe("Kanban (Alt+Shift+B)");
 
     const realWin = globalThis.window;
@@ -762,24 +762,117 @@ describe("minimizing the terminal area (main block)", () => {
     globalThis.window = realWin;
   });
 
-  test("button is absent when panel is hidden, appears highlighted when open, and dims with Terminal label when main is hidden", () => {
+  test("button is absent when panel is hidden, quiet when open, and highlighted with Show terminal label when main is hidden", () => {
     stand.herdr.theme = () => ({ ...colors, selected: "#111111", foreground: "#ffffff", chrome: "#222222", muted: "#888888" });
     panel.hidden = true;
     expect(byId(view().render(cx), "terminal-minimize")).toBeUndefined();
 
     panel.hidden = false;
-    const shownBtn = byId(view().render(cx), "terminal-minimize");
-    expect(shownBtn).toBeDefined();
-    expect(val(shownBtn, "tooltip")).toBe("Minimize terminal (Alt+Shift+M)");
-    expect([val(shownBtn, "bg"), val(shownBtn, "text_color")]).toEqual(["#111111", "#ffffff"]);
-    expect(words(shownBtn)).toEqual([]);
+    const hideBtn = byId(view().render(cx), "terminal-minimize");
+    expect(hideBtn).toBeDefined();
+    expect(val(hideBtn, "tooltip")).toBe("Hide terminal (Alt+Shift+M)");
+    expect([val(hideBtn, "role"), val(hideBtn, "accessibility_label")]).toEqual(["button", "Hide terminal"]);
+    expect([val(hideBtn, "bg"), val(hideBtn, "text_color")]).toEqual(["#222222", "#888888"]);
+    expect(words(hideBtn)).toEqual([]);
 
     mainNode.hidden = true;
     const restoreBtn = byId(view().render(cx), "terminal-minimize");
     expect(restoreBtn).toBeDefined();
     expect(val(restoreBtn, "tooltip")).toBe("Show terminal (Alt+Shift+M)");
-    expect([val(restoreBtn, "bg"), val(restoreBtn, "text_color")]).toEqual(["#222222", "#888888"]);
-    expect(words(restoreBtn)).toEqual(["Terminal"]);
+    expect([val(restoreBtn, "role"), val(restoreBtn, "accessibility_label")]).toEqual(["button", "Show terminal"]);
+    expect([val(restoreBtn, "bg"), val(restoreBtn, "text_color")]).toEqual(["#111111", "#ffffff"]);
+    expect(words(restoreBtn)).toEqual(["Show terminal"]);
+  });
+
+  test("tabs-plus.mainHidden shared flag tracks toggleMain and restoreMain", async () => {
+    body.children = [{ id: "kanban" }, { id: "files" }];
+    body.active = "kanban";
+    panel.hidden = false;
+    panel.size = { px: 860 };
+
+    await callsFor("minimize");
+    expect(saved["tabs-plus.mainHidden"]).toBe(true);
+
+    mainNode.hidden = true;
+    await callsFor("restore");
+    expect(saved["tabs-plus.mainHidden"]).toBe(false);
+  });
+
+  test("external tab change restores main while panel switch in same space keeps main hidden", () => {
+    let activeTab = "t1";
+    stand.herdr.spaces = () => [{
+      id: "s",
+      active: true,
+      tabs: [
+        { id: "t1", active: activeTab === "t1", changed_at: 1 },
+        { id: "t2", active: activeTab === "t2", changed_at: 9 },
+      ],
+    }];
+    body.children = [{ id: "kanban" }, { id: "files" }];
+    body.active = "kanban";
+    panel.hidden = false;
+    mainNode.hidden = true;
+
+    const v = view();
+    v.render(cx);
+    calls.length = 0;
+
+    // Switching panel in the same space must not restore main
+    body.active = "files";
+    v.render(cx);
+    expect(calls).toEqual([]);
+
+    // External tab change (e.g. Jump / Inbox / +) must restore main
+    activeTab = "t2";
+    v.render(cx);
+    expect(calls).toEqual([["layout.resize", { id: "panel", px: 860 }], ["layout.show", { id: "main" }]]);
+  });
+
+  test("space switch while main is hidden restores main and resizes new space panel to px", () => {
+    let currentSpace = "s1";
+    stand.herdr.spaces = () => [{ id: currentSpace, active: true, tabs: [{ id: "t1", active: true }] }];
+    body.children = [{ id: "kanban" }, { id: "files" }];
+    body.active = "kanban";
+    panel.hidden = false;
+    mainNode.hidden = true;
+
+    const v = Object.assign(view(), { panels: { s1: "kanban", s2: "files" } });
+    v.render(cx);
+    calls.length = 0;
+
+    currentSpace = "s2";
+    v.render(cx);
+    expect(calls).toEqual([
+      ["layout.show", { id: "main" }],
+      ["layout.select", { stack: "panel-body", child: "files" }],
+      ["layout.resize", { id: "panel", px: 860 }],
+      ["layout.show", { id: "panel" }],
+    ]);
+    expect(saved["tabs-plus.mainHidden"]).toBe(false);
+  });
+
+  test("top-right buttons have dynamic shortcut tooltips and accessibility labels", () => {
+    stand.herdr.keys = () => [
+      { action: "tabs-plus.files", keys: "alt-shift-f" },
+      { action: "mod.open:emergence-keys", keys: "ctrl-shift-k" },
+      { action: "mod.open:emergence-settings", keys: "ctrl-shift-s" },
+    ];
+    stand.herdr.window = () => ({ platform: "linux", buttons: true, maximized: false });
+    panel.hidden = false;
+    body.active = "files";
+
+    const root = view().render(cx);
+    expect(val(byId(root, "emergence-keys"), "tooltip")).toBe("Emergence keys (Ctrl+Shift+K)");
+    expect(val(byId(root, "emergence-settings"), "tooltip")).toBe("Emergence settings (Ctrl+Shift+S)");
+
+    for (const id of ["tab-new", "panel-files", "emergence-keys", "emergence-settings", "minimize", "maximize", "close-window"]) {
+      const node = byId(root, id);
+      expect(val(node, "role")).toBe("button");
+      expect(typeof val(node, "accessibility_label")).toBe("string");
+      expect(val(node, "accessibility_label").length).toBeGreaterThan(0);
+      expect(typeof val(node, "tooltip")).toBe("string");
+      expect(val(node, "tooltip").length).toBeGreaterThan(0);
+    }
   });
 
   test("tabs-plus.minimize is a no-op when panel is hidden", async () => {
