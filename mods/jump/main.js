@@ -21,9 +21,9 @@ import { READ } from "./git-read.js";
 import { commitWebUrl } from "./web-url.js";
 import { DIR as drawingsDir, WANT, wantRecord } from "./handoff.js";
 import { fitWindow } from "./window-fit.js";
-import { execPath } from "./exec-path.js";
+import { execPath, isWsl, isNativeWindows } from "./exec-path.js";
 import { parseIndex, prepDrawings, matchDrawings, pngOf, pngSize, pictureFit, toRead, drawingOf, withFolder } from "./drawings.js";
-import { LIST, listed, eachAtMost } from "./drawing-files.js";
+import { eachAtMost, listDrawings, listNames } from "./drawing-files.js";
 import { showInPanel, openWindow } from "./open.js";
 
 const tilde = (p) => (p && home() && (p === home() || p.startsWith(`${home()}/`)) ? `~${p.slice(home().length)}` : p ?? "");
@@ -194,16 +194,16 @@ export default class Jump extends View {
     this.drawings = { reading: true };
     cx.spawn(async (cx) => {
       const dir = drawingsDir(appHome()), readText = async (path) => { try { return await readTextFile(path); } catch { return null; } };
+      const hostOpts = { wsl: isWsl(), platform: window()?.platform };
       const parsed = parseIndex(await readText(`${dir}/index.json`), dir);
-      const ls = await exec("sh", ["-c", LIST, "sh", dir]).catch(() => null), listing = ls?.code === 0 ? listed(ls.stdout) : null;
+      const listing = await listDrawings(exec, dir, hostOpts);
       const fresh = [];
       await eachAtMost(listing ? toRead(parsed, listing) : [], READS_AT_ONCE, async (f) => {
         fresh.push(drawingOf(f, f.size <= READ_MAX ? await readText(`${dir}/${f.name}`) : null, dir));
       });
       const got = withFolder(parsed, listing, fresh);
       prepDrawings(got.drawings);
-      const pngs = got.drawings.length ? await exec("ls", ["-1", `${dir}/.previews`]).catch(() => null) : null;
-      this.pngs = pngs?.code === 0 ? pngs.stdout.split("\n").filter(Boolean) : []; // the real previews (pngOf)
+      this.pngs = got.drawings.length ? (await listNames(exec, `${dir}/.previews`, hostOpts)) ?? [] : []; // the real previews (pngOf)
       this.drawings = got;
       cx.notify();
     });
@@ -220,7 +220,14 @@ export default class Jump extends View {
     if (got !== undefined) return typeof got === "object" ? { file, ...got } : null;
     this.sizes.set(file, "reading");
     cx.spawn(async (cx) => {
-      const od = await exec("od", ["-An", "-tu1", "-N24", execPath(file)]).catch(() => null);
+      const target = execPath(file);
+      let od;
+      if (isNativeWindows()) {
+        const psQuote = (s) => String(s ?? "").replace(/['‘’‚‛]/g, "$&$&");
+        od = await exec("powershell", ["-NoProfile", "-Command", `& { param($p) ([System.IO.File]::ReadAllBytes($p)[0..23]) -join ' ' } '${psQuote(target)}'`]).catch(() => null);
+      } else {
+        od = await exec("od", ["-An", "-tu1", "-N24", target]).catch(() => null);
+      }
       this.sizes.set(file, (od?.code === 0 && pngSize(od.stdout)) || "none");
       cx.notify();
     });
@@ -245,7 +252,7 @@ export default class Jump extends View {
     await writeTextFile(path, wantRecord(name, sum), was ?? null).catch(() => {});
     for (let i = 0; i < ASK_LOOKS; i++) {
       await cx.sleep(ASK_LOOK_MS);
-      const ls = await exec("ls", ["-1", `${dir}/.previews`]).catch(() => null), names = ls?.code === 0 ? ls.stdout.split("\n").filter(Boolean) : null;
+      const names = await listNames(exec, `${dir}/.previews`, { wsl: isWsl(), platform: window()?.platform });
       if (names && pngOf(names, { name, sum })) { this.pngs = names; return cx.notify(); }
     }
     this.asked.delete(`${name}|${sum}`); // never came (another ask replaced it, or no panel yet): ask again next time

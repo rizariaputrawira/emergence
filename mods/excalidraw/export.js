@@ -128,31 +128,75 @@ export const pickScope = (elements, ids) => (ids?.size ? elements.filter((e) => 
 // Writes <name>.svg or .png to ~/Downloads, never over a file already there (<name>-2, -3, …) -> the path written.
 // A mod writes only under its app home: the files are made in a folder of this export's own under
 // data/excalidraw/.exports (two exports at once, from the panel and the big window, never share one) and copied out.
-// herdr: { exec, appHome, home, writeTextFile }, passed in by main.js so this file loads under bun test.
+// herdr: { exec, appHome, home, writeTextFile, platform?, wsl? }, passed in by main.js so this file loads under bun test.
 // copy: the PNG goes to the clipboard instead (osascript, as a PNG picture) and nothing reaches Downloads -> "clipboard".
 // to, maxPx: the PNG goes to this path (under the app home), its longest side at most maxPx (the window's real preview).
-export async function saveExport(kind, items, { name, background, ground = [], grainOpacity = 0 }, { exec, appHome, home, writeTextFile }, { copy = false, to = null, maxPx = 4096 } = {}) {
+const psQuote = (s) => String(s ?? "").replace(/['‘’‚‛]/g, "$&$&");
+
+function toExecArg(p, { wsl = false, platform = "" } = {}) {
+  if (typeof p !== "string" || !p) return p;
+  if (wsl) {
+    const unc = /^\\\\wsl(?:\.localhost|\$)\\[^\\]+(\\.*)?$/i.exec(p);
+    if (unc) return (unc[1] || "/").replace(/\\/g, "/");
+    return p.replace(/^([A-Za-z]):[\\/]/, (_, d) => `/mnt/${d.toLowerCase()}/`).replace(/\\/g, "/");
+  }
+  if (platform === "windows") {
+    const mnt = /^\/mnt\/([A-Za-z])(?:\/(.*))?$/.exec(p);
+    if (mnt) return `${mnt[1].toUpperCase()}:\\${(mnt[2] ?? "").replace(/\//g, "\\")}`;
+    if (/^[A-Za-z]:[\\/]/.test(p)) return p.replace(/\//g, "\\");
+  }
+  return p;
+}
+
+const parentDir = (p) => {
+  const i = Math.max(p.lastIndexOf("/"), p.lastIndexOf("\\"));
+  return i > 0 ? p.slice(0, i) : p;
+};
+
+export async function saveExport(kind, items, { name, background, ground = [], grainOpacity = 0 }, { exec, appHome, home, writeTextFile, platform, wsl }, { copy = false, to = null, maxPx = 4096 } = {}) {
   if (!items.length) throw new Error("There's nothing drawn yet");
   if (copy && kind !== "png") throw new Error("Only a PNG can be copied");
+  if (kind === "png" && (platform === "windows" || platform === "linux")) {
+    throw new Error("PNG export is only supported on macOS; use SVG export instead");
+  }
+  const isNativeWin = platform === "windows" && !wsl;
+  const isWslMode = Boolean(wsl);
+  const ex = (p) => toExecArg(p, { wsl: isWslMode, platform });
   const run = async (cmd, args) => {
     const r = await exec(cmd, args, { timeout: 60000 });
     if (r.code !== 0) throw new Error((r.stderr || r.stdout || `${cmd} failed`).trim().split("\n").pop());
     return r.stdout;
   };
-  const exists = async (path) => (await exec("test", ["-e", path])).code === 0;
+  const ps = (script) => run("powershell", ["-NoProfile", "-Command", script]);
+  const mkdir = (d) => isNativeWin ? ps(`& { param($d) New-Item -ItemType Directory -Force -Path $d | Out-Null } '${psQuote(ex(d))}'`) : run("mkdir", ["-p", ex(d)]);
+  const exists = async (path) => isNativeWin
+    ? (await exec("powershell", ["-NoProfile", "-Command", `& { param($p) if (Test-Path -LiteralPath $p) { exit 0 } else { exit 1 } } '${psQuote(ex(path))}'`])).code === 0
+    : (await exec("test", ["-e", ex(path)])).code === 0;
+  const b64 = async (path) => {
+    if (isNativeWin) return (await ps(`& { param($p) [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($p)) } '${psQuote(ex(path))}'`)).replace(/\s+/g, "");
+    if (isWslMode || platform === "linux") return (await run("base64", [ex(path)])).replace(/\s+/g, "");
+    return (await run("base64", ["-i", path])).replace(/\s+/g, "");
+  };
+  const copyFile = (src, dst) => isNativeWin
+    ? ps(`& { param($s,$d) Copy-Item -LiteralPath $s -Destination $d -Force } '${psQuote(ex(src))}' '${psQuote(ex(dst))}'`)
+    : run("cp", [ex(src), ex(dst)]);
+  const rmDir = (d) => isNativeWin
+    ? exec("powershell", ["-NoProfile", "-Command", `& { param($d) Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue } '${psQuote(ex(d))}'`]).catch(() => {})
+    : exec("rm", ["-rf", ex(d)]).catch(() => {});
+
   const dir = `${appHome()}/data/excalidraw/.exports/${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  await run("mkdir", ["-p", dir]);
+  await mkdir(dir);
   try {
-    let out = to ?? (copy ? `${dir}/${name}.png` : `${home()}/Downloads/${name}.${kind}`);
-    for (let i = 2; !copy && !to && await exists(out); i++) out = `${home()}/Downloads/${name}-${i}.${kind}`;
-    if (!copy) await run("mkdir", ["-p", out.slice(0, out.lastIndexOf("/"))]); // sips, with no folder there, writes the picture as a file named Downloads and says it worked
-    const b64 = async (path) => (await run("base64", ["-i", path])).replace(/\s+/g, "");
+    const cleanHome = String(home() ?? "").replace(/[\\/]+$/, "");
+    let out = to ?? (copy ? `${dir}/${name}.png` : `${cleanHome}/Downloads/${name}.${kind}`);
+    for (let i = 2; !copy && !to && await exists(out); i++) out = `${cleanHome}/Downloads/${name}-${i}.${kind}`;
+    if (!copy) await mkdir(parentDir(out)); // sips, with no folder there, writes the picture as a file named Downloads and says it worked
     const font = items.some((it) => it.texts.some((t) => t.font === "Excalifont")) ? await b64(`${appHome()}/mods/excalidraw/fonts/Excalifont-Regular.ttf`) : null;
     const grain = grainOpacity > 0 ? { opacity: grainOpacity, data: await b64(`${appHome()}/mods/agent-graph/grain.png`) } : null;
     const look = { background, font, grain, ground };
     if (kind === "svg") {
       await writeTextFile(`${dir}/${name}.svg`, toSvg(items, look).svg, null);
-      await run("cp", [`${dir}/${name}.svg`, out]);
+      await copyFile(`${dir}/${name}.svg`, out);
       return out;
     }
     const { svg, width, height, side } = toSvg(items, { ...look, square: true });
@@ -165,6 +209,6 @@ export async function saveExport(kind, items, { name, background, ground = [], g
     await run("osascript", ["-e", "on run argv", "-e", "set the clipboard to (read (POSIX file (item 1 of argv)) as «class PNGf»)", "-e", "end run", out]);
     return "clipboard";
   } finally {
-    await exec("rm", ["-rf", dir]).catch(() => {});
+    await rmDir(dir);
   }
 }

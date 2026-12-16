@@ -33,17 +33,18 @@ import { Buffer } from "buffer";
 import * as fs2 from "fs/promises";
 // herdr-mods: our theme and agent handoff (SOURCE.md)
 import { setDark, ink, isDark, canvasColor, uiColors, withInk } from "./theme.js";
-import { DIR as HANDOFF_DIR, OPEN as HANDOFF_OPEN, WANT as HANDOFF_WANT, wanted, requestedFile, openRecord, previewName, stalePreviews } from "./handoff.js";
+import { DIR as HANDOFF_DIR, OPEN as HANDOFF_OPEN, WANT as HANDOFF_WANT, wanted, requestedFile, openRecord, previewName, stalePreviews, isAbsolutePath, samePath as handoffSamePath } from "./handoff.js";
 import { layout as herdrLayout, checking as herdrChecking } from "herdr";
 import { openWindow, panelShown } from "./open.js";
 import { exec as herdrExec } from "herdr"; // herdr-mods: export.js's IO
-import { atVersion } from "./drawing-files.js"; // herdr-mods: a picture only for the version asked
+import { atVersion, listNames } from "./drawing-files.js"; // herdr-mods: a picture only for the version asked
+import { isWsl, isNativeWindows } from "./exec-path.js";
 import { saveExport, boxOf, groundPaths, pickScope, pngSize } from "./export.js"; // herdr-mods: SVG and PNG export
 import { menuModel, exportMenu, isExportKey } from "./export-menu.js"; // herdr-mods: the Export menu
 import { pathScale, pointerScale } from "./coords.js"; // herdr-mods: shapes in logical px, as Herdr zooms them
 import { holder } from "./keyboard.js";
 import { LibraryView } from "./library-view.js";
-import { readDrawingText, writeText, markSeen } from "./store.js"; // herdr-mods: drawings up to 8 MB both ways, and a reason when one won't open
+import { readDrawingText, writeText, markSeen, listFolderDrawings, fileExists, moveFile, toHerdrFilePath } from "./store.js"; // herdr-mods: drawings up to 8 MB both ways, and a reason when one won't open
 import { backdrop as groundLayers, dotsAlpha, grainOpacity } from "./backdrop.js";
 import { cardsOf, alphaHex } from "./ground.js";
 import { copyText, pasted } from "./clipboard.js";
@@ -4582,26 +4583,29 @@ const fileExporter = {
   },
   async save(path, kind, { look = "canvas", copy = false } = {}) {
     const { els, map } = await this.read(path), plan = exportPlan(els, map, look, theme());
-    const name = path.split("/").pop().replace(/\.excalidraw$/, "");
-    return saveExport(kind, plan.items, { ...plan.look, name }, { exec: herdrExec, appHome, home: home2, writeTextFile: writeText }, { copy });
+    const name = basename(path).replace(/\.excalidraw$/, "");
+    return saveExport(kind, plan.items, { ...plan.look, name }, { exec: herdrExec, appHome, home: home2, writeTextFile: writeText, platform: herdrWindow()?.platform, wsl: isWsl() }, { copy });
   },
   // The drawings window's real preview: the drawing as the canvas shows it (its background and ink, no dots or grain),
   // a PNG at most 640 px, made once per version (sum) and theme in .previews; older ones for this drawing go.
   // -> { file (under data/excalidraw), width, height } | null when nothing is drawn.
   async preview(path, sum) {
+    const plat = herdrWindow()?.platform;
+    if (plat && plat !== "macos") return null;
     const { els, map } = await this.read(path), plan = exportPlan(els, map, "canvas", theme());
     if (!plan.items.length) return null;
-    const base = path.split("/").pop().replace(/\.excalidraw$/, ""), folder = path.slice(0, path.lastIndexOf("/"));
+    const base = basename(path).replace(/\.excalidraw$/, ""), folder = dirname(path);
     const name = previewName(base, sum, plan.look.background), file = `.previews/${name}`;
     const { width, height } = boxOf(plan.items), px = pngSize(width, height, 640);
-    if ((await herdrExec("test", ["-e", `${folder}/${file}`])).code !== 0) {
-      if (!(await atVersion(herdrExec, path, sum))) return null; // changed since its scan: the next scan draws the new version
-      const ls = await herdrExec("ls", ["-1", `${folder}/.previews`]); // this drawing's older pictures go, never untitled-2's
-      const old = ls.code === 0 ? stalePreviews(ls.stdout.split("\n"), base, name) : [];
-      if (old.length) await herdrExec("rm", ["-f", "--", ...old.map((n) => `${folder}/.previews/${n}`)]);
+    if (!(await fileExists(`${folder}/${file}`))) {
+      const hostOpts = { wsl: isWsl(), platform: plat };
+      if (!(await atVersion(herdrExec, path, sum, hostOpts))) return null; // changed since its scan: the next scan draws the new version
+      const names = (await listNames(herdrExec, `${folder}/.previews`, hostOpts)) ?? []; // this drawing's older pictures go, never untitled-2's
+      const old = stalePreviews(names, base, name);
+      for (const n of old) await fs2.unlink(`${folder}/.previews/${n}`).catch(() => {});
       const part = `${folder}/${file}.part`; // herdr-mods: written beside, then moved in whole, so ⌘E never reads half a picture
-      await saveExport("png", plan.items, { name: base, background: plan.look.background }, { exec: herdrExec, appHome, home: home2, writeTextFile: writeText }, { to: part, maxPx: 640 });
-      await herdrExec("mv", ["-f", "--", part, `${folder}/${file}`]);
+      await saveExport("png", plan.items, { name: base, background: plan.look.background }, { exec: herdrExec, appHome, home: home2, writeTextFile: writeText, platform: plat, wsl: isWsl() }, { to: part, maxPx: 640 });
+      await moveFile(part, `${folder}/${file}`);
     }
     return { file, width: px.width, height: px.height };
   },
@@ -4764,10 +4768,13 @@ var EXT = ".excalidraw";
 var MAX_FILES = 300;
 var ROW = 32;
 var LIST_MAX = 320;
-var tildify = (p2) => p2 === home() ? "~" : p2.startsWith(`${home()}/`) ? `~${p2.slice(home().length)}` : p2;
+var tildify = (p2) => {
+  const h = home().replace(/[\\/]+$/, "");
+  return handoffSamePath(p2, h) ? "~" : p2.startsWith(`${h}/`) || p2.startsWith(`${h}\\`) ? `~${p2.slice(h.length)}` : p2;
+};
 var Picker = class {
   constructor(folder) {
-    this.folder = folder;
+    this.folder = toHerdrFilePath(folder);
     this.files = [];
     this.error = null;
     this.index = 0;
@@ -4775,8 +4782,7 @@ var Picker = class {
   }
   async refresh() {
     try {
-      const entries = await fs.readdir(this.folder, { withFileTypes: true });
-      this.files = entries.filter((e4) => !e4.isDirectory() && e4.name.toLowerCase().endsWith(EXT) && !e4.name.startsWith(".")).map((e4) => e4.name).sort((a, b) => a.localeCompare(b)).slice(0, MAX_FILES);
+      this.files = await listFolderDrawings(this.folder, MAX_FILES);
       this.error = null;
     } catch (e4) {
       this.files = [];
@@ -4786,7 +4792,8 @@ var Picker = class {
     this.loaded = true;
   }
   path(name) {
-    return `${this.folder}/${name}`;
+    const sep = isNativeWindows() ? "\\" : "/";
+    return `${this.folder.replace(/[\\/]+$/, "")}${sep}${name}`;
   }
   /** What ↑↓ Enter move over: the files, then the two actions. */
   items() {
@@ -4795,7 +4802,7 @@ var Picker = class {
   async chooseFolder() {
     const folder = await pickFolder({ prompt: "Folder with drawings" });
     if (!folder) return false;
-    this.folder = folder;
+    this.folder = toHerdrFilePath(folder);
     this.index = 0;
     await this.refresh();
     return true;
@@ -4804,8 +4811,8 @@ var Picker = class {
   async newDrawing() {
     for (let n = 1; n < 1e3; n++) {
       const path = this.path(n === 1 ? `drawing${EXT}` : `drawing-${n}${EXT}`);
-      if (await fs.exists(path)) continue;
-      await writeTextFile(path, serializeDocument(emptyDocument()), null);
+      if (await fileExists(path)) continue;
+      await writeTextFile(toHerdrFilePath(path), serializeDocument(emptyDocument()), null);
       return path;
     }
     throw new Error("no free drawing-N.excalidraw name");
@@ -4912,14 +4919,21 @@ var SELECTION = "#6965db";
 var UI = { surface: "#ffffff", border: "#e9ecef", swatchBorder: "#ced4da", foreground: "#1e1e1e", muted: "#868e96", selected: "#e0dfff", hover: "#f1f0ff" };
 var MIN_ZOOM = 0.1;
 var MAX_ZOOM = 30;
-var dirname = (p2) => p2.slice(0, p2.lastIndexOf("/")) || "/";
-var basename = (p2) => p2.slice(p2.lastIndexOf("/") + 1);
-var samePath = (a, b) => a === b || a === `/private${b}` || `/private${a}` === b;
+var dirname = (p2) => {
+  const i = Math.max(p2.lastIndexOf("/"), p2.lastIndexOf("\\"));
+  if (i < 0) return "/";
+  if (i === 2 && /^[A-Za-z]:/.test(p2)) return p2.slice(0, 3);
+  return p2.slice(0, i) || "/";
+};
+var basename = (p2) => p2.slice(Math.max(p2.lastIndexOf("/"), p2.lastIndexOf("\\")) + 1);
+var samePath = handoffSamePath;
 function resolveFile(file) {
   if (typeof file !== "string" || !file.trim()) return null;
   const f2 = file.trim();
-  if (f2 === "~" || f2.startsWith("~/")) return home2() + f2.slice(1);
-  return f2.startsWith("/") ? f2 : null;
+  if (f2 === "~" || f2.startsWith("~/") || f2.startsWith("~\\")) {
+    return toHerdrFilePath(home2().replace(/[\\/]+$/, "") + f2.slice(1));
+  }
+  return isAbsolutePath(f2) ? toHerdrFilePath(f2) : null;
 }
 var rectPath = (x1, y1, x2, y22, width, dash) => {
   let b = width ? PathBuilder2.stroke(width) : PathBuilder2.fill();
@@ -4991,6 +5005,8 @@ var Excalidraw = class extends View {
       await fs2.mkdir(dir, { recursive: true }).catch(() => {});
       for (let first = true; ; first = false) {
         let want = requestedFile((await readTextFile(HANDOFF_OPEN(appHome())).catch(() => null)) ?? "", this.file, home2());
+        if (want) want = toHerdrFilePath(want);
+        if (want && this.file && samePath(want, this.file)) want = null;
         if (want && (await readDrawingText(want).catch(() => "")) == null) want = null; // gone (trashed): no request; too big: load() says so
         if (want && !this.closed) { if (this.dirty && this.status === "ready") await this.save(cx2); this.openFile(want, cx2); this.fitNext = true; }
         else if (first && !this.file) { const last = resolveFile(localStorage.getItem("file")); if (last && (await readDrawingText(last).catch(() => "")) != null) this.openFile(last, cx2); else this.showPicker(cx2); }
@@ -5007,6 +5023,7 @@ var Excalidraw = class extends View {
   }
   // ---- choosing a drawing ------------------------------------------------------------
   openFile(file, cx) {
+    file = toHerdrFilePath(file);
     this.file = file;
     if (this.panelCopy) (async () => { // herdr-mods: what the panel shows, for agents (handoff.js)
       const path = HANDOFF_OPEN(appHome()), was = await readTextFile(path).catch(() => null), rec = openRecord(file);
@@ -5131,7 +5148,7 @@ var Excalidraw = class extends View {
     try {
       text = await readDrawingText(this.file); // herdr-mods: readTextFile stops at 1 MiB and reads a bigger file as empty
     } catch (e4) {
-      return this.fail(cx, `can't open ${this.file.split("/").pop()}: ${e4?.message ?? e4}`);
+      return this.fail(cx, `can't open ${basename(this.file)}: ${e4?.message ?? e4}`);
     }
     if (text == null) {
       this.doc = emptyDocument();
@@ -5168,7 +5185,8 @@ var Excalidraw = class extends View {
   // drawn as the drawings window draws it; preview() draws only while the file is still the version ⌘E showed.
   // One run at a time, each ask in turn until none is left (one written mid-draw is read after it).
   async drawWanted(dir) {
-    if (this.wantRun) return;
+    const plat = herdrWindow()?.platform;
+    if ((plat && plat !== "macos") || this.wantRun) return;
     this.wantRun = true;
     try {
       for (;;) {
@@ -5295,7 +5313,7 @@ var Excalidraw = class extends View {
     const fail = (e4) => { this.exportDone = { text: String(e4?.message ?? e4), error: true }; notify({ title: `Couldn't ${copy ? "copy" : "export"} ${kind.toUpperCase()}`, body: String(e4?.message ?? e4), level: "warning" }); };
     let items, look;
     try { // canvas: its background, Emergence's Background at its strength and Grain, over the drawing's box at 100%
-      const base = this.file.split("/").pop().replace(/\.excalidraw$/, "");
+      const base = basename(this.file).replace(/\.excalidraw$/, "");
       const ids = scope === "selection" && this.selected.size ? this.withBoundText(this.selected) : null;
       const els = pickScope(this.elements(), ids), name = ids ? `${base}-selection` : base;
       const plan = exportPlan(els, this.map(), style, theme());
@@ -5307,8 +5325,8 @@ var Excalidraw = class extends View {
     cx.notify();
     cx.spawn(async (cx2) => {
       try {
-        const out = await saveExport(kind, items, look, { exec: herdrExec, appHome, home: home2, writeTextFile: writeText }, { copy }); // an SVG past 1 MiB too
-        this.exportDone = { text: copy ? "Copied the PNG" : `Saved ${out.split("/").pop()} to Downloads` };
+        const out = await saveExport(kind, items, look, { exec: herdrExec, appHome, home: home2, writeTextFile: writeText, platform: herdrWindow()?.platform, wsl: isWsl() }, { copy }); // an SVG past 1 MiB too
+        this.exportDone = { text: copy ? "Copied the PNG" : `Saved ${basename(out)} to Downloads` };
         notify({ title: this.exportDone.text, level: "info" });
       } catch (e4) {
         fail(e4);

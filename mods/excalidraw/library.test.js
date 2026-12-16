@@ -153,9 +153,17 @@ test("search orders by the file's date, falling back to updated", () => {
 test("seenTarget: only drawings directly in the drawings folder", () => {
   expect(seenTarget("/h/data/excalidraw/a.excalidraw", "/h/data/excalidraw")).toBe("a.excalidraw");
   expect(seenTarget("/private/h/data/excalidraw/a.excalidraw", "/h/data/excalidraw")).toBe("a.excalidraw");
+  expect(seenTarget("C:\\Users\\Me\\.config\\herdr-app\\data\\excalidraw\\a.excalidraw", "C:\\Users\\Me\\.config\\herdr-app\\data\\excalidraw")).toBe("a.excalidraw");
+  expect(seenTarget("/mnt/c/Users/Me/.config/herdr-app/data/excalidraw/a.excalidraw", "C:\\Users\\Me\\.config\\herdr-app\\data\\excalidraw")).toBe("a.excalidraw");
   expect(seenTarget("/h/data/excalidraw/.trash/a.excalidraw", "/h/data/excalidraw")).toBe(null);
   expect(seenTarget("/Users/me/code/shop/a.excalidraw", "/h/data/excalidraw")).toBe(null);
   expect(seenTarget("/h/data/excalidraw/notes.json", "/h/data/excalidraw")).toBe(null);
+});
+
+test("repoName and declaredRepos handle Windows backslashes", () => {
+  expect(repoName("D:\\user\\project\\emergence\\.git")).toBe("emergence");
+  expect(repoName("D:\\user\\project\\emergence\\")).toBe("emergence");
+  expect(declaredRepos({ herdr_repos: "~/code/a, ~\\code\\b" }, "C:\\Users\\Me\\")).toEqual(["C:\\Users\\Me/code/a", "C:\\Users\\Me\\code\\b"]);
 });
 
 test("mergeScanned: a seen mark written while the scan ran survives it", () => {

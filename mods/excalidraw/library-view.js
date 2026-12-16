@@ -13,6 +13,8 @@ import { search, repoName, freeName, ago, knownRepos, toggleRepo, trashRows, whe
 import { listRows, drawingRows, tabCounts, step, openName, chosen, nextAfter, rowKey, rowSize, rowIndex } from "./library-list.js";
 import { drawingPane, trashPane } from "./library-pane.js";
 import { isExportKey } from "./export-menu.js";
+import { listNames } from "./drawing-files.js";
+import { isWsl } from "./exec-path.js";
 import { dir, scan, readIndex, setEntry, trash, restore, deleteForever, duplicate, create, repoOf } from "./store.js";
 import { showInPanel, openWindow } from "./open.js";
 
@@ -90,7 +92,8 @@ export class LibraryView {
   // The pane's real preview of this drawing: made in the background the first time it's shown (about a second, through
   // Quick Look); until then, or if it fails, the pane shows the stored sketch.
   realPreview(r, cx) {
-    if (!this.exporter?.preview || !r.sum || r.deleted) return null;
+    const plat = window()?.platform;
+    if ((plat && plat !== "macos") || !this.exporter?.preview || !r.sum || r.deleted) return null;
     const key = `${r.name}|${r.sum}`, got = this.real.get(key);
     if (got !== undefined) return typeof got === "object" ? got : null;
     this.real.set(key, "pending");
@@ -104,13 +107,14 @@ export class LibraryView {
   // After a scan: the real picture of each drawing that has none for its version (needPicture), one at a time, so ⌘E's
   // preview shows every drawing, not only the ones selected here. One run at a time; it stops with the window (cx).
   async drawPictures(cx) {
-    if (!this.exporter?.preview) return;
+    const plat = window()?.platform;
+    if ((plat && plat !== "macos") || !this.exporter?.preview) return;
     if (this.drawing) { this.again = true; return; } // a scan mid-run: one more run after this one, from its versions
     this.drawing = true;
     this.again = false;
     try {
-      const ls = await exec("ls", ["-1", `${dir()}/.previews`]).catch(() => null);
-      for (const r of needPicture(this.entries, ls?.code === 0 ? ls.stdout.split("\n") : [], PICTURES_AT_MOST)) {
+      const names = (await listNames(exec, `${dir()}/.previews`, { wsl: isWsl(), platform: plat })) ?? [];
+      for (const r of needPicture(this.entries, names, PICTURES_AT_MOST)) {
         const key = `${r.name}|${r.sum}`;
         if (this.real.has(key)) continue; // selected meanwhile: realPreview has it
         this.real.set(key, "pending");
@@ -142,7 +146,7 @@ export class LibraryView {
     cx.spawn(async (cx) => {
       try {
         const out = await this.exporter.save(`${dir()}/${row.name}`, kind, { look: this.exportLook, copy });
-        this.exportDone = { name: row.name, text: copy ? "Copied the PNG" : `Saved ${out.split("/").pop()} to Downloads` };
+        this.exportDone = { name: row.name, text: copy ? "Copied the PNG" : `Saved ${out.split(/[\\/]/).pop()} to Downloads` };
         notify({ title: this.exportDone.text, level: "info" });
       } catch (e) {
         this.exportDone = { name: row.name, text: String(e?.message ?? e), error: true };

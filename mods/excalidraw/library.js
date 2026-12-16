@@ -16,10 +16,10 @@ export function repoKey(remote, commonDir) {
   if (r) return r.replace(/^[a-z+]+:\/\//i, "").replace(/^[^@/]+@/, "").replace(/^([^/:]+):(?!\d)/, "$1/").replace(/\.git\/?$/, "").replace(/\/+$/, "");
   return commonDir ?? null;
 }
-export const repoName = (key) => String(key ?? "").replace(/\/\.git\/?$/, "").replace(/\/+$/, "").split("/").pop() || "repo";
+export const repoName = (key) => String(key ?? "").replace(/[\\/]\.git[\\/]?$/, "").replace(/[\\/]+$/, "").split(/[\\/]/).pop() || "repo";
 
 export const declaredRepos = (graph, home) => String(graph?.herdr_repos ?? "").split(",").map((s) => s.trim()).filter(Boolean)
-  .map((p) => (p.startsWith("~/") ? home + p.slice(1) : p));
+  .map((p) => (p.startsWith("~/") || p.startsWith("~\\") ? String(home ?? "").replace(/[\\/]+$/, "") + p.slice(1) : p));
 
 // What the mod saw of a file now -> its new index entry. `sum` is the file's fingerprint (size:mtime), `modified` the
 // file's own change time in ms (`updated` is when the mod noticed). `named` marks a title the person set in the library,
@@ -44,9 +44,12 @@ export function observe(prev, { sum, title, nodes, repos = [], tags = [], now, m
 export const unseen = (e) => typeof e.sum === "string" && e.seenSum !== undefined && e.sum !== e.seenSum;
 // A drawing path -> its name in the drawings folder `dir` (seen marks are kept only there); null for anything else.
 export function seenTarget(path, dir) {
-  const strip = (p) => String(p ?? "").replace(/^\/private(?=\/)/, "");
-  const p = strip(path), d = strip(dir).replace(/\/+$/, "");
-  if (!p.startsWith(`${d}/`)) return null;
+  const norm = (p) => String(p ?? "").replace(/\\/g, "/").replace(/^\/private(?=\/)/, "").replace(/^([A-Za-z]):\//, (_, d) => `/mnt/${d.toLowerCase()}/`).replace(/\/+$/, "");
+  const raw = String(path ?? "");
+  const p = norm(raw), d = norm(dir);
+  const bothWin = /^[A-Za-z]:[\\/]/.test(raw) && /^[A-Za-z]:[\\/]/.test(String(dir ?? ""));
+  const matched = bothWin ? p.toLowerCase().startsWith(`${d.toLowerCase()}/`) : p.startsWith(`${d}/`);
+  if (!matched) return null;
   const name = p.slice(d.length + 1);
   return !name.includes("/") && name.endsWith(".excalidraw") && name.length > ".excalidraw".length ? name : null;
 }

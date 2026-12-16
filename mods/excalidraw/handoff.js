@@ -5,15 +5,42 @@
 
 export const DIR = (appHome) => `${appHome}/data/excalidraw`;
 export const OPEN = (appHome) => `${DIR(appHome)}/open.json`;
-const same = (a, b) => a === b || a === `/private${b}` || `/private${a}` === b;
+
+export const isAbsolutePath = (p) => typeof p === "string" && (p.startsWith("/") || /^[A-Za-z]:[\\/]/.test(p) || /^\\\\[^\\]+\\[^\\]+/.test(p));
+
+const isWinDrive = (p) => /^[A-Za-z]:[\\/]/.test(p);
+
+function normalizeForSame(p) {
+  let s = String(p ?? "").trim();
+  const unc = /^\\\\wsl(?:\.localhost|\$)\\[^\\]+(\\.*)?$/i.exec(s);
+  if (unc) s = unc[1] || "/";
+  s = s.replace(/\\/g, "/");
+  s = s.replace(/^\/private(?=\/)/, "");
+  s = s.replace(/^([A-Za-z]):\//, (_, d) => `/mnt/${d.toLowerCase()}/`);
+  if (s.length > 1) s = s.replace(/\/+$/, "");
+  return s;
+}
+
+export function samePath(a, b) {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const na = normalizeForSame(a), nb = normalizeForSame(b);
+  if (isWinDrive(a) && isWinDrive(b)) return na.toLowerCase() === nb.toLowerCase();
+  return na === nb;
+}
 
 // open.json's text -> the drawing it asks for, when that's a usable path other than the one open; else null.
 export function requestedFile(text, current, home) {
   let file;
   try { file = JSON.parse(text)?.file; } catch { return null; }
   if (typeof file !== "string" || !file.trim()) return null;
-  const path = file === "~" || file.startsWith("~/") ? home + file.slice(1) : file;
-  if (!path.startsWith("/") || (current && same(path, current))) return null;
+  const trimmed = file.trim();
+  let path = trimmed;
+  if (trimmed === "~" || trimmed.startsWith("~/") || trimmed.startsWith("~\\")) {
+    const cleanHome = String(home ?? "").replace(/[\\/]+$/, "");
+    path = cleanHome + trimmed.slice(1);
+  }
+  if (!isAbsolutePath(path) || (current && samePath(path, current))) return null;
   return path;
 }
 export const openRecord = (file) => JSON.stringify({ file }, null, 1) + "\n";

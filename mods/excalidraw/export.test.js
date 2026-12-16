@@ -145,3 +145,32 @@ test("saveExport to: the PNG goes to that path at that cap, not to Downloads", a
   expect(sips.slice(-2)).toEqual(["--out", out]);
   expect(calls.some((c) => c.join(" ").includes("/home/Downloads"))).toBe(false);
 });
+
+test("saveExport svg on Windows+WSL: converts paths to /mnt and uses GNU base64 without -i", async () => {
+  const calls = [];
+  const exec = async (cmd, args) => {
+    calls.push([cmd, ...args]);
+    if (cmd === "test") return { code: 1, stdout: "", stderr: "" };
+    if (cmd === "base64") return { code: 0, stdout: "QUJD\n", stderr: "" };
+    return { code: 0, stdout: "", stderr: "" };
+  };
+  const herdr = { exec, appHome: () => "C:\\Users\\Me\\.config\\herdr-app", home: () => "C:\\Users\\Me", writeTextFile: async () => {}, platform: "windows", wsl: "Ubuntu" };
+  const out = await saveExport("svg", [label], { name: "d", background: "#ffffff" }, herdr);
+  expect(out).toBe("C:\\Users\\Me/Downloads/d.svg");
+  expect(calls.find((c) => c[0] === "base64")).toEqual(["base64", "/mnt/c/Users/Me/.config/herdr-app/mods/excalidraw/fonts/Excalifont-Regular.ttf"]);
+  expect(calls.find((c) => c[0] === "cp")[2]).toBe("/mnt/c/Users/Me/Downloads/d.svg");
+});
+
+test("saveExport svg on Native Windows: uses PowerShell and rejects PNG export cleanly", async () => {
+  const calls = [];
+  const exec = async (cmd, args) => {
+    calls.push([cmd, ...args]);
+    if (cmd === "powershell" && args[2].includes("Test-Path")) return { code: 1, stdout: "", stderr: "" };
+    return { code: 0, stdout: "", stderr: "" };
+  };
+  const herdr = { exec, appHome: () => "C:\\Users\\Me\\.config\\herdr-app", home: () => "C:\\Users\\Me", writeTextFile: async () => {}, platform: "windows", wsl: false };
+  const out = await saveExport("svg", ITEM, { name: "d", background: "#ffffff" }, herdr);
+  expect(out).toBe("C:\\Users\\Me/Downloads/d.svg");
+  expect(calls.every((c) => c[0] === "powershell")).toBe(true);
+  await expect(saveExport("png", ITEM, { name: "d", background: "#ffffff" }, herdr)).rejects.toThrow("PNG export is only supported on macOS");
+});

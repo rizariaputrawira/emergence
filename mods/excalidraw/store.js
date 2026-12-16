@@ -3,18 +3,95 @@
 // small SVG per drawing, renamed whenever it changes so an image is never stale) and .trash/ (deleted drawings, kept
 // library.js TRASH_DAYS). The panel and the library window both write the index, so every write is compare-and-swap.
 
-import { exec, appHome, home, readTextFile, writeTextFile } from "herdr";
+import { exec, appHome, home, readTextFile, writeTextFile, window as herdrWindow, settings } from "herdr";
 import { observe, declaredRepos, repoKey, expired, freeName, seenTarget, mergeScanned, needsRead, fitWords } from "./library.js";
-import { titleOf, wordsIn, shapesIn, eachAtMost, LIST, listed, WORDS_V } from "./drawing-files.js";
+import { titleOf, wordsIn, shapesIn, eachAtMost, WORDS_V, listDrawings, statSum } from "./drawing-files.js";
+import { isWsl, isNativeWindows, toExecPath } from "./exec-path.js";
+import { samePath } from "./handoff.js";
 import { previewSvg } from "./preview.js";
 import * as fs from "fs/promises";
+
+const hostOpts = () => ({ wsl: isWsl(), platform: herdrWindow()?.platform });
+const psQuote = (s) => String(s ?? "").replace(/['‘’‚‛]/g, "$&$&");
+
+const normPrefix = (p) => String(p ?? "")
+  .replace(/^\\\\wsl(?:\.localhost|\$)\\[^\\]+(\\.*)?$/i, (_, rest) => rest || "/")
+  .replace(/\\/g, "/")
+  .replace(/^([A-Za-z]):\//, (_, d) => `/mnt/${d.toLowerCase()}/`)
+  .replace(/\/+$/, "");
+
+export function isUnderAppHome(path) {
+  const base = appHome();
+  if (!base || !path) return false;
+  if (samePath(path, base)) return true;
+  const nb = normPrefix(base), np = normPrefix(path);
+  return np.toLowerCase().startsWith(`${nb.toLowerCase()}/`) && (
+    np.startsWith(`${nb}/`) || /^[A-Za-z]:[\\/]/.test(base)
+  );
+}
+
+export function toHerdrFilePath(path) {
+  if (typeof path !== "string" || !path) return path;
+  const base = appHome();
+  if (base && isUnderAppHome(path)) {
+    const cleanBase = base.replace(/[\\/]+$/, "");
+    if (samePath(path, cleanBase)) return cleanBase;
+    const rel = normPrefix(path).slice(normPrefix(cleanBase).length + 1);
+    return isNativeWindows() ? `${cleanBase}\\${rel.replace(/\//g, "\\")}` : `${cleanBase}/${rel}`;
+  }
+  if (isWsl() || isNativeWindows()) return toExecPath(path);
+  return path;
+}
+
+export async function fileExists(path) {
+  const ep = toExecPath(path);
+  if (isNativeWindows()) {
+    const r = await exec("powershell", ["-NoProfile", "-Command", `& { param($p) if (Test-Path -LiteralPath $p) { exit 0 } else { exit 1 } } '${psQuote(ep)}'`]).catch(() => null);
+    return r?.code === 0;
+  }
+  const r = await exec("test", ["-e", ep]).catch(() => null);
+  return r?.code === 0;
+}
+
+export async function moveFile(src, dst) {
+  const es = toExecPath(src), ed = toExecPath(dst);
+  if (isNativeWindows()) {
+    return exec("powershell", ["-NoProfile", "-Command", `& { param($s,$d) Move-Item -LiteralPath $s -Destination $d -Force } '${psQuote(es)}' '${psQuote(ed)}'`]);
+  }
+  return exec("mv", ["-f", "--", es, ed]);
+}
+
+export async function listFolderDrawings(folder, max = 300) {
+  const ep = toExecPath(folder);
+  let r;
+  if (isNativeWindows()) {
+    const script = `[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); & { param($d) if (-not (Test-Path -LiteralPath $d -PathType Container)) { throw 'Folder not found' }; Get-ChildItem -LiteralPath $d -File -ErrorAction Stop | ForEach-Object { $_.Name } } '${psQuote(ep)}'`;
+    r = await exec("powershell", ["-NoProfile", "-Command", script]);
+  } else {
+    r = await exec("sh", ["-c", 'cd "$1" || exit 1; for f in *; do [ -f "$f" ] && printf "%s\\n" "$f"; done; exit 0', "sh", ep]);
+  }
+  if (r.code !== 0) throw new Error((r.stderr || "can't list this folder").trim());
+  return String(r.stdout ?? "")
+    .replace(/\r\n/g, "\n")
+    .split("\n")
+    .filter((name) => name && !name.startsWith(".") && name.toLowerCase().endsWith(EXT))
+    .sort((a, b) => a.localeCompare(b))
+    .slice(0, max);
+}
 
 // herdr-mods: a drawing's text, up to 8 MB (exec's output is capped at 8 MiB) where readTextFile stops at 1 MiB, so a
 // drawing with pasted images (stored in the file) still opens. null when the file isn't there; past 8 MB it throws
 // saying so, never an empty read that looks like a missing or empty drawing.
 const DRAWING_MAX = 8_000_000;
 export async function readDrawingText(path) {
-  const r = await exec("sh", ["-c", 'test -e "$1" || exit 3; n=$(wc -c < "$1") || exit 5; [ "$n" -le "$2" ] || { echo "$n" >&2; exit 4; }; cat "$1"', "sh", path, String(DRAWING_MAX)]);
+  const ep = toExecPath(path);
+  let r;
+  if (isNativeWindows()) {
+    const script = `[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); & { param($p,[int]$max) if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { exit 3 }; $len = (Get-Item -LiteralPath $p -Force).Length; if ($len -gt $max) { [Console]::Error.WriteLine($len); exit 4 }; [Console]::Out.Write([System.IO.File]::ReadAllText($p, [System.Text.UTF8Encoding]::new($false))) } '${psQuote(ep)}' ${DRAWING_MAX}`;
+    r = await exec("powershell", ["-NoProfile", "-Command", script]);
+  } else {
+    r = await exec("sh", ["-c", 'test -e "$1" || exit 3; n=$(wc -c < "$1") || exit 5; [ "$n" -le "$2" ] || { echo "$n" >&2; exit 4; }; cat "$1"', "sh", ep, String(DRAWING_MAX)]);
+  }
   if (r.code === 3) return null;
   if (r.code === 4) throw new Error(`it's ${(parseInt(r.stderr, 10) / 1e6).toFixed(1)} MB, and drawings up to 8 MB open`); // 5: wc couldn't read it: its error below
   if (r.code !== 0) throw new Error((r.stderr || "can't read it").trim());
@@ -27,14 +104,15 @@ export async function readDrawingText(path) {
 // written beside and moved over, so a half-written drawing never replaces a whole one. Elsewhere: writeTextFile's limit.
 const SMALL = 900_000; // characters: drawings are ASCII JSON (pasted images are base64), so well under 1 MiB in bytes
 export async function writeText(path, text, expected) {
-  if (text.length < SMALL && (expected ?? "").length < SMALL) return writeTextFile(path, text, expected);
-  if (!path.startsWith(`${appHome()}/`)) throw new Error("Text file exceeds 1 MiB, and only files in Herdr's own folder save past that");
-  const now = await readDrawingText(path);
+  const hp = toHerdrFilePath(path);
+  if (text.length < SMALL && (expected ?? "").length < SMALL) return writeTextFile(hp, text, expected);
+  if (!isUnderAppHome(hp)) throw new Error("Text file exceeds 1 MiB, and only files in Herdr's own folder save past that");
+  const now = await readDrawingText(hp);
   if ((expected == null && now != null) || (expected != null && now !== expected)) throw new Error("The file changed outside Herdr. Reload before saving.");
-  const tmp = `${path}.${Date.now()}.saving`;
+  const tmp = `${hp}.${Date.now()}.saving`;
   await fs.writeFile(tmp, text);
-  const r = await exec("mv", ["-f", tmp, path]);
-  if (r.code !== 0) { await exec("rm", ["-f", tmp]); throw new Error((r.stderr || "couldn't save it").trim()); }
+  const r = await moveFile(tmp, hp);
+  if (r.code !== 0) { await fs.unlink(tmp).catch(() => {}); throw new Error((r.stderr || "couldn't save it").trim()); }
 }
 
 export const dir = () => `${appHome()}/data/excalidraw`;
@@ -64,8 +142,18 @@ const repos = new Map();
 export function repoOf(folder) {
   if (!folder) return Promise.resolve(null);
   if (!repos.has(folder)) repos.set(folder, (async () => {
-    const r = await exec("sh", ["-c", 'cd "$1" 2>/dev/null && git rev-parse --path-format=absolute --git-common-dir --show-toplevel --abbrev-ref HEAD 2>/dev/null && git remote get-url origin 2>/dev/null', "sh", folder]);
-    const [common, top, branch, remote] = r.stdout.split("\n");
+    const ep = toExecPath(folder);
+    let common, top, branch, remote;
+    if (isNativeWindows()) {
+      const r1 = await exec("git", ["-C", ep, "rev-parse", "--path-format=absolute", "--git-common-dir", "--show-toplevel", "--abbrev-ref", "HEAD"]).catch(() => null);
+      if (r1?.code !== 0) return null;
+      [common, top, branch] = r1.stdout.replace(/\r\n/g, "\n").split("\n");
+      const r2 = await exec("git", ["-C", ep, "remote", "get-url", "origin"]).catch(() => null);
+      remote = r2?.code === 0 ? r2.stdout.replace(/\r\n/g, "\n").trim() : "";
+    } else {
+      const r = await exec("sh", ["-c", 'cd "$1" 2>/dev/null && git rev-parse --path-format=absolute --git-common-dir --show-toplevel --abbrev-ref HEAD 2>/dev/null && git remote get-url origin 2>/dev/null', "sh", ep]);
+      [common, top, branch, remote] = r.stdout.replace(/\r\n/g, "\n").split("\n");
+    }
     if (!common) return null;
     return { key: repoKey(remote, common), path: top, remote: remote || null, branch: branch || null };
   })());
@@ -78,7 +166,7 @@ export function repoOf(folder) {
 // or not Excalidraw's JSON stays listed, marked broken. Gone files lose their entries; trash past its time is removed.
 const READS_AT_ONCE = 6;
 export async function scan(now = Date.now()) {
-  const files = listed((await exec("sh", ["-c", LIST, "sh", dir()])).stdout);
+  const files = (await listDrawings(exec, dir(), hostOpts())) ?? [];
   const { index } = await readIndex();
   const seen = {};
   await eachAtMost(files, READS_AT_ONCE, async ({ name, sum, modified }) => {
@@ -104,7 +192,7 @@ export async function scan(now = Date.now()) {
     return fitWords({ ...ix, files: out });
   });
   const gone = Object.entries(index.files).filter(([, e]) => e.deleted != null && expired(e, now)).map(([n]) => n);
-  if (gone.length) await exec("rm", ["-f", ...gone.map((n) => `${dir()}/.trash/${n}`)]);
+  for (const n of gone) await fs.unlink(`${dir()}/.trash/${n}`).catch(() => {});
   return next;
 }
 
@@ -113,43 +201,32 @@ export async function scan(now = Date.now()) {
 export async function markSeen(path) {
   const name = seenTarget(path, dir());
   if (!name) return;
-  const p = `${dir()}/${name}`;
-  let r = await exec("stat", ["-f", "%z:%m", "--", p]).catch(() => ({ code: 1, stdout: "" }));
-  let sum = r.code === 0 ? r.stdout.trim() : "";
-  if (!/^\d+:\d+$/.test(sum)) {
-    r = await exec("stat", ["-c", "%s:%Y", "--", p]).catch(() => ({ code: 1, stdout: "" }));
-    sum = r.code === 0 ? r.stdout.trim() : "";
-  }
-  if (!/^\d+:\d+$/.test(sum)) {
-    for (const py of ["python3", "python"]) {
-      r = await exec(py, ["-c", "import os,sys;s=os.stat(sys.argv[1]);print(f'{s.st_size}:{int(s.st_mtime)}')", p]).catch(() => null);
-      if (r?.code === 0) { sum = r.stdout.trim(); break; }
-    }
-  }
-  if (!/^\d+:\d+$/.test(sum)) return;
+  const sum = await statSum(exec, `${dir()}/${name}`, hostOpts());
+  if (!sum) return;
   await updateIndex((ix) => (ix.files[name]?.seenSum === sum ? ix : { ...ix, files: { ...ix.files, [name]: { ...ix.files[name], seenSum: sum } } }));
 }
 
 // The drawing's preview file, renamed with its fingerprint; the old one goes.
 async function preview(name, sum, elements, old) {
   const file = `.previews/${name.slice(0, -EXT.length)}-${sum.replace(":", "-")}.svg`;
-  await exec("mkdir", ["-p", `${dir()}/.previews`]);
+  await fs.mkdir(`${dir()}/.previews`, { recursive: true }).catch(() => {});
   try { await writeTextFile(`${dir()}/${file}`, previewSvg(elements), null); } catch { /* already there */ }
-  if (old && old !== file) await exec("rm", ["-f", `${dir()}/${old}`]);
+  if (old && old !== file) await fs.unlink(`${dir()}/${old}`).catch(() => {});
   return file;
 }
 
 // --- moving files (the file's path never changes on a rename: open.json and agents hold it) ---
 export async function trash(name) {
-  await exec("sh", ["-c", 'mkdir -p "$1/.trash" && mv "$1/$2" "$1/.trash/$2"', "sh", dir(), name]);
+  await fs.mkdir(`${dir()}/.trash`, { recursive: true }).catch(() => {});
+  await moveFile(`${dir()}/${name}`, `${dir()}/.trash/${name}`);
   await setEntry(name, { deleted: Date.now() });
 }
 // Back from the trash, under its name, or a free one if a drawing has taken it since. Returns the name it got.
 export async function restore(name) {
-  const taken = (await exec("ls", ["-1", dir()])).stdout.split("\n");
+  const taken = await fs.readdir(dir()).catch(() => []);
   const back = taken.includes(name) ? freeName(null, name.slice(0, -EXT.length), taken) : name;
-  const r = await exec("sh", ["-c", 'mv "$1/.trash/$2" "$1/$3"', "sh", dir(), name, back]);
-  if (r.code) throw new Error(r.stderr.trim() || "couldn't restore it");
+  const r = await moveFile(`${dir()}/.trash/${name}`, `${dir()}/${back}`);
+  if (r.code) throw new Error((r.stderr || "couldn't restore it").trim());
   await updateIndex((ix) => {
     const { [name]: was, ...files } = ix.files;
     return { ...ix, files: { ...files, [back]: { ...was, deleted: null, updated: Date.now() } } };
@@ -158,8 +235,9 @@ export async function restore(name) {
 }
 // Out of the trash for good: the file, its preview and its entry.
 export async function deleteForever(name) {
-  const { index } = await readIndex(), preview = index.files[name]?.preview;
-  await exec("rm", ["-f", `${dir()}/.trash/${name}`, ...(preview ? [`${dir()}/${preview}`] : [])]);
+  const { index } = await readIndex(), previewFile = index.files[name]?.preview;
+  await fs.unlink(`${dir()}/.trash/${name}`).catch(() => {});
+  if (previewFile) await fs.unlink(`${dir()}/${previewFile}`).catch(() => {});
   await updateIndex((ix) => { const { [name]: _gone, ...files } = ix.files; return { ...ix, files }; });
 }
 export async function duplicate(name, copy, entry) {
@@ -168,7 +246,7 @@ export async function duplicate(name, copy, entry) {
   await setEntry(copy, { ...entry, title: `${entry.title} copy`, named: true, by: "user", created: Date.now(), updated: Date.now(), pinned: false, preview: undefined, sum: null });
 }
 export async function create(name, title, repo) {
-  await exec("mkdir", ["-p", dir()]);
+  await fs.mkdir(dir(), { recursive: true }).catch(() => {});
   const doc = { type: "excalidraw", version: 2, source: "herdr-excalidraw", elements: [], appState: { viewBackgroundColor: "#ffffff" }, files: {} };
   await writeTextFile(`${dir()}/${name}`, JSON.stringify(doc, null, 1) + "\n", null);
   await setEntry(name, { title, named: true, by: "user", repos: repo ? [repo] : [], created: Date.now(), updated: Date.now(), pinned: false, tags: [] });
