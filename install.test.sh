@@ -21,7 +21,7 @@ unset EMERGENCE_DIR HERDR_APP_HOME
 git config --global user.name test; git config --global user.email test@example.com
 git config --global init.defaultBranch main; git config --global advice.detachedHead false
 git config --global maintenance.auto false; git config --global gc.auto 0 # nothing runs in the background after a commit or a fetch
-git config --global "url.$t/origin.git.insteadOf" https://github.com/shoaibkhanz/emergence
+git config --global "url.$t/origin.git.insteadOf" https://github.com/rizariaputrawira/emergence
 (cd "$here" && git ls-files -co --exclude-standard -z | xargs -0 tar cf - 2>/dev/null) | tar xf - -C "$t/src"
 git -C "$t/src" init -q; git -C "$t/src" add -A; git -C "$t/src" commit -qm base
 git clone -q --bare "$t/src" "$t/origin.git"
@@ -51,8 +51,8 @@ AGENTS_SKILLS_DIR="$t/dots/new" install >/dev/null; [ ! -e "$t/dots/new" ] || fa
 [ "$(readlink "$home/layouts/emergence.json")" = "$clone/layouts/emergence.json" ] || fail "layout not linked"
 [ "$(readlink "$home/themes/emergence.json")" = "$clone/themes/emergence.json" ] || fail "theme not linked"
 python3 -c 'import json, sys; sys.exit("theme" in json.load(open(sys.argv[1])))' "$clone/layouts/emergence.json" || fail "the layout sets a theme: it's the person's choice"
-is "$keys" global cmd-e mod.open:jump
-is "$keys" layout:emergence cmd-b tabs-plus.rail
+is "$keys" global alt-e mod.open:jump
+is "$keys" layout:emergence ctrl-shift-b tabs-plus.rail
 [ "$(val "$home/programs.json" programs omp)" != - ] || fail "omp not in programs.json"
 
 # 2. Again: nothing changes. Also by a path that is a link to the clone (the Update chip runs the real path).
@@ -81,24 +81,24 @@ rm "$home/themes/emergence.json"; install >/dev/null
 # 4. Their keys stay; old keys of ours move; keys.json may be a link into dotfiles.
 mkdir "$t/dotfiles"; rm "$keys"; ln -s "$t/dotfiles/keys.json" "$keys"
 cat > "$t/dotfiles/keys.json" <<'JSON'
-{ "global": { "cmd-e": "app.palette", "cmd-shift-k": "tab.new", "cmd-b": "layout.toggle:sidebar", "ctrl-t": "tab.new",
+{ "global": { "alt-e": "app.palette", "alt-shift-y": "tab.new", "ctrl-shift-b": "layout.toggle:sidebar", "ctrl-t": "tab.new",
               "cmd-shift-g": "tabs-plus.graph", "cmd-shift-u": "tabs-plus.prs", "cmd-shift-m": "tabs-plus.usage" },
-  "layout:emergence": { "cmd-shift-o": "space.next", "cmd-shift-j": "tabs-plus.attention" },
+  "layout:emergence": { "alt-shift-o": "space.next", "cmd-shift-j": "tabs-plus.attention" },
   "mod:ports": { "ctrl-k": "side-chats.up" }, "mod:side-chats": { "ctrl-k": "inbox.focus", "ctrl-j": "ports.focus" } }
 JSON
 out="$(install)"
 [ -L "$keys" ] || fail "keys.json link replaced by a file"
-is "$keys" global cmd-e app.palette;              is "$keys" global ctrl-t tab.new
-is "$keys" global cmd-shift-k tab.new;            is "$keys" layout:emergence cmd-shift-k -          # their global key wins
-is "$keys" layout:emergence cmd-shift-o space.next
-is "$keys" layout:emergence cmd-b tabs-plus.rail                                                     # Herdr's default may be shadowed
-is "$keys" global cmd-shift-g -;                  is "$keys" layout:emergence cmd-shift-a tabs-plus.graph
-is "$keys" global cmd-shift-u -;                  is "$keys" layout:emergence cmd-shift-r tabs-plus.prs
-is "$keys" global cmd-shift-m -;                  is "$keys" layout:emergence cmd-shift-u tabs-plus.usage
-is "$keys" layout:emergence cmd-shift-j -;        is "$keys" layout:emergence cmd-shift-i tabs-plus.attention
+is "$keys" global alt-e app.palette;              is "$keys" global ctrl-t tab.new
+is "$keys" global alt-shift-y tab.new;            is "$keys" layout:emergence alt-shift-y -          # their global key wins
+is "$keys" layout:emergence alt-shift-o space.next
+is "$keys" layout:emergence ctrl-shift-b tabs-plus.rail                                                # Herdr's default may be shadowed
+is "$keys" global cmd-shift-g -;                  is "$keys" layout:emergence alt-shift-a tabs-plus.graph
+is "$keys" global cmd-shift-u -;                  is "$keys" layout:emergence alt-shift-r tabs-plus.prs
+is "$keys" global cmd-shift-m -;                  is "$keys" layout:emergence alt-shift-u tabs-plus.usage
+is "$keys" layout:emergence cmd-shift-j -;        is "$keys" layout:emergence alt-shift-i tabs-plus.attention
 is "$keys" mod:ports ctrl-k inbox.focus;          is "$keys" mod:side-chats ctrl-k ports.up        # Side chats moved after Ports
 is "$keys" mod:side-chats ctrl-j -                                                                   # an action we no longer bind goes too
-echo "$out" | grep -q 'skip .*cmd-e' || fail "a skipped key isn't reported"
+echo "$out" | grep -q 'skip .*alt-e' || fail "a skipped key isn't reported"
 
 # 4b. cmd-alt-b (it went with the sidebar's narrow sizes) goes while it's still ours; a cmd-alt-b of their own stays.
 for action in tabs-plus.thinner space.next; do
@@ -108,12 +108,13 @@ done
 is "$t/tabs-plus.thinner/keys.json" layout:emergence cmd-alt-b -
 is "$t/space.next/keys.json" layout:emergence cmd-alt-b space.next
 
-# 4c. cmd-shift-g opened Herdr's Changes until it left the layout: now it opens the Git panel's; one of their own stays.
+# 4c. cmd-shift-g opened Herdr's Changes until it left the layout: now alt-shift-g opens the Git panel's; one of their own stays.
 for action in tabs-plus.changes tab.new; do
   mkdir "$t/g-$action"; echo "{ \"layout:emergence\": { \"cmd-shift-g\": \"$action\" } }" > "$t/g-$action/keys.json"
   HERDR_APP_HOME="$t/g-$action" bash "$clone/install.sh" >/dev/null 2>&1
 done
-is "$t/g-tabs-plus.changes/keys.json" layout:emergence cmd-shift-g tabs-plus.git-changes
+is "$t/g-tabs-plus.changes/keys.json" layout:emergence cmd-shift-g -
+is "$t/g-tabs-plus.changes/keys.json" layout:emergence alt-shift-g tabs-plus.git-changes
 is "$t/g-tab.new/keys.json" layout:emergence cmd-shift-g tab.new
 
 # 5. A keys.json that isn't JSON stops the install with its name, untouched.
@@ -193,5 +194,40 @@ echo '{ oops' > "$keys"; out="$(update)" && fail "updated with a broken keys.jso
 echo "$out" | grep -q "^error: .*keys.json" || fail "broken keys.json on update: $out"
 rm "$keys"; : > "$t/herdr.log"; update >/dev/null || fail "retry failed"
 [ "$(grep -c 'layout.switch' "$t/herdr.log")" = 2 ] || fail "the retry didn't reload the layout"
+
+# 11. Windows/WSL copy mode & HerdrManual binary discovery.
+win_user="$t/winuser"
+win_home="$win_user/.config/herdr-app"
+mkdir -p "$win_user/AppData/Local/HerdrManual/0.1.9/herdr-app" "$win_user/AppData/Local/HerdrManual/0.1.21/herdr-app"
+for ver in 0.1.9 0.1.21; do
+  printf '#!/bin/sh\necho "%s:$*" >> "%s/manual.log"\nif [ "$1" = status ]; then echo \047  "layout": "main",\047; fi\n' "$ver" "$t" > "$win_user/AppData/Local/HerdrManual/$ver/herdr-app/herdr-app.exe"
+  chmod +x "$win_user/AppData/Local/HerdrManual/$ver/herdr-app/herdr-app.exe"
+done
+# Symlink at mods/jump and layouts/emergence.json should be cleanly converted to regular copies.
+mkdir -p "$win_home/mods" "$win_home/layouts" "$win_home/themes"
+ln -s "$clone/mods/jump" "$win_home/mods/jump"
+ln -s "$clone/layouts/emergence.json" "$win_home/layouts/emergence.json"
+echo "mine" > "$win_home/themes/emergence.json"
+: > "$t/manual.log"
+out="$(PATH="$t/bin_empty:/usr/bin:/bin" EMERGENCE_UPDATE=1 HERDR_COPY_MODE=1 HERDR_APP_HOME="$win_home" bash "$clone/install.sh" 2>&1)"
+[ ! -L "$win_home/mods/jump" ] && [ -d "$win_home/mods/jump" ] || fail "copy mode did not replace symlink for mods/jump"
+[ -f "$win_home/mods/jump/.emergence-source" ] || fail "copy mode missing .emergence-source"
+[ ! -L "$win_home/layouts/emergence.json" ] && [ -f "$win_home/layouts/emergence.json" ] || fail "copy mode did not replace symlink for layout"
+[ ! -e "$win_home/mods/quota/main.test.js" ] || fail "copy mode should exclude test files"
+[ "$(cat "$win_home/themes/emergence.json")" = "mine" ] || fail "copy mode overwrote user's theme"
+echo "$out" | grep -q 'kept .*themes/emergence.json' || fail "copy mode did not report kept theme: $out"
+# Rerun is idempotent (all ok, nothing moved to replaced/).
+rm -rf "$win_home/replaced"
+out2="$(EMERGENCE_UPDATE=1 HERDR_COPY_MODE=1 HERDR_APP_HOME="$win_home" bash "$clone/install.sh" 2>&1)"
+[ -z "$(echo "$out2" | grep -Ev '^(ok |kept    themes/emergence\.json )')" ] || fail "copy mode rerun changed something: $out2"
+[ ! -e "$win_home/replaced" ] || fail "copy mode rerun moved something to replaced/"
+# HerdrManual 0.1.21 (higher than 0.1.9) is auto-discovered when HERDR_APP_BIN is unset and herdr-app is not on PATH.
+(
+  unset EMERGENCE_UPDATE
+  PATH="$t/no-herdr:/usr/bin:/bin" HERDR_COPY_MODE=1 HERDR_APP_HOME="$win_home" bash "$clone/install.sh" >/dev/null 2>&1
+)
+grep -q '^0\.1\.21:check ' "$t/manual.log" || fail "HerdrManual 0.1.21 not auto-discovered for check: $(cat "$t/manual.log")"
+! grep -q '^0\.1\.9:' "$t/manual.log" || fail "HerdrManual 0.1.9 was chosen over 0.1.21"
+grep -q '^0\.1\.21:do layout\.switch --name emergence' "$t/manual.log" || fail "HerdrManual 0.1.21 did not switch layout"
 
 echo "install.test.sh: ok"

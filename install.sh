@@ -1,13 +1,149 @@
 #!/usr/bin/env bash
 # Emergence installer. One command, from anywhere (run it again to update):
-#   curl -fsSL https://raw.githubusercontent.com/shoaibkhanz/emergence/main/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/rizariaputrawira/emergence/main/install.sh | bash
 # Clones (or pulls) the repo into ~/code/emergence (EMERGENCE_DIR moves it), links every mod and layout into the
 # Herdr app home, merges keys.json and programs.json (omp's icon), checks each mod and switches to the `emergence` layout.
 # Safe to rerun. Never replaces a key you set. A mod folder or layout with one of its names that isn't its link (an
 # old copy, a link into another clone) is moved aside to <home>/replaced/, so no old copy keeps running.
 set -euo pipefail
 shopt -s nullglob
-for need in git python3; do command -v "$need" >/dev/null || { echo "error: Emergence needs $need" >&2; exit 1; }; done
+command -v git >/dev/null || { echo "error: Emergence needs git" >&2; exit 1; }
+py=""
+if command -v python3 >/dev/null 2>&1; then
+  py="python3"
+elif command -v python >/dev/null 2>&1 && python -c 'import sys; sys.exit(0 if sys.version_info[0] >= 3 else 1)' >/dev/null 2>&1; then
+  py="python"
+else
+  echo "error: Emergence needs python3" >&2
+  exit 1
+fi
+
+is_wsl() {
+  [ -n "${WSL_DISTRO_NAME:-}" ] || [ -n "${WSL_INTEROP:-}" ] || grep -qi microsoft /proc/version 2>/dev/null
+}
+
+is_native_windows() {
+  case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+to_posix() {
+  local p="$1"
+  if [[ "$p" =~ ^[A-Za-z]:[\\/] ]]; then
+    if command -v wslpath >/dev/null 2>&1; then
+      wslpath -u "$p"
+      return
+    elif command -v cygpath >/dev/null 2>&1; then
+      cygpath -u "$p"
+      return
+    fi
+  fi
+  printf '%s\n' "$p"
+}
+
+to_win() {
+  local p="$1"
+  if command -v wslpath >/dev/null 2>&1; then
+    wslpath -w "$p"
+  elif command -v cygpath >/dev/null 2>&1; then
+    cygpath -w "$p"
+  else
+    printf '%s\n' "$p"
+  fi
+}
+
+resolve_herdr_home() {
+  if [ -n "${HERDR_APP_HOME:-}" ]; then
+    to_posix "$HERDR_APP_HOME"
+    return
+  fi
+  if is_wsl && [ ! -d "$HOME/.config/herdr-app" ]; then
+    local win_prof=""
+    if command -v cmd.exe >/dev/null 2>&1; then
+      win_prof="$(cmd.exe /c "echo %USERPROFILE%" </dev/null 2>/dev/null | tr -d '\r\n' || true)"
+    fi
+    if [ -n "$win_prof" ] && [ "$win_prof" != "%USERPROFILE%" ]; then
+      printf '%s/.config/herdr-app\n' "$(to_posix "$win_prof")"
+      return
+    fi
+    local candidates=(/mnt/c/Users/*/.config/herdr-app)
+    if [ "${#candidates[@]}" -eq 1 ] && [ -d "${candidates[0]}" ]; then
+      printf '%s\n' "${candidates[0]}"
+      return
+    fi
+  fi
+  if [ -n "${USERPROFILE:-}" ]; then
+    printf '%s/.config/herdr-app\n' "$(to_posix "$USERPROFILE")"
+    return
+  fi
+  printf '%s/.config/herdr-app\n' "$HOME"
+}
+
+is_windows_home() {
+  local h="$1"
+  if [ "${HERDR_COPY_MODE:-}" = "1" ] || is_native_windows; then
+    return 0
+  fi
+  if is_wsl; then
+    case "$h" in
+      /mnt/[a-zA-Z]/*) return 0 ;;
+    esac
+  fi
+  return 1
+}
+
+resolve_herdr_bin() {
+  local hhome="$1"
+  if [ -n "${HERDR_APP_BIN:-}" ]; then
+    to_posix "$HERDR_APP_BIN"
+    return
+  fi
+  if is_windows_home "$hhome"; then
+    if command -v herdr-app.exe >/dev/null 2>&1; then
+      command -v herdr-app.exe
+      return
+    fi
+    local user_dir
+    user_dir="$(dirname "$(dirname "$hhome")")"
+    if [ -x "$user_dir/AppData/Local/Programs/herdr-app/herdr-app.exe" ]; then
+      printf '%s\n' "$user_dir/AppData/Local/Programs/herdr-app/herdr-app.exe"
+      return
+    fi
+    local best=""
+    best="$("$py" - "$user_dir/AppData/Local/HerdrManual" <<'PY'
+import glob, os, re, sys
+base = sys.argv[1]
+def ver_key(p):
+    rel = os.path.relpath(p, base).split(os.sep)[0]
+    nums = [int(x) for x in re.findall(r"\d+", rel)]
+    return (nums, rel)
+hits = [p for p in glob.glob(os.path.join(base, "*", "herdr-app", "herdr-app.exe")) if os.access(p, os.X_OK)]
+if hits:
+    print(max(hits, key=ver_key))
+PY
+)"
+    if [ -n "$best" ]; then
+      printf '%s\n' "$best"
+      return
+    fi
+    if command -v herdr-app >/dev/null 2>&1; then
+      command -v herdr-app
+      return
+    fi
+    return 1
+  fi
+  if command -v herdr-app >/dev/null 2>&1; then
+    command -v herdr-app
+    return
+  fi
+  if command -v herdr-app.exe >/dev/null 2>&1; then
+    command -v herdr-app.exe
+    return
+  fi
+  return 1
+}
 
 # Piped, or run outside a clone: get the clone first, then run its own copy of this script.
 src="${BASH_SOURCE[0]:-}"
@@ -20,7 +156,7 @@ if [ -z "$src" ] || [ ! -f "$(dirname "$src")/layouts/emergence.json" ]; then
     local kept="" to
     git -C "$dir" fetch --quiet && to="$(git -C "$dir" rev-parse --verify --quiet '@{u}')" || return 1
     if ! git -C "$dir" diff --quiet HEAD "$to" -- layouts && ! git -C "$dir" diff --quiet HEAD -- layouts; then
-      kept="${HERDR_APP_HOME:-$HOME/.config/herdr-app}/replaced/layouts.$(date +%Y%m%d-%H%M%S)-$$"
+      kept="$(resolve_herdr_home)/replaced/layouts.$(date +%Y%m%d-%H%M%S)-$$"
       mkdir -p "$kept" && cp "$dir"/layouts/*.json "$kept/" && git -C "$dir" checkout --quiet HEAD -- layouts || return 1
     fi
     if git -C "$dir" merge --ff-only --quiet "$to"; then
@@ -30,15 +166,49 @@ if [ -z "$src" ] || [ ! -f "$(dirname "$src")/layouts/emergence.json" ]; then
       return 1
     fi
   }
-  if [ ! -d "$dir/.git" ]; then git clone --quiet https://github.com/shoaibkhanz/emergence "$dir"
+  if [ ! -d "$dir/.git" ]; then git clone --quiet https://github.com/rizariaputrawira/emergence "$dir"
   elif ! pull; then
     echo "error: $dir can't take the update (changes or commits of its own?). Move it aside and run this again." >&2; exit 1
   fi
   exec bash "$dir/install.sh"
 fi
 repo="$(cd "$(dirname "$src")" && pwd -P)" # the real path, as the Update chip finds it: one spelling, so no relinking
-home="${HERDR_APP_HOME:-$HOME/.config/herdr-app}"
+home="$(resolve_herdr_home)"
 mkdir -p "$home/mods" "$home/layouts" "$home/themes" # a home Herdr hasn't made yet
+
+copy_file() { # copy_file <repo path> <home path> <label>
+  if [ -L "$2" ]; then
+    if [ "$(readlink "$2")" = "$1" ]; then
+      rm "$2"
+    else
+      mkdir -p "$home/replaced"
+      mv "$2" "$home/replaced/$(basename "$2").$(date +%Y%m%d-%H%M%S)"
+      echo "moved   $3 aside (not this clone's copy; kept in $home/replaced/)"
+    fi
+  elif [ -e "$2" ]; then
+    if cmp -s "$1" "$2"; then echo "ok      $3"; return; fi
+    mkdir -p "$home/replaced"
+    mv "$2" "$home/replaced/$(basename "$2").$(date +%Y%m%d-%H%M%S)"
+    echo "moved   $3 aside (not this clone's copy; kept in $home/replaced/)"
+  fi
+  cp -f "$1" "$2" && echo "copied  $3"
+}
+
+offer_copy() { # offer_copy <repo path> <home path> <label>
+  if [ -L "$2" ]; then
+    if [ "$(readlink "$2")" = "$1" ]; then
+      rm "$2"
+      cp -f "$1" "$2" && echo "copied  $3"
+    else
+      echo "kept    $3 (yours, not this clone's)"
+    fi
+  elif [ -e "$2" ]; then
+    if cmp -s "$1" "$2"; then echo "ok      $3"
+    else echo "kept    $3 (yours, not this clone's)"; fi
+  else
+    cp -f "$1" "$2" && echo "copied  $3"
+  fi
+}
 
 link() { # link <repo path> <home path> <label>
   if [ -L "$2" ] && [ "$(readlink "$2")" = "$1" ]; then echo "ok      $3"; return; fi
@@ -49,22 +219,162 @@ link() { # link <repo path> <home path> <label>
   fi
   ln -s "$1" "$2" && echo "linked  $3"
 }
-for dir in "$repo"/mods/*/; do
-  name="$(basename "$dir")"; link "${dir%/}" "$home/mods/$name" "mods/$name"
-done
-for file in "$repo"/layouts/*.json; do
-  name="$(basename "$file")"; link "$file" "$home/layouts/$name" "layouts/$name"
-done
 offer() { # offer <repo path> <person's path> <label>: linked, unless something of theirs has the name
   if [ -L "$2" ] && [ "$(readlink "$2")" = "$1" ]; then echo "ok      $3"
   elif [ -e "$2" ] || [ -L "$2" ]; then echo "kept    $3 (yours, not this clone's)"
   else ln -s "$1" "$2" && echo "linked  $3"; fi
 }
-# Themes are only offered: Herdr lists them in its settings, and the layout sets none, so the person's stays.
-for file in "$repo"/themes/*.json; do
-  [ -e "$file" ] || continue
-  name="$(basename "$file")"; offer "$file" "$home/themes/$name" "themes/$name"
-done
+
+if is_windows_home "$home"; then
+  "$py" - "$repo" "$home" <<'PY'
+import fnmatch, os, shutil, sys, time
+
+repo, home = sys.argv[1], sys.argv[2]
+MARKER = ".emergence-source"
+
+def stamp():
+    return time.strftime("%Y%m%d-%H%M%S")
+
+def move_aside(dst, label):
+    replaced = os.path.join(home, "replaced")
+    os.makedirs(replaced, exist_ok=True)
+    target = os.path.join(replaced, f"{os.path.basename(dst)}.{stamp()}")
+    while os.path.exists(target) or os.path.islink(target):
+        target += "_1"
+    shutil.move(dst, target)
+    print(f"moved   {label} aside (not this clone's copy; kept in {home}/replaced/)")
+
+def is_excluded(rel):
+    parts = rel.split(os.sep)
+    if "__pycache__" in parts or "fixtures" in parts:
+        return True
+    base = parts[-1]
+    return base.endswith(".pyc") or fnmatch.fnmatch(base, "*.test.js") or (base.startswith("test_") and base.endswith(".py"))
+
+def collect_mod_files(src_dir):
+    files = {}
+    for root, dirs, names in os.walk(src_dir):
+        dirs[:] = [d for d in dirs if d not in ("__pycache__", "fixtures")]
+        for n in names:
+            full = os.path.join(root, n)
+            rel = os.path.relpath(full, src_dir)
+            if is_excluded(rel):
+                continue
+            files[rel] = full
+    return files
+
+def collect_dst_files(dst_dir):
+    files = {}
+    for root, _dirs, names in os.walk(dst_dir):
+        for n in names:
+            if n == MARKER and root == dst_dir:
+                continue
+            full = os.path.join(root, n)
+            rel = os.path.relpath(full, dst_dir)
+            files[rel] = full
+    return files
+
+def same_bytes(a, b):
+    try:
+        if os.path.getsize(a) != os.path.getsize(b):
+            return False
+        with open(a, "rb") as fa, open(b, "rb") as fb:
+            return fa.read() == fb.read()
+    except OSError:
+        return False
+
+mods_dir = os.path.join(repo, "mods")
+for name in sorted(os.listdir(mods_dir)):
+    src = os.path.join(mods_dir, name)
+    if not os.path.isdir(src):
+        continue
+    dst = os.path.join(home, "mods", name)
+    label = f"mods/{name}"
+    desired = collect_mod_files(src)
+
+    if os.path.islink(dst):
+        if os.readlink(dst) == src:
+            os.unlink(dst)
+        else:
+            move_aside(dst, label)
+
+    if os.path.isdir(dst):
+        marker_path = os.path.join(dst, MARKER)
+        owner = ""
+        if os.path.isfile(marker_path):
+            try:
+                owner = open(marker_path, "r", encoding="utf-8").read().strip()
+            except OSError:
+                owner = ""
+        existing = collect_dst_files(dst)
+        matches = set(existing.keys()) == set(desired.keys()) and all(same_bytes(existing[r], desired[r]) for r in desired)
+        if matches:
+            if owner != src:
+                with open(marker_path, "w", encoding="utf-8") as mf:
+                    mf.write(src + "\n")
+            print(f"ok      {label}")
+            continue
+        if owner == src:
+            for rel in set(existing.keys()) - set(desired.keys()):
+                os.remove(existing[rel])
+            for rel, sfile in desired.items():
+                dfile = os.path.join(dst, rel)
+                if not os.path.isfile(dfile) or not same_bytes(dfile, sfile):
+                    os.makedirs(os.path.dirname(dfile), exist_ok=True)
+                    shutil.copy2(sfile, dfile)
+            with open(marker_path, "w", encoding="utf-8") as mf:
+                mf.write(src + "\n")
+            print(f"copied  {label}")
+            continue
+        move_aside(dst, label)
+    elif os.path.exists(dst):
+        move_aside(dst, label)
+
+    os.makedirs(dst, exist_ok=True)
+    for rel, sfile in desired.items():
+        dfile = os.path.join(dst, rel)
+        os.makedirs(os.path.dirname(dfile), exist_ok=True)
+        shutil.copy2(sfile, dfile)
+    with open(os.path.join(dst, MARKER), "w", encoding="utf-8") as mf:
+        mf.write(src + "\n")
+    print(f"copied  {label}")
+
+home_mods = os.path.join(home, "mods")
+for name in sorted(os.listdir(home_mods)):
+    dst = os.path.join(home_mods, name)
+    if not os.path.isdir(dst) or os.path.islink(dst):
+        continue
+    marker_path = os.path.join(dst, MARKER)
+    if not os.path.isfile(marker_path):
+        continue
+    try:
+        owner = open(marker_path, "r", encoding="utf-8").read().strip()
+    except OSError:
+        continue
+    if owner.startswith(repo + os.sep) and not os.path.isdir(os.path.join(mods_dir, name)):
+        shutil.rmtree(dst)
+        print(f"removed {name} (no longer in the repo)")
+PY
+  for file in "$repo"/layouts/*.json; do
+    name="$(basename "$file")"; copy_file "$file" "$home/layouts/$name" "layouts/$name"
+  done
+  for file in "$repo"/themes/*.json; do
+    [ -e "$file" ] || continue
+    name="$(basename "$file")"; offer_copy "$file" "$home/themes/$name" "themes/$name"
+  done
+else
+  for dir in "$repo"/mods/*/; do
+    name="$(basename "$dir")"; link "${dir%/}" "$home/mods/$name" "mods/$name"
+  done
+  for file in "$repo"/layouts/*.json; do
+    name="$(basename "$file")"; link "$file" "$home/layouts/$name" "layouts/$name"
+  done
+  # Themes are only offered: Herdr lists them in its settings, and the layout sets none, so the person's stays.
+  for file in "$repo"/themes/*.json; do
+    [ -e "$file" ] || continue
+    name="$(basename "$file")"; offer "$file" "$home/themes/$name" "themes/$name"
+  done
+fi
 # Agent skills (skills/*: how an agent works with Herdr, e.g. herdr-orchestrate) go where Claude Code finds them, and
 # where Codex, pi and others do (~/.agents/skills), when those exist. A skill of the same name that isn't this clone's
 # link is the person's: left alone. So is a skills folder inside a git repo (their dotfiles): nothing is added there.
@@ -92,13 +402,18 @@ for l in "$home"/mods/* "$home"/layouts/* "$home"/themes/* "$claude_skills"/* "$
   if [ -L "$l" ] && [ ! -e "$l" ]; then case "$(readlink "$l")" in "$repo"/*) rm "$l" && echo "removed $(basename "$l") (no longer in the repo)";; esac; fi
 done
 
-python3 - "$repo" "$home" <<'PY'
+"$py" - "$repo" "$home" <<'PY'
 import json, sys, os
 # Keys we used to add, as (section, key, action): each goes while it still holds that action, but only once the
 # action's key in ours is in their file or free to add, so no action is left without a key. A layout key isn't
 # free while a global binding holds that key for something else (it would shadow it in the layout), except the
 # Herdr default the layout key exists to replace (SHADOWS).
-SHADOWS = {"cmd-b": "layout.toggle:sidebar", "cmd-shift-/": "app.help"}  # ⌘/ still opens Herdr's keys
+SHADOWS = {
+    "cmd-b": "layout.toggle:sidebar",
+    "ctrl-shift-b": "layout.toggle:sidebar",
+    "cmd-shift-/": "app.help",
+    "ctrl-shift-/": "app.help",
+}  # ⌘/ still opens Herdr's keys
 RETIRED = {"keys.json": [("global", k, "tabs-plus." + a) for k, a in (
     ("cmd-shift-g", "graph"), ("cmd-shift-u", "prs"), ("cmd-shift-m", "usage"),  # before ⌘⇧A, ⌘⇧R, ⌘⇧U
     ("cmd-shift-a", "graph"), ("cmd-shift-r", "prs"), ("cmd-shift-k", "skills"),  # global until they moved to layout:emergence
@@ -148,12 +463,25 @@ for name in ("keys.json", "programs.json"):
         os.replace(tmp, path)
 PY
 
-if [ -z "${EMERGENCE_UPDATE:-}" ] && herdr-app status >/dev/null 2>&1; then
-  for dir in "$repo"/mods/*/; do herdr-app check "$home/mods/$(basename "$dir")"; done
+herdr_bin="$(resolve_herdr_bin "$home" || true)"
+switch_key="ctrl-shift-l"
+[ "$(uname -s)" = "Darwin" ] && switch_key="cmd-shift-l"
+status_out=""
+if [ -n "$herdr_bin" ]; then
+  status_out="$("$herdr_bin" status 2>/dev/null || true)"
+fi
+if [ -z "${EMERGENCE_UPDATE:-}" ] && [ -n "$status_out" ]; then
+  for dir in "$repo"/mods/*/; do
+    mod_path="$home/mods/$(basename "$dir")"
+    case "$herdr_bin" in
+      *.exe|*.EXE) mod_path="$(to_win "$mod_path")" ;;
+    esac
+    "$herdr_bin" check "$mod_path"
+  done
   # Switching to the shown layout is a no-op, and a pull into the clone isn't a save Herdr sees (the mods are links),
   # so an emergence already showing goes via main to load the new mod code.
-  if [[ "$(herdr-app status)" == *'"layout": "emergence"'* ]]; then herdr-app do layout.switch --name main >/dev/null && sleep 1; fi
-  if herdr-app do layout.switch --name emergence >/dev/null; then echo "layout  emergence, reloaded (cmd-shift-l cycles back)"
-  else echo "reload  couldn't switch layouts: switch to another layout and back (cmd-shift-l) to load the new mods" >&2; fi
-elif [ -z "${EMERGENCE_UPDATE:-}" ]; then echo "next    Herdr isn't running: open it and press cmd-shift-l until the emergence layout shows"
+  if [[ "$status_out" == *'"layout": "emergence"'* ]]; then "$herdr_bin" do layout.switch --name main >/dev/null && sleep 1; fi
+  if "$herdr_bin" do layout.switch --name emergence >/dev/null; then echo "layout  emergence, reloaded ($switch_key cycles back)"
+  else echo "reload  couldn't switch layouts: switch to another layout and back ($switch_key) to load the new mods" >&2; fi
+elif [ -z "${EMERGENCE_UPDATE:-}" ]; then echo "next    Herdr isn't running: open it and press $switch_key until the emergence layout shows"
 fi

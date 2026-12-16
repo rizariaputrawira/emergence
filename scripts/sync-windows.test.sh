@@ -55,4 +55,29 @@ HERDR_APP_HOME="$h_dry" bash scripts/sync-windows.sh --dry-run quota >/dev/null
 [ ! -d "$h_dry/mods/quota" ] || { echo "FAIL: --dry-run should not copy files"; exit 1; }
 [ ! -s "$log_file" ] || { echo "FAIL: --dry-run should not call herdr-app"; exit 1; }
 
+# 4. Existing symlink at mods/quota is replaced by a regular directory with .emergence-source
+: > "$log_file"
+h_sym="$tmp/home-sym"
+mkdir -p "$h_sym/mods"
+ln -s "$(pwd -P)/mods/quota" "$h_sym/mods/quota"
+HERDR_APP_HOME="$h_sym" bash scripts/sync-windows.sh quota >/dev/null
+[ ! -L "$h_sym/mods/quota" ] && [ -d "$h_sym/mods/quota" ] || { echo "FAIL: symlink at mods/quota not replaced by directory"; exit 1; }
+[ -f "$h_sym/mods/quota/.emergence-source" ] || { echo "FAIL: .emergence-source not written"; exit 1; }
+
+# 5. HerdrManual auto-discovery picks highest version (0.1.21 > 0.1.9) when HERDR_APP_BIN is unset
+h_man_user="$tmp/man-user"
+h_man="$h_man_user/.config/herdr-app"
+mkdir -p "$h_man/mods" "$h_man_user/AppData/Local/HerdrManual/0.1.9/herdr-app" "$h_man_user/AppData/Local/HerdrManual/0.1.21/herdr-app"
+man_log="$tmp/man.log"
+for v in 0.1.9 0.1.21; do
+  printf '#!/usr/bin/env bash\necho "%s:$*" >> "%s"\nexit 0\n' "$v" "$man_log" > "$h_man_user/AppData/Local/HerdrManual/$v/herdr-app/herdr-app.exe"
+  chmod +x "$h_man_user/AppData/Local/HerdrManual/$v/herdr-app/herdr-app.exe"
+done
+(
+  unset HERDR_APP_BIN
+  PATH="/usr/bin:/bin" HERDR_APP_HOME="$h_man" bash scripts/sync-windows.sh --no-reload quota >/dev/null
+)
+grep -q '^0\.1\.21:check ' "$man_log" || { echo "FAIL: HerdrManual 0.1.21 not chosen"; exit 1; }
+! grep -q '^0\.1\.9:' "$man_log" || { echo "FAIL: HerdrManual 0.1.9 was chosen over 0.1.21"; exit 1; }
+
 echo "PASS: sync-windows.test.sh"

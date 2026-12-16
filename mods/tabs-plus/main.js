@@ -119,8 +119,8 @@ function attention(view) {
 // and switching to the shown layout is a no-op, so via main.
 // No clone (copied by hand), a fork, another branch or local commits: no chip; that clone is its owner's.
 // Fetches use the public URL into origin/main, so an ssh origin never asks for a key passphrase.
-const ORIGIN = /github\.com[:/]shoaibkhanz\/(emergence|herdr_mods)(\.git)?$/;
-const FETCH = ["fetch", "--quiet", "https://github.com/shoaibkhanz/emergence", "+main:refs/remotes/origin/main"];
+const ORIGIN = /github\.com[:/]rizariaputrawira\/(emergence|herdr_mods)(\.git)?$/;
+const FETCH = ["fetch", "--quiet", "https://github.com/rizariaputrawira/emergence", "+main:refs/remotes/origin/main"];
 async function git(dir, ...args) {
   const r = await exec("git", ["-C", dir, ...args], { timeout: 60000 });
   if (r.code !== 0) throw 0;

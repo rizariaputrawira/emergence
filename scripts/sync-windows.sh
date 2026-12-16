@@ -65,11 +65,16 @@ resolve_herdr_home() {
   fi
   if command -v wslpath >/dev/null 2>&1 && command -v cmd.exe >/dev/null 2>&1; then
     local win_prof
-    win_prof="$(cmd.exe /c "echo %USERPROFILE%" 2>/dev/null | tr -d '\r\n' || true)"
+    win_prof="$(cmd.exe /c "echo %USERPROFILE%" </dev/null 2>/dev/null | tr -d '\r\n' || true)"
     if [ -n "$win_prof" ] && [ "$win_prof" != "%USERPROFILE%" ]; then
       printf '%s/.config/herdr-app\n' "$(to_posix "$win_prof")"
       return
     fi
+  fi
+  local candidates=(/mnt/c/Users/*/.config/herdr-app)
+  if [ "${#candidates[@]}" -eq 1 ] && [ -d "${candidates[0]}" ]; then
+    printf '%s\n' "${candidates[0]}"
+    return
   fi
   if [ -n "${USERPROFILE:-}" ]; then
     printf '%s/.config/herdr-app\n' "$(to_posix "$USERPROFILE")"
@@ -81,7 +86,7 @@ resolve_herdr_home() {
 resolve_herdr_bin() {
   local hhome="$1"
   if [ -n "${HERDR_APP_BIN:-}" ]; then
-    printf '%s\n' "$HERDR_APP_BIN"
+    to_posix "$HERDR_APP_BIN"
     return
   fi
   if command -v herdr-app.exe >/dev/null 2>&1; then
@@ -97,6 +102,28 @@ resolve_herdr_bin() {
   if [ -x "$user_dir/AppData/Local/Programs/herdr-app/herdr-app.exe" ]; then
     printf '%s\n' "$user_dir/AppData/Local/Programs/herdr-app/herdr-app.exe"
     return
+  fi
+  local py="" best=""
+  if command -v python3 >/dev/null 2>&1; then py=python3
+  elif command -v python >/dev/null 2>&1; then py=python
+  fi
+  if [ -n "$py" ]; then
+    best="$("$py" - "$user_dir/AppData/Local/HerdrManual" <<'PY'
+import glob, os, re, sys
+base = sys.argv[1]
+def ver_key(p):
+    rel = os.path.relpath(p, base).split(os.sep)[0]
+    nums = [int(x) for x in re.findall(r"\d+", rel)]
+    return (nums, rel)
+hits = [p for p in glob.glob(os.path.join(base, "*", "herdr-app", "herdr-app.exe")) if os.access(p, os.X_OK)]
+if hits:
+    print(max(hits, key=ver_key))
+PY
+)"
+    if [ -n "$best" ]; then
+      printf '%s\n' "$best"
+      return
+    fi
   fi
   return 1
 }
@@ -169,6 +196,7 @@ for m in "${mods[@]}"; do
     echo "dry-run sync $src -> $dst"
     continue
   fi
+  [ -L "$dst" ] && rm "$dst"
   mkdir -p "$dst"
   while IFS= read -r -d '' file; do
     rel="${file#"$src"/}"
@@ -178,6 +206,7 @@ for m in "${mods[@]}"; do
     mkdir -p "$dst/$(dirname "$rel")"
     cp -f "$file" "$dst/$rel"
   done < <(find "$src" -type f -print0)
+  printf '%s\n' "$(pwd -P)/$src" > "$dst/.emergence-source"
   echo "synced  $m"
 done
 
