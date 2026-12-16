@@ -27,7 +27,7 @@ const COMMANDS = {
 const layout = () => {
   const { sidebar, panel, body } = seen(late.layout), node = (id, n, more) => ({ id, size: { px: n.px }, ...(n.hidden && { hidden: true }), ...more });
   return { id: "root", children: [node("sidebar", sidebar),
-    node("panel", panel, { children: [{ id: "panel-body", active: body.active, children: [{ id: "files" }, { id: "prs" }] }] })] };
+    node("panel", panel, { children: [{ id: "panel-body", active: body.active, children: [{ id: "files" }, { id: "prs" }, { id: "usage" }] }] })] };
 };
 const startTabs = () => { tabs = Object.create(Tabs.prototype); tabs.init({}, cx); };
 const startPr = () => { pr = Object.assign(Object.create(PrReview.prototype), { zoom: 1, panel: true }); };
@@ -81,7 +81,7 @@ test.each(WAYS)("%s: it ends full size and makes the panel smaller before anythi
 
 test.each([
   ["with full size off", "rail", { wide: false }, false],
-  ["with another panel showing", "rail", { body: { active: "files" } }, true],
+  ["with another panel showing", "rail", { body: { active: "usage" } }, true],
   ["with the panel hidden", "rail", { panel: { ...FULL_SIZE.panel, hidden: true } }, true],
   ["from tabs-plus.show", "show", {}, true],
 ])("%s, the panel isn't resized as the sidebar is shown", async (_when, name, over, ended) => {

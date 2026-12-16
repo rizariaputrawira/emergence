@@ -29,6 +29,9 @@
   "mod:excalidraw": {
     "ctrl-h": "tabs-plus.back"
   },
+  "mod:files-plus": {
+    "ctrl-h": "tabs-plus.back"
+  },
   "mod:pr-review": {
     "ctrl-h": "tabs-plus.back"
   },

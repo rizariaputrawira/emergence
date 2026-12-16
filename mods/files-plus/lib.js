@@ -1,0 +1,348 @@
+// Pure logic for files-plus: path validation, file classification, Zed tab lifecycle,
+// Markdown link resolution, tree flattening, and OS external open/reveal command builders.
+
+export const TEXT_LIMIT = 1048576; // 1 MiB (matches herdr readTextFile)
+export const IMAGE_MAX = 20 * 1048576;
+export const PIXELS_MAX = 50e6;
+export const SVG_MAX = 2 * 1048576;
+export const BACKDROP = "#f4f4f5";
+
+const MD_EXTS = new Set(["md", "markdown", "mdx"]);
+const IMAGE_KINDS = { png: "png", jpg: "jpeg", jpeg: "jpeg", gif: "gif", webp: "webp", svg: "svg" };
+const BINARY_EXTS = new Set([
+  "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx",
+  "zip", "tar", "gz", "bz2", "xz", "7z", "rar",
+  "exe", "dll", "so", "dylib", "bin", "wasm", "sqlite", "db",
+  "mp3", "wav", "ogg", "flac", "mp4", "mov", "mkv", "avi", "webm",
+  "ttf", "otf", "woff", "woff2", "ico", "icns",
+  "psd", "ai", "sketch", "fig", "dmg", "iso",
+  "class", "jar", "pyc", "o", "a",
+]);
+
+const LANG_MAP = {
+  ts: "js", tsx: "js", mts: "js", cts: "js", jsx: "js", mjs: "js", cjs: "js",
+  toml: "yaml", yml: "yaml", jsonc: "json", svelte: "html", vue: "html", htm: "html",
+  md: "markdown", markdown: "markdown", mdx: "markdown",
+};
+
+export function extOf(path) {
+  const name = baseName(path);
+  const idx = name.lastIndexOf(".");
+  return idx > 0 && idx < name.length - 1 ? name.slice(idx + 1).toLowerCase() : "";
+}
+
+export function baseName(path) {
+  const s = String(path ?? "").replace(/[\\/]+$/, "");
+  const i = Math.max(s.lastIndexOf("/"), s.lastIndexOf("\\"));
+  return i >= 0 ? s.slice(i + 1) : s;
+}
+
+export function parentDir(rel) {
+  const s = String(rel ?? "").replace(/\/+$/, "");
+  const i = s.lastIndexOf("/");
+  return i > 0 ? s.slice(0, i) : "";
+}
+
+export function joinPath(root, rel) {
+  if (!root) return rel || "";
+  if (!rel) return root;
+  const sep = root.includes("\\") && !root.includes("/") ? "\\" : "/";
+  const cleanRoot = root.endsWith("/") || root.endsWith("\\") ? root.slice(0, -1) : root;
+  const cleanRel = sep === "\\" ? rel.replace(/\//g, "\\") : rel;
+  return `${cleanRoot}${sep}${cleanRel}`;
+}
+
+export function isInsideRoot(root, rel) {
+  if (!root || !rel) return false;
+  if (rel.startsWith("/") || rel.startsWith("\\") || /^[A-Za-z]:/.test(rel)) return false;
+  const parts = rel.split("/");
+  return parts.every((p) => p && p !== "." && p !== "..");
+}
+
+export function validateEntryName(raw, { allowNested = false } = {}) {
+  let s = String(raw ?? "").trim();
+  if (!s) return { error: "Name cannot be empty" };
+  if (s.includes("\0") || s.includes("\\")) return { error: "Invalid character in name" };
+  if (s.startsWith("/")) return { error: "Cannot start with /" };
+  s = s.replace(/\/+$/, "");
+  if (!s) return { error: "Name cannot be empty" };
+  const parts = s.split("/");
+  if (!allowNested && parts.length > 1) return { error: "Slashes are not allowed here" };
+  for (const part of parts) {
+    if (!part) return { error: "Empty path segment" };
+    if (part === "." || part === "..") return { error: "Relative segments (. or ..) are not allowed" };
+    if (part === ".git") return { error: "Cannot touch .git" };
+  }
+  return { name: parts.join("/") };
+}
+
+export function fileCategory(path) {
+  const ext = extOf(path);
+  if (MD_EXTS.has(ext)) return "md";
+  if (ext === "svg") return "svg";
+  if (IMAGE_KINDS[ext]) return "image";
+  if (BINARY_EXTS.has(ext)) return "binary";
+  return "text";
+}
+
+export function imageKind(path) {
+  return IMAGE_KINDS[extOf(path)] ?? null;
+}
+
+export function editorLanguage(path) {
+  const ext = extOf(path);
+  return LANG_MAP[ext] ?? (ext || "txt");
+}
+
+export function syntaxColors(t) {
+  return {
+    keyword: t.ansi5,
+    string: t.ansi2,
+    comment: t.dim,
+    function: t.ansi4,
+    type: t.ansi3,
+    number: t.ansi1,
+    constant: t.ansi6,
+    boolean: t.ansi6,
+    heading: t.ansi4,
+    strong: t.foreground,
+    emphasis: t.foreground,
+    code: t.ansi2,
+    quote: t.dim,
+    list: t.ansi5,
+    link: t.ansi4,
+  };
+}
+
+export function formatBytes(n) {
+  if (!Number.isFinite(n) || n < 0) return "";
+  if (n < 1024) return `${n} B`;
+  if (n < 1048576) return `${Math.floor(n / 1024)} KB`;
+  return `${(n / 1048576).toFixed(1)} MB`;
+}
+
+export const tooBigImage = (kind, bytes, dims) =>
+  bytes > (kind === "svg" ? SVG_MAX : IMAGE_MAX) || (dims ? dims.width * dims.height > PIXELS_MAX : false);
+
+export const imageFacts = (i) =>
+  [i?.kind?.toUpperCase(), i?.width && i?.height && `${i.width} × ${i.height}`, i?.bytes != null ? formatBytes(i.bytes) : ""]
+    .filter(Boolean)
+    .join(" · ");
+
+export function fitImage(w, h, maxW, maxH) {
+  if (!w || !h || maxW <= 0 || maxH <= 0) return { width: 1, height: 1 };
+  const k = Math.min(1, maxW / w, maxH / h);
+  return { width: Math.max(1, Math.round(w * k)), height: Math.max(1, Math.round(h * k)) };
+}
+
+export function pictureSize(pic, maxW, maxH) {
+  const k = pic.kind === "svg" ? 8 : 1;
+  return fitImage(pic.width * k, pic.height * k, maxW, maxH);
+}
+
+export function svgSize(text) {
+  const tag = /<svg\b[^>]*>/i.exec(String(text ?? "").replace(/<!--[\s\S]*?-->/g, ""))?.[0];
+  if (!tag) return null;
+  const attr = (name) => new RegExp(`\\s${name}\\s*=\\s*["']([^"']*)["']`, "i").exec(tag)?.[1];
+  const px = (v) => (/^\s*\d+(\.\d+)?(px)?\s*$/.test(v ?? "") ? parseFloat(v) : null);
+  const w = px(attr("width")), h = px(attr("height"));
+  if (w > 0 && h > 0) return { width: w, height: h };
+  const box = (attr("viewBox") ?? "").trim().split(/[\s,]+/).map(Number);
+  if (box.length === 4 && box[2] > 0 && box[3] > 0) return { width: box[2], height: box[3] };
+  return { width: 300, height: 150 };
+}
+
+export function copyName(path, mtime, bytes, kind) {
+  let h = 0x811c9dc5;
+  for (const ch of `${path}\0${mtime}\0${bytes}`) h = Math.imul(h ^ ch.codePointAt(0), 0x01000193) >>> 0;
+  return `${h.toString(36)}${Number(bytes || 0).toString(36)}.${kind === "jpeg" ? "jpg" : kind}`;
+}
+
+export function resolveMarkdownLink(href, existingPaths, fromPath) {
+  const raw = String(href ?? "").trim();
+  if (!raw || raw.startsWith("#") || /^[a-z][a-z0-9+.-]*:/i.test(raw) || raw.startsWith("//")) return null;
+  const clean = raw.split("#")[0].split("?")[0];
+  if (!clean) return null;
+  let decoded;
+  try { decoded = decodeURIComponent(clean); } catch { decoded = clean; }
+  const set = new Set(existingPaths ?? []);
+  if (decoded.startsWith("/")) {
+    const trimmed = decoded.slice(1);
+    return set.has(trimmed) ? trimmed : null;
+  }
+  const base = parentDir(fromPath);
+  const parts = (base ? base.split("/") : []).concat(decoded.split("/"));
+  const out = [];
+  for (const p of parts) {
+    if (!p || p === ".") continue;
+    if (p === "..") {
+      if (!out.length) return null;
+      out.pop();
+    } else {
+      out.push(p);
+    }
+  }
+  const candidate = out.join("/");
+  return set.has(candidate) ? candidate : null;
+}
+
+// ── Zed Tab State Machine ────────────────────────────────────────────────────
+
+export function openTab(state, path, { preview = true } = {}) {
+  const tabs = [...(state?.tabs ?? [])];
+  const idx = tabs.findIndex((t) => t.path === path);
+  if (idx >= 0) {
+    if (!preview && tabs[idx].preview) tabs[idx] = { ...tabs[idx], preview: false };
+    return { tabs, active: path };
+  }
+  const entry = { path, preview: Boolean(preview), mdMode: "source", svgMode: "preview", dirty: false };
+  if (preview) {
+    const prevIdx = tabs.findIndex((t) => t.preview && !t.dirty);
+    if (prevIdx >= 0) {
+      tabs[prevIdx] = entry;
+      return { tabs, active: path };
+    }
+  }
+  tabs.push(entry);
+  return { tabs, active: path };
+}
+
+export function pinTab(state, path) {
+  const tabs = (state?.tabs ?? []).map((t) => (t.path === path ? { ...t, preview: false } : t));
+  return { tabs, active: state?.active ?? null };
+}
+
+export function closeTab(state, path) {
+  const oldTabs = state?.tabs ?? [];
+  const idx = oldTabs.findIndex((t) => t.path === path);
+  if (idx < 0) return { tabs: oldTabs, active: state?.active ?? null };
+  const tabs = oldTabs.filter((t) => t.path !== path);
+  let active = state?.active ?? null;
+  if (active === path) active = tabs[idx]?.path ?? tabs[idx - 1]?.path ?? null;
+  return { tabs, active };
+}
+
+export function renameTabs(state, oldPath, newPath, isDir = false) {
+  const mapPath = (p) => {
+    if (p === oldPath) return newPath;
+    if (isDir && p.startsWith(`${oldPath}/`)) return `${newPath}${p.slice(oldPath.length)}`;
+    return p;
+  };
+  const tabs = (state?.tabs ?? []).map((t) => ({ ...t, path: mapPath(t.path) }));
+  const active = state?.active ? mapPath(state.active) : null;
+  return { tabs, active };
+}
+
+export function dropDeletedTabs(state, targetPath, isDir = false) {
+  const matches = (p) => p === targetPath || (isDir && p.startsWith(`${targetPath}/`));
+  const oldTabs = state?.tabs ?? [];
+  const removed = oldTabs.filter((t) => matches(t.path));
+  let next = { tabs: [...oldTabs], active: state?.active ?? null };
+  for (const r of removed) next = closeTab(next, r.path);
+  return { state: next, removed };
+}
+
+export function serializeSession(folders, tabState) {
+  return {
+    folders: [...(folders ?? [])],
+    active: tabState?.active ?? null,
+    tabs: (tabState?.tabs ?? []).map((t) => ({
+      path: t.path,
+      preview: Boolean(t.preview),
+      mdMode: t.mdMode ?? "source",
+      svgMode: t.svgMode ?? "preview",
+    })),
+  };
+}
+
+export function deserializeSession(raw) {
+  if (!raw || typeof raw !== "object") return { folders: [], tabs: [], active: null };
+  const folders = Array.isArray(raw.folders) ? raw.folders.filter((f) => typeof f === "string") : [];
+  const tabs = Array.isArray(raw.tabs)
+    ? raw.tabs
+        .filter((t) => t && typeof t.path === "string" && t.path.length > 0)
+        .map((t) => ({
+          path: t.path,
+          preview: Boolean(t.preview),
+          mdMode: ["source", "split", "preview"].includes(t.mdMode) ? t.mdMode : "source",
+          svgMode: ["preview", "source"].includes(t.svgMode) ? t.svgMode : "preview",
+          dirty: false,
+        }))
+    : [];
+  const active = typeof raw.active === "string" && tabs.some((t) => t.path === raw.active) ? raw.active : tabs[0]?.path ?? null;
+  return { folders, tabs, active };
+}
+
+// ── Tree Flattening & Filtering ──────────────────────────────────────────────
+
+export function flattenTree(entriesMap, expandedSet, marks, root, query = "", totalLimit = 5000) {
+  const out = [];
+  const q = String(query ?? "").trim().toLowerCase();
+
+  if (q) {
+    const walkFilter = (prefix, depth) => {
+      if (out.length >= totalLimit || depth > 40) return;
+      for (const entry of entriesMap.get(prefix) ?? []) {
+        if (out.length >= totalLimit) break;
+        const path = prefix ? `${prefix}/${entry.name}` : entry.name;
+        const mark = marks?.[joinPath(root, path)] ?? null;
+        if (!entry.dir && (entry.name.toLowerCase().includes(q) || path.toLowerCase().includes(q))) {
+          out.push({ path, name: entry.name, dir: false, depth: 0, open: false, mark });
+        }
+        if (entry.dir) walkFilter(path, depth + 1);
+      }
+    };
+    walkFilter("", 0);
+    return out;
+  }
+
+  const walk = (prefix, depth) => {
+    if (out.length >= totalLimit || depth > 40) return;
+    for (const entry of entriesMap.get(prefix) ?? []) {
+      if (out.length >= totalLimit) break;
+      const path = prefix ? `${prefix}/${entry.name}` : entry.name;
+      const open = Boolean(entry.dir && expandedSet.has(path));
+      const mark = marks?.[joinPath(root, path)] ?? null;
+      out.push({ path, name: entry.name, dir: Boolean(entry.dir), depth, open, mark });
+      if (entry.dir && open) walk(path, depth + 1);
+    }
+  };
+  walk("", 0);
+  return out;
+}
+
+// ── OS External Open / Reveal Commands ───────────────────────────────────────
+
+const psEscape = (s) => String(s ?? "").replace(/['‘’‚‛]/g, "$&$&");
+
+export function defaultAppCommand(fullPath, { platform = "linux", wsl = false } = {}) {
+  if (platform === "macos") return { cmd: "open", args: ["--", fullPath] };
+  if (platform === "windows" && wsl) {
+    return {
+      cmd: "sh",
+      args: ["-c", 'w=$(wslpath -w -- "$1") && cmd.exe /c start "" "$w"', "open-default", fullPath],
+    };
+  }
+  if (platform === "windows") {
+    return {
+      cmd: "powershell",
+      args: ["-NoProfile", "-Command", `& { param($p) Start-Process -FilePath $p } '${psEscape(fullPath)}'`],
+    };
+  }
+  return { cmd: "xdg-open", args: [fullPath] };
+}
+
+export function revealCommand(fullPath, { platform = "linux", wsl = false, isDir = false } = {}) {
+  if (platform === "macos") return { cmd: "open", args: isDir ? ["--", fullPath] : ["-R", fullPath] };
+  if (platform === "windows" && wsl) {
+    return {
+      cmd: "sh",
+      args: ["-c", 'w=$(wslpath -w -- "$1") && explorer.exe /select,"$w"; rc=$?; [ "$rc" -le 1 ]', "reveal", fullPath],
+    };
+  }
+  if (platform === "windows") {
+    return { cmd: "explorer.exe", args: [`/select,${fullPath}`], allowExitOne: true };
+  }
+  const target = isDir ? fullPath : parentDir(fullPath) || "/";
+  return { cmd: "xdg-open", args: [target] };
+}

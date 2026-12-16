@@ -817,7 +817,7 @@ describe("minimizing the terminal area (main block)", () => {
     expect(await callsFor("restore")).toEqual([]);
 
     mainNode.hidden = true;
-    expect(await callsFor("restore")).toEqual([["layout.resize", { id: "panel", px: 368 }], ["layout.show", { id: "main" }]]);
+    expect(await callsFor("restore")).toEqual([["layout.resize", { id: "panel", px: 860 }], ["layout.show", { id: "main" }]]);
   });
 
   test("clicking a top-bar tab while main is hidden restores main and selects the tab", () => {
@@ -829,7 +829,7 @@ describe("minimizing the terminal area (main block)", () => {
     const tab = byId(root, "tab-t1");
     calls.length = 0;
     tab.calls.find(([k]) => k === "on_mouse_up")[2]({}, cx);
-    expect(calls).toEqual([["layout.resize", { id: "panel", px: 368 }], ["layout.show", { id: "main" }], ["tab.select", { id: "t1" }]]);
+    expect(calls).toEqual([["layout.resize", { id: "panel", px: 860 }], ["layout.show", { id: "main" }], ["tab.select", { id: "t1" }]]);
   });
 
   test("keys.json binds alt-shift-m to tabs-plus.minimize", async () => {

@@ -12,7 +12,7 @@ import { windowSize, zoom } from "./window-fit.js";
 // [layout block id in panel-body, label, icon, default panel width px]; a button's tooltip names its key from keys.json
 const PANELS = [
   ["kanban", "Kanban", "mods/tabs-plus/kanban.svg", 860],
-  ["files", "Files", "mods/files/file.svg", 368],
+  ["files", "Files", "mods/files-plus/file.svg", 860],
   ["graph", "Agents", "mods/tabs-plus/graph.svg", 620],
   ["excalidraw", "Excalidraw", "mods/tabs-plus/excalidraw.svg", 760], // mods/excalidraw: a whiteboard agents draw on too (skills/herdr-excalidraw)
   ["prs", "Git", "mods/tabs-plus/git-graph.svg", 860], // mods/pr-review: tabs for Changes, Git log and Pull requests
@@ -22,7 +22,7 @@ const PANELS = [
 ];
 const OURS = PANELS.filter(([id]) => id !== "files").map(([id]) => id);
 const WIDEN_MS = 500; // a full-size press this soon after the last one that counted is ignored (wide)
-const WIDE_PANELS = new Set(["prs", "kanban"]);
+const WIDE_PANELS = new Set(["prs", "kanban", "files"]);
 const GROUPS = [["kanban", "files", "prs"], ["graph", "side"], ["excalidraw", "skills", "usage"]]; // the buttons: code, agents, tools
 
 function find(node, id) {
