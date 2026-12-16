@@ -9,7 +9,7 @@ beforeEach(() => {
   ran = []; values = {}; chats = []; panelHidden = false;
   slots = { id: "side-slots", active: "side-1", hidden: true, children: ["side-1", "side-3"].map((id) => ({ id })) };
   stand.herdr = {
-    props: () => ({ panel: true }), theme: () => colors, shared: (key) => values[key], run: (name, args) => ran.push([name, ...Object.values(args)].join(" ")),
+    props: () => ({ panel: true }), theme: () => colors, shared: (key) => values[key], run: (name, args) => ran.push([name, ...Object.values(args ?? {})].join(" ")),
     terminals: () => ["side-1", "side-3"].map((name) => ({ name, state: "live", labels: chats.includes(name) ? { "side.chat": "on" } : {} })),
     layout: () => ({ id: "root", children: [{ id: "panel", hidden: panelHidden, children: [{ id: "panel-body", active: "side", children: [{ id: "side", children: [slots] }] }] }] }),
   };
@@ -74,26 +74,28 @@ async function press({ pane = { terminal: "tA", program: { key: "claude" } }, ma
 }
 const did = (focus, starts) => ({ focus: focus ? [`pane.focus ${focus}`] : [], said: [], starts });
 
-test("⌘⇧S: the chat with the agent you're on, or one new chat; one press does one thing", async () => {
-  expect(await press()).toEqual(did(null, 1));
+test("⌘⇧S / side.open never auto-starts a chat: focuses existing chat if open, else stays idle until Alt+/", async () => {
+  expect(await press()).toEqual(did(null, 0));
   chats = ["side-1", "side-3"];
   values["side.tabs"] = { "side-1": { agent: "tB" }, "side-3": { agent: "tA" } };
   expect(await press()).toEqual(did("side-3", 0));
-  chats = ["side-1"]; // only another agent's
-  expect(await press()).toEqual(did(null, 1));
+  chats = ["side-1"]; // only another agent's: focuses it instead of starting a new one
+  expect(await press()).toEqual(did("side-1", 0));
+  expect(await press({ commands: ["chat"] })).toEqual(did(null, 1));
 });
 
-test("⌘⇧S where no chat can start (a shell, a chat itself, another machine, a harness off): none, nothing said", async () => {
+test("⌘⇧S where no chat can start (a shell, a chat itself, another machine, a harness off): never auto-starts, focuses existing chat if open", async () => {
   const places = [{ pane: { terminal: "t9", program: { key: "zsh" } } }, { pane: null }, { machine: "box" }, { choices: { claude: false } },
-    { pane: { terminal: "tC", program: { key: "codex" } }, choices: { claude: true, codex: false } }]; // every harness has a side chat now
+    { pane: { terminal: "tC", program: { key: "codex" } }, choices: { claude: true, codex: false } }];
   for (const where of places) expect({ where, ...(await press(where)) }).toEqual({ where, ...did(null, 0) });
   chats = ["side-1"];
   values["side.tabs"] = { "side-1": { agent: "tA" } };
   for (const where of places) expect({ where, ...(await press(where)) }).toEqual({ where, ...did("side-1", 0) }); // there is one to show
 });
 
-test("⌘⇧S before harnesses were chosen asks, as ⌘⌥/ does", async () => {
-  expect(await press({ choices: null })).toEqual(did(null, 1)); // press → chat() → the chooser
+test("⌘⌥/ (side.chat) before harnesses were chosen asks; side.open does not", async () => {
+  expect(await press({ choices: null })).toEqual(did(null, 0));
+  expect(await press({ choices: null, commands: ["chat"] })).toEqual(did(null, 1));
 });
 
 test("nothing but side.open starts a chat: not an opened signal, a popup closing, a fresh copy, nor the panel coming back with its space", () => {
@@ -131,15 +133,36 @@ test("a chat keeps the terminal of the agent it's for, on a warm slot and on one
   expect(saved.at(-1)["side-3"]).toMatchObject({ harness: "claude", agent: "tB" });
 });
 
-test("⌘⇧S while a chat is opening says so and starts nothing", async () => {
+test("side.chat while a chat is opening says so and starts nothing", async () => {
   await press({ commands: [] });
   const asked = [];
   stand.herdr.exec = async (...a) => { asked.push(a); return { code: 1, stdout: "", stderr: "" }; };
   const view = new Side();
   view.busy = true;
-  view.open();
+  view.press(false);
   await new Promise((ok) => setTimeout(ok, 5));
   expect({ said: ran.filter((r) => r.startsWith("notify")), asked }).toEqual({ said: ["notify A side chat is already opening"], asked: [] });
+});
+
+test("Side panel header has explicit Start side chat / + buttons that run side.chat", () => {
+  stand.herdr.keys = () => [{ action: "side.chat", keys: "alt-/" }];
+  stand.clicks = {};
+  chats = [];
+  panel()();
+  expect(stand.clicks["side-start"]).toBeDefined();
+  expect(stand.clicks["side-new"]).toBeUndefined();
+  ran = [];
+  stand.clicks["side-start"]();
+  expect(ran).toEqual(["side.chat"]);
+
+  stand.clicks = {};
+  chats = ["side-1"];
+  panel()();
+  expect(stand.clicks["side-new"]).toBeDefined();
+  expect(stand.clicks["side-start"]).toBeUndefined();
+  ran = [];
+  stand.clicks["side-new"]();
+  expect(ran).toEqual(["side.chat"]);
 });
 
 // ---- a slot's host that outlived a Herdr restart: Herdr doesn't list it as live yet, and hc run says its name is taken ----

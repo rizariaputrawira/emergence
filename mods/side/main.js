@@ -14,7 +14,8 @@
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { exec, hc, run, theme, props, nextCommand, focused, panes, agents, terminals, spaces, knownAgents, notify,
-  openOverlay, closeOverlay, home, layout, shared, setShared } from "herdr";
+  openOverlay, closeOverlay, home, layout, shared, setShared, keys } from "herdr";
+import { glyphs } from "./glyphs.js";
 import { toExecPath, execPath, pythonCmd } from "./exec-path.js";
 import { NAMES, harnessOf, decide, noticeFor, tabsOf, started, claim, BANNER, withoutTab, INTRO, withoutStarting, withoutStale, sideFrame, entry } from "./lib.js";
 import { slotView, show as showSlot } from "./slots.js";
@@ -99,14 +100,15 @@ export default class Side extends View {
     this.chat(retry).catch((e) => warn({ title: "Side chat couldn't start", body: String(e?.message ?? e) }));
   }
 
-  // ---- ⌘⇧S or the Side button opened the panel (tabs-plus: side.open, once a press): the chat with the agent you're on, else a new one ----
-  // Started as ⌘⌥/ does, with all it checks: a start that fails says why, and the panel closes (lib sideFrame). Where
-  // none can start (a shell) nothing is tried, and with none open the panel keeps its hint.
+  // ---- ⌘⇧S or the Side button opened the panel (tabs-plus: side.open, once a press): focus an existing chat without auto-starting ----
   open() {
     const { pane, h, remote } = here();
     const to = target(h && !remote && choice(h).action !== "notice" ? pane.terminal : null);
-    if (to?.start) this.press(false);
-    else if (to) show(to.show);
+    if (to?.show) show(to.show);
+    else {
+      const fallback = target(null);
+      if (fallback?.show) show(fallback.show);
+    }
   }
 
   // ---- ⌘⌥/: a side chat for the focused agent ----
@@ -215,14 +217,27 @@ export default class Side extends View {
     if (d?.show) show(d.show, false);
     else if (d?.close) { run("layout.hide", { id: "side-slots" }); if (d.close === "panel") run("layout.hide", { id: "panel" }); }
     const tabs = tabsOf(open, shared("side.tabs") ?? {});
+    const chatKey = keys()?.find((b) => b.action === "side.chat")?.keys;
+    const hint = chatKey ? glyphs(chatKey) : "Alt+/";
     const bar = h_flex().id("side-header").size_full().px(8).gap(4).items_center().bg(t.chrome).border_b_1().border_color(t.border).text_size(12);
-    if (!tabs.length) return bar.child(div().px(8).text_color(t.dim).truncate().child("Press Alt+/ on an agent to ask it something on the side"));
+    if (!tabs.length) {
+      return bar
+        .child(div().flex_1().min_w(0).px(8).text_color(t.dim).truncate().child(`Press ${hint} on an agent or click Start to open a side chat`))
+        .child(h_flex().id("side-start").h(26).px(10).flex_none().items_center().rounded(6).cursor_pointer()
+          .bg(t.selected).border(1).border_color(t.border).text_color(t.foreground).hover((s) => s.border_color(t.input))
+          .role("button").accessibility_label("Start side chat").tooltip(`Start side chat (${hint})`)
+          .on_click(() => run("side.chat")).child("Start side chat"));
+    }
     return bar.children(tabs.map(({ slot, label }) => h_flex().id(`tab-${slot}`).h(26).pl(10).pr(4).gap(6).items_center().rounded(6)
       .cursor_pointer().map((el) => slot === stack?.active ? el.bg(t.selected).text_color(t.foreground) : el.text_color(t.muted))
       .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click(() => show(slot))
       .child(div().truncate().max_w(220).child(label))
       .child(div().id(`end-${slot}`).px(4).rounded(4).text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground))
         .on_click((_e, cx) => { cx.stop_propagation(); this.end(slot, open); }).child("✕"))))
+      .child(h_flex().id("side-new").size(26).flex_none().items_center().justify_center().rounded(6).cursor_pointer()
+        .text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
+        .role("button").accessibility_label("New side chat").tooltip(`New side chat (${hint})`)
+        .on_click(() => run("side.chat")).child("+"))
       .child(div().flex_1().min_w(4)) // the banner, right of the tabs: it has the conversation, and can't reach the agent
       .child(div().flex_none().max_w(320).truncate().pr(6).text_size(11.5).text_color(t.dim)
         .child(BANNER));
