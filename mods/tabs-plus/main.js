@@ -167,6 +167,8 @@ export default class Tabs extends View {
     // Full size's way back (wide): on the view, as module state outlives the copy, and never saved (see remember).
     this.wideFrom = null;
     this.restoringMain = false;
+    this.mainHidSidebar = false;
+    this.mainRestorePx = null;
     if (shared("tabs-plus.wide")) setShared("tabs-plus.wide", false); // only to clear the icon: full size goes by wideFrom
     if (shared("tabs-plus.mainHidden")) setShared("tabs-plus.mainHidden", false);
     // A dialog signal saved open (Herdr crashed with one up) would stop every list taking the keyboard when shown: our
@@ -246,8 +248,13 @@ export default class Tabs extends View {
     if (!panel || panel.hidden) return;
     this.remember(panel, body);
     if (this.wideFrom) {
+      this.mainHidSidebar = Boolean(this.wideFrom.hid);
+      this.mainRestorePx = this.wideFrom.px ?? null;
       this.wideFrom = null;
       setShared("tabs-plus.wide", false);
+    } else {
+      this.mainHidSidebar = false;
+      this.mainRestorePx = null;
     }
     setShared("tabs-plus.mainHidden", true);
     run("layout.hide", { id: "main" });
@@ -257,9 +264,13 @@ export default class Tabs extends View {
   restoreMain(resizePanel = true) {
     const root = layout(), main = find(root, "main"), panel = find(root, "panel"), body = find(root, "panel-body");
     if (!main?.hidden) return;
+    const restorePx = this.mainRestorePx, restoreSidebar = this.mainHidSidebar;
+    this.mainHidSidebar = false;
+    this.mainRestorePx = null;
     if (shared("tabs-plus.mainHidden")) setShared("tabs-plus.mainHidden", false);
-    if (resizePanel && panel && !panel.hidden && body?.active) run("layout.resize", { id: "panel", px: this.widthOf(body.active) });
+    if (resizePanel && panel && !panel.hidden && body?.active) run("layout.resize", { id: "panel", px: restorePx ?? this.widthOf(body.active) });
     run("layout.show", { id: "main" });
+    if (restoreSidebar && find(root, "sidebar")?.hidden) showSidebar(null, this, false);
   }
 
   // The Git panel's full size, for reviewing beside an agent: an open sidebar is hidden (the keyboard stays where it
@@ -499,6 +510,21 @@ export default class Tabs extends View {
     if (panel && !panel.hidden && !wide && !mainHidden && (panel.size?.px ?? 0) > maxPanel()) run("layout.resize", { id: "panel", px: this.widthOf(body?.active) });
     const bound = keys();
     const minKey = bound.find((b) => b.action === "tabs-plus.minimize")?.keys;
+    const activePanel = panel && !panel.hidden ? body?.active : null;
+    const canWide = Boolean(activePanel && WIDE_PANELS.has(activePanel));
+    const openSizeMenu = () => {
+      const minHint = minKey ? glyphs(minKey) : "";
+      const items = wide
+        ? [
+            ["Split view", "tabs-plus.wide", {}, "mods/tabs-plus/panel-left.svg", "", false, false],
+            ["Full width (hide terminal)", "tabs-plus.minimize", {}, "mods/tabs-plus/terminal-hide.svg", minHint, false, false],
+          ]
+        : [
+            ["Wide (beside terminal)", "tabs-plus.wide", {}, "mods/tabs-plus/panel-left.svg", "", false, false],
+            ["Full width (hide terminal)", "tabs-plus.minimize", {}, "mods/tabs-plus/terminal-hide.svg", minHint, false, false],
+          ];
+      openOverlay({ mod: "row-menu", kind: "popup", width: 256, height: items.length * 31 + 14, props: { items } });
+    };
     const minButton = (panel && !panel.hidden) || mainHidden ? [
       mainHidden
         ? h_flex().id("terminal-minimize").h(28).px(9).gap(6).flex_none().items_center().rounded(8).text_size(12)
@@ -507,12 +533,26 @@ export default class Tabs extends View {
             .on_mouse_down("left", stop).on_click(() => this.toggleMain())
             .tooltip(minKey ? `Show terminal (${glyphs(minKey)})` : "Show terminal")
             .child(svg("mods/tabs-plus/terminal-show.svg").size(15).text_color(t.accent)).child("Show terminal")
-        : h_flex().id("terminal-minimize").size(28).flex_none().items_center().justify_center().rounded(8)
-            .bg(t.chrome).text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground))
-            .role("button").accessibility_label("Hide terminal")
-            .on_mouse_down("left", stop).on_click(() => this.toggleMain())
-            .tooltip(minKey ? `Hide terminal (${glyphs(minKey)})` : "Hide terminal")
-            .child(svg("mods/tabs-plus/terminal-hide.svg").size(15)),
+        : wide
+          ? h_flex().id("terminal-minimize").h(28).px(9).gap(6).flex_none().items_center().rounded(8).text_size(12)
+              .bg(t.selected).border(1).border_color(t.border).text_color(t.foreground).hover(s => s.border_color(t.input))
+              .role("button").accessibility_label("Panel size, wide")
+              .on_mouse_down("left", stop).on_click(openSizeMenu)
+              .tooltip("Panel size: Wide")
+              .child(svg("mods/tabs-plus/terminal-hide.svg").size(15).text_color(t.accent)).child("Wide")
+          : canWide
+            ? h_flex().id("terminal-minimize").size(28).flex_none().items_center().justify_center().rounded(8)
+                .bg(t.chrome).text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground))
+                .role("button").accessibility_label("Panel size")
+                .on_mouse_down("left", stop).on_click(openSizeMenu)
+                .tooltip(minKey ? `Panel size (${glyphs(minKey)} for full width)` : "Panel size")
+                .child(svg("mods/tabs-plus/terminal-hide.svg").size(15))
+            : h_flex().id("terminal-minimize").size(28).flex_none().items_center().justify_center().rounded(8)
+                .bg(t.chrome).text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground))
+                .role("button").accessibility_label("Hide terminal")
+                .on_mouse_down("left", stop).on_click(() => this.toggleMain())
+                .tooltip(minKey ? `Hide terminal (${glyphs(minKey)})` : "Hide terminal")
+                .child(svg("mods/tabs-plus/terminal-hide.svg").size(15)),
     ] : [];
     const panelButton = ([id, label, icon]) => {
       const on = panel && !panel.hidden && body?.active === id, key = bound.find((b) => b.action === `tabs-plus.${id}`)?.keys;
@@ -528,7 +568,27 @@ export default class Tabs extends View {
     };
     const keysKey = bound.find((b) => b.action === "mod.open:emergence-keys")?.keys;
     const settingsKey = bound.find((b) => b.action === "mod.open:emergence-settings")?.keys;
-    const groups = GROUPS.map((ids) => ids.filter((id) => enabled.includes(id))).filter((ids) => ids.length);
+    const hiddenPanels = shared("tabs.off") ?? {};
+    const visibleGroups = GROUPS
+      .map((ids) => ids.filter((id) => enabled.includes(id) && (!hiddenPanels[id] || activePanel === id)))
+      .filter((ids) => ids.length);
+    const overflowIds = GROUPS.flat().filter((id) => enabled.includes(id) && Boolean(hiddenPanels[id]));
+    const hasPanelsZone = visibleGroups.length > 0 || overflowIds.length > 0;
+    const overflowButton = h_flex().id("panel-more").size(28).flex_none().items_center().justify_center().rounded(8)
+      .bg(t.chrome).text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground))
+      .role("button").accessibility_label("More panels")
+      .tooltip("More panels")
+      .on_mouse_down("left", stop)
+      .on_click(() => {
+        const items = overflowIds.map((id) => {
+          const [, label, icon] = PANELS.find((p) => p[0] === id);
+          const key = bound.find((b) => b.action === `tabs-plus.${id}`)?.keys;
+          const labelText = activePanel === id ? `${label} ✓` : label;
+          return [labelText, `tabs-plus.${id}`, {}, icon, key ? glyphs(key) : "", false, false];
+        });
+        openOverlay({ mod: "row-menu", kind: "popup", width: 224, height: Math.min(340, items.length * 31 + 14), props: { items } });
+      })
+      .child(svg("mods/tabs-plus/more.svg").size(15));
     // Hidden only: a button to show the sidebar, and who needs you (the Inbox is hidden with it).
     const needs = needsLabel(needYou(agents(), terminals())), railKey = bound.find((b) => b.action === "tabs-plus.rail")?.keys;
     const hiddenOnly = side !== "hidden" ? [] : [
@@ -547,13 +607,15 @@ export default class Tabs extends View {
         .on_size_change((_size, cx) => { if (active >= 0) { this.scroll.scroll_to_item(active); cx.notify(); } })
         .children(shown.map(item)))
       .child(button("tab-new", "+", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 }), "New tab").tooltip("New tab"))
-      .when(Boolean(minButton.length || groups.length), (el) => el.child(sep()))
+      .when(Boolean(minButton.length || hasPanelsZone), (el) => el.child(sep()))
       .children(minButton)
-      .when(Boolean(minButton.length && groups.length), (el) => el.child(sep()))
-      .children(groups.flatMap((ids, i) => [
+      .when(Boolean(minButton.length && hasPanelsZone), (el) => el.child(sep()))
+      .children(visibleGroups.flatMap((ids, i) => [
         ...(i ? [sep()] : []),
         h_flex().gap(2).flex_none().items_center().children(ids.map((id) => panelButton(PANELS.find((p) => p[0] === id)))),
       ]))
+      .when(Boolean(visibleGroups.length && overflowIds.length), (el) => el.child(sep()))
+      .when(Boolean(overflowIds.length), (el) => el.child(overflowButton))
       .child(sep())
       .child(button("emergence-keys", svg("mods/tabs-plus/keyboard.svg").size(14), () => run("mod.open", { name: "emergence-keys" }), "Emergence keys").tooltip(keysKey ? `Emergence keys (${glyphs(keysKey)})` : "Emergence keys"))
       .child(button("emergence-settings", svg("mods/tabs-plus/settings.svg").size(14), () => run("mod.open", { name: "emergence-settings" }), "Emergence settings").tooltip(settingsKey ? `Emergence settings (${glyphs(settingsKey)})` : "Emergence settings"))

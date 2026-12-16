@@ -85,6 +85,22 @@ function showRows(get) {
   return SHOW.map(([id, name, about]) => flip(`show.${id}`, name, about, !off[id], [["sidebar.off", { ...off, [id]: !off[id] }]]));
 }
 
+// Which panels are pinned to the top-right bar (shared tabs.off, {files?, prs?, ...: true}); off moves them to ⋯.
+const TOP_PANELS = [
+  ["files", "Files", "Code files and Markdown preview. Off: moved to the ⋯ menu (Alt+Shift+F still works)."],
+  ["prs", "Git", "Changes, Git log and pull requests. Off: moved to the ⋯ menu (Alt+Shift+R / G still work)."],
+  ["kanban", "Kanban", "Agents in columns by status. Off: moved to the ⋯ menu (Alt+Shift+B still works)."],
+  ["graph", "Agents", "Agent graph, sub-agents and shells. Off: moved to the ⋯ menu (Alt+Shift+A still works)."],
+  ["side", "Side chats", "Forked agent side chats. Off: moved to the ⋯ menu (Alt+Shift+S still works)."],
+  ["excalidraw", "Excalidraw", "Shared whiteboard for you and agents. Off: moved to the ⋯ menu (Alt+Shift+E still works)."],
+  ["skills", "Library", "Installed skills and plugins. Off: moved to the ⋯ menu (Alt+Shift+Y still works)."],
+  ["usage", "Usage", "Agent cost, output and rhythm. Off: moved to the ⋯ menu (Alt+Shift+U still works)."],
+];
+function panelRows(get) {
+  const off = get("tabs.off") ?? {};
+  return TOP_PANELS.map(([id, name, about]) => flip(`panel.${id}`, name, about, !off[id], [["tabs.off", { ...off, [id]: !off[id] }]]));
+}
+
 export function sections(get, known) {
   const names = get("tabs.names") === true, system = get("status.system") !== false, context = get("status.context") !== false;
   const split = get("pr-review.split") === true, big = get("skills.big") === true;
@@ -96,6 +112,7 @@ export function sections(get, known) {
       flip("status.system", "System stats", "CPU, memory, disk and battery in the status bar. Off: not checked at all.", system, [["status.system", !system]]),
       flip("status.context", "Agent context", "The focused agent's context used, and where it compacts (Claude Code, omp, Codex, pi). Off: not read at all.",
         context, [["status.context", !context]])] },
+    { title: "Top bar panels", about: "Panels pinned to the top-right bar. Off moves a panel to the ⋯ menu; its shortcut still works.", rows: panelRows(get) },
     { title: "Git", rows: [flip("prs.split", "Side by side diffs",
       "Old on the left, new on the right; in a panel, it needs about 800 px of diff.",
       split, [["pr-review.split", !split]])] },

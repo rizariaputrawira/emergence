@@ -919,8 +919,6 @@ export default class FilesPlus extends View {
   }
 
   renderHeader(t, narrow) {
-    const wide = Boolean(shared("tabs-plus.wide"));
-    const mainHidden = Boolean(shared("tabs-plus.mainHidden"));
     const rootName = this.root?.split(/[\\/]/).filter(Boolean).pop() ?? "";
     const showBack = narrow && this.narrowView === "editor";
     return h_flex()
@@ -981,19 +979,7 @@ export default class FilesPlus extends View {
           .child(this.iconBtn(t, "files-new-folder", "folder-plus", "New Folder", false, (_e, cx) => this.startInlineEdit("new-folder", { path: this.selectedPath ?? "", dir: this.isFolderPath(this.selectedPath) }, cx)))
       )
       .child(this.iconBtn(t, "files-collapse-all", "collapse-all", "Collapse all folders", false, (_e, cx) => this.collapseAll(cx)))
-      .child(this.iconBtn(t, "files-refresh", "refresh", "Refresh files", this.loading, (_e, cx) => this.refresh(cx)))
-      .when(this.isPanel && !mainHidden, (el) =>
-        el.child(
-          this.iconBtn(
-            t,
-            "files-widen",
-            wide ? "chevrons-right" : "chevrons-left",
-            wide ? "Back to the panel" : "Full size, beside the agent",
-            wide,
-            () => run("tabs-plus.wide")
-          )
-        )
-      );
+      .child(this.iconBtn(t, "files-refresh", "refresh", "Refresh files", this.loading, (_e, cx) => this.refresh(cx)));
   }
 
   renderTree(t, narrow) {

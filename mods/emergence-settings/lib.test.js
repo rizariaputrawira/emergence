@@ -55,7 +55,7 @@ test("side chats: a flip writes only supported harnesses, and side's decide foll
 
 test("toggles: the rows the keyboard walks, in drawn order", () => {
   const secs = sections(of({ "side.supported": OFFER }), { claude: true, opencode: true });
-  expect(toggles(secs).map((r) => r.id)).toEqual(["show.inbox", "show.ports", "show.side-chats", "show.quota", "tabs.names", "status.system", "status.context", "prs.split", "skills.big", "side.claude", "side.opencode", "welcome"]);
+  expect(toggles(secs).map((r) => r.id)).toEqual(["show.inbox", "show.ports", "show.side-chats", "show.quota", "tabs.names", "status.system", "status.context", "panel.files", "panel.prs", "panel.kanban", "panel.graph", "panel.side", "panel.excalidraw", "panel.skills", "panel.usage", "prs.split", "skills.big", "side.claude", "side.opencode", "welcome"]);
 });
 
 test("quota: a row per harness quota supports; installed or available ones switch, and empty before it loads", () => {
@@ -162,4 +162,16 @@ test("Welcome: an action row that opens the welcome page and writes nothing", ()
   const r = row(sections(of({}), null), "welcome");
   expect(r.open).toEqual(["mod.open", { name: "emergence-welcome" }]);
   expect(choose(r, 0)).toEqual([]);
+});
+
+test("top bar panels: all 8 panels default on, flipping writes tabs.off preserving other entries", () => {
+  const ids = ["files", "prs", "kanban", "graph", "side", "excalidraw", "skills", "usage"];
+  const at = (v) => sections(of(v), null);
+  expect(ids.map((id) => row(at({}), `panel.${id}`).on)).toEqual(ids.map(() => true));
+  expect(row(at({}), "panel.usage").writes).toEqual([["tabs.off", { usage: true }]]);
+  const off = at({ "tabs.off": { usage: true, excalidraw: true } });
+  expect(row(off, "panel.usage").on).toBe(false);
+  expect(row(off, "panel.excalidraw").on).toBe(false);
+  expect(row(off, "panel.files").on).toBe(true);
+  expect(row(off, "panel.usage").writes).toEqual([["tabs.off", { usage: false, excalidraw: true }]]);
 });

@@ -762,26 +762,128 @@ describe("minimizing the terminal area (main block)", () => {
     globalThis.window = realWin;
   });
 
-  test("button is absent when panel is hidden, quiet when open, and highlighted with Show terminal label when main is hidden", () => {
+  test("unified panel-sizing control adapts across non-wide, wide-capable, wide-active, and main-hidden states", () => {
     stand.herdr.theme = () => ({ ...colors, selected: "#111111", foreground: "#ffffff", chrome: "#222222", muted: "#888888" });
+    const opened = [];
+    stand.herdr.openOverlay = (spec) => opened.push(spec);
     panel.hidden = true;
     expect(byId(view().render(cx), "terminal-minimize")).toBeUndefined();
 
+    // Non-wide panel (usage): direct hide-terminal toggle
     panel.hidden = false;
-    const hideBtn = byId(view().render(cx), "terminal-minimize");
-    expect(hideBtn).toBeDefined();
-    expect(val(hideBtn, "tooltip")).toBe("Hide terminal (Alt+Shift+M)");
-    expect([val(hideBtn, "role"), val(hideBtn, "accessibility_label")]).toEqual(["button", "Hide terminal"]);
-    expect([val(hideBtn, "bg"), val(hideBtn, "text_color")]).toEqual(["#222222", "#888888"]);
-    expect(words(hideBtn)).toEqual([]);
+    body.active = "usage";
+    const nonWideBtn = byId(view().render(cx), "terminal-minimize");
+    expect(nonWideBtn).toBeDefined();
+    expect(val(nonWideBtn, "tooltip")).toBe("Hide terminal (Alt+Shift+M)");
+    expect([val(nonWideBtn, "role"), val(nonWideBtn, "accessibility_label")]).toEqual(["button", "Hide terminal"]);
+    expect([val(nonWideBtn, "bg"), val(nonWideBtn, "text_color")]).toEqual(["#222222", "#888888"]);
+    expect(words(nonWideBtn)).toEqual([]);
 
+    // Wide-capable panel (files) in split view: quiet icon, click opens unified row-menu
+    body.active = "files";
+    stand.clicks = {};
+    const splitWideBtn = byId(view().render(cx), "terminal-minimize");
+    expect(val(splitWideBtn, "tooltip")).toBe("Panel size (Alt+Shift+M for full width)");
+    expect([val(splitWideBtn, "role"), val(splitWideBtn, "accessibility_label")]).toEqual(["button", "Panel size"]);
+    stand.clicks["terminal-minimize"]();
+    expect(opened.at(-1)).toMatchObject({ mod: "row-menu", kind: "popup" });
+    expect(opened.at(-1).props.items.map((x) => [x[0], x[1]])).toEqual([
+      ["Wide (beside terminal)", "tabs-plus.wide"],
+      ["Full width (hide terminal)", "tabs-plus.minimize"],
+    ]);
+
+    // Wide-active (wideFrom set): highlighted Wide pill, click opens row-menu with Split view
+    const wideView = Object.assign(view(), { wideFrom: { px: 860, hid: true, id: "files" } });
+    stand.clicks = {};
+    const activeWideBtn = byId(wideView.render(cx), "terminal-minimize");
+    expect(val(activeWideBtn, "tooltip")).toBe("Panel size: Wide");
+    expect([val(activeWideBtn, "role"), val(activeWideBtn, "accessibility_label")]).toEqual(["button", "Panel size, wide"]);
+    expect([val(activeWideBtn, "bg"), val(activeWideBtn, "text_color")]).toEqual(["#111111", "#ffffff"]);
+    expect(words(activeWideBtn)).toEqual(["Wide"]);
+    stand.clicks["terminal-minimize"]();
+    expect(opened.at(-1).props.items.map((x) => [x[0], x[1]])).toEqual([
+      ["Split view", "tabs-plus.wide"],
+      ["Full width (hide terminal)", "tabs-plus.minimize"],
+    ]);
+
+    // mainHidden: highlighted Show terminal pill, click restores main directly
     mainNode.hidden = true;
+    stand.clicks = {};
     const restoreBtn = byId(view().render(cx), "terminal-minimize");
     expect(restoreBtn).toBeDefined();
     expect(val(restoreBtn, "tooltip")).toBe("Show terminal (Alt+Shift+M)");
     expect([val(restoreBtn, "role"), val(restoreBtn, "accessibility_label")]).toEqual(["button", "Show terminal"]);
     expect([val(restoreBtn, "bg"), val(restoreBtn, "text_color")]).toEqual(["#111111", "#ffffff"]);
     expect(words(restoreBtn)).toEqual(["Show terminal"]);
+    calls.length = 0;
+    stand.clicks["terminal-minimize"]();
+    expect(calls).toEqual([["layout.resize", { id: "panel", px: 860 }], ["layout.show", { id: "main" }]]);
+  });
+
+  test("Wide -> Full width -> Show terminal restores panel px and the sidebar hidden by wide", () => {
+    sidebar = { id: "sidebar", size: { px: 280 }, hidden: false };
+    saved["sidebar.width"] = 280;
+    body.children = [{ id: "files" }];
+    body.active = "files";
+    panel.hidden = false;
+    panel.size = { px: 860 };
+
+    const v = Object.assign(view(), { wideFrom: { px: 640, hid: true, id: "files" } });
+    sidebar.hidden = true;
+    calls.length = 0;
+    v.toggleMain();
+    expect(calls).toEqual([["layout.hide", { id: "main" }], ["layout.resize", { id: "panel", weight: 1 }]]);
+    expect(saved["tabs-plus.wide"]).toBe(false);
+
+    mainNode.hidden = true;
+    calls.length = 0;
+    v.toggleMain();
+    expect(calls).toEqual([
+      ["layout.resize", { id: "panel", px: 640 }],
+      ["layout.show", { id: "main" }],
+      ["layout.show", { id: "brand" }],
+      ["layout.show", { id: "spaces" }],
+      ["layout.show", { id: "sidebar-footer" }],
+      ["layout.resize", { id: "sidebar", px: 280 }],
+      ["layout.show", { id: "sidebar" }],
+    ]);
+  });
+
+  test("tabs.off moves turned-off panels into ⋯ overflow menu, preserves shortcuts, and shows active panel pill while open", async () => {
+    body.children = [{ id: "files" }, { id: "prs" }, { id: "usage" }];
+    stand.herdr.keys = () => [{ action: "tabs-plus.usage", keys: "alt-shift-u" }];
+    const opened = [];
+    stand.herdr.openOverlay = (spec) => opened.push(spec);
+    saved["tabs.off"] = { usage: true };
+    panel.hidden = true;
+    stand.clicks = {};
+
+    const root = view().render(cx);
+    expect(byId(root, "panel-files")).toBeDefined();
+    expect(byId(root, "panel-prs")).toBeDefined();
+    expect(byId(root, "panel-usage")).toBeUndefined();
+    const moreBtn = byId(root, "panel-more");
+    expect(moreBtn).toBeDefined();
+    expect(val(moreBtn, "tooltip")).toBe("More panels");
+    expect([val(moreBtn, "role"), val(moreBtn, "accessibility_label")]).toEqual(["button", "More panels"]);
+
+    stand.clicks["panel-more"]();
+    expect(opened.at(-1)).toMatchObject({ mod: "row-menu", kind: "popup" });
+    expect(opened.at(-1).props.items).toEqual([
+      ["Usage", "tabs-plus.usage", {}, "mods/tabs-plus/usage.svg", "Alt+Shift+U", false, false],
+    ]);
+
+    // While hidden panel is open (e.g. via shortcut), its active pill renders in the bar
+    panel.hidden = false;
+    body.active = "usage";
+    const openRoot = view().render(cx);
+    expect(byId(openRoot, "panel-usage")).toBeDefined();
+    expect(byId(openRoot, "panel-more")).toBeDefined();
+
+    // Shortcut command still opens a panel hidden via tabs.off
+    panel.hidden = true;
+    const got = await callsFor("usage");
+    expect(got).toEqual([["layout.select", { stack: "panel-body", child: "usage" }], ["layout.resize", { id: "panel", px: 760 }], ["layout.show", { id: "panel" }]]);
   });
 
   test("tabs-plus.mainHidden shared flag tracks toggleMain and restoreMain", async () => {
