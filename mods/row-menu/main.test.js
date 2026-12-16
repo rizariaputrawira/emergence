@@ -86,4 +86,19 @@ describe("RowMenu", () => {
     keyDown({ key: "enter" }, cx);
     expect(ran).toEqual([["files-plus.menu-delete", {}]]);
   });
+
+  test("renders scrollable list with id row-menu-list, flex_none rows, and supports compact mode", () => {
+    items = [["Open", "files-plus.menu-open", {}, "file.svg", "↵", false, false]];
+    const v = makeMenu();
+    let tree = v.render();
+    const list = byId(tree, "row-menu-list");
+    expect(list).toBeDefined();
+    expect(list.calls.some(([k]) => k === "overflow_y_scrollbar")).toBe(true);
+    expect(byId(tree, "rm-0").calls.some(([k]) => k === "flex_none")).toBe(true);
+    expect(byId(tree, "rm-0").calls.some(([k, val]) => k === "h" && val === 31)).toBe(true);
+
+    stand.herdr.props = () => ({ overlay: "ov-1", items, compact: true });
+    tree = v.render();
+    expect(byId(tree, "rm-0").calls.some(([k, val]) => k === "h" && val === 26)).toBe(true);
+  });
 });

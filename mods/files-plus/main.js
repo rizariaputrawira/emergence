@@ -24,7 +24,7 @@ import {
   notify,
 } from "herdr";
 import { holder } from "./keyboard.js";
-import { zoom } from "./window-fit.js";
+import { zoom, windowSize } from "./window-fit.js";
 import {
   BACKDROP,
   baseName,
@@ -769,7 +769,7 @@ export default class FilesPlus extends View {
     });
   }
 
-  openTreeMenu(target) {
+  openTreeMenu(target, event = null) {
     this.menuTarget = target;
     const local = !this.on;
     const platform = this.platformOpts().platform;
@@ -855,8 +855,21 @@ export default class FilesPlus extends View {
       ];
     }
     const splits = items.filter((it) => it[5]).length;
-    const height = Math.min(540, 14 + items.length * 31 + splits * 9);
-    openOverlay({ mod: "row-menu", kind: "popup", width: 260, height, props: { items } });
+    const contentHeight = 16 + items.length * 26 + splits * 7;
+    const winH = windowSize().height;
+    const maxH = Number.isFinite(winH) ? Math.max(200, Math.floor(winH - 24)) : contentHeight;
+    const height = Math.min(contentHeight, maxH);
+    const width = 260;
+    let at;
+    const vp = globalThis.window?.viewport_size?.();
+    if (vp && event?.position) {
+      const z = zoom();
+      const pad = 8;
+      const x = Math.max(pad, Math.min(event.position.x, vp.width - width * z - pad));
+      const y = Math.max(pad, Math.min(event.position.y, vp.height - height * z - pad));
+      at = { x: Math.round(x), y: Math.round(y) };
+    }
+    openOverlay({ mod: "row-menu", kind: "popup", width, height, ...(at ? { at } : {}), props: { items, compact: true } });
   }
 
   startInlineEdit(mode, target, cx) {
@@ -1591,9 +1604,9 @@ export default class FilesPlus extends View {
           .overflow_y_scrollbar()
           .track_scroll(this.treeScroll)
           .p(6)
-          .on_mouse_down("right", (_e, cx) => {
+          .on_mouse_down("right", (e, cx) => {
             cx.stop_propagation();
-            this.openTreeMenu({ path: "", dir: true, isRoot: true });
+            this.openTreeMenu({ path: "", dir: true, isRoot: true }, e);
             cx.notify();
           })
           .children(
@@ -1616,7 +1629,7 @@ export default class FilesPlus extends View {
                 .on_mouse_down("right", (e, cx) => {
                   cx.stop_propagation();
                   this.selectedPath = row.path;
-                  this.openTreeMenu(row);
+                  this.openTreeMenu(row, e);
                   cx.notify();
                 })
                 .on_click((e, cx) => {

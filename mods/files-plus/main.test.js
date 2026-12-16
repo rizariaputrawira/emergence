@@ -746,4 +746,28 @@ describe("FilesPlus Zed behavior", () => {
     expect(wslReveal[1][2]).toContain("/select,");
     expect(notifications).toEqual([]);
   });
+
+  test("right-click menu fits all items in compact mode, clamps height to short viewport, and clamps at above bottom edge", async () => {
+    view = makeView();
+    await flush();
+    const tree = view.render(cx);
+
+    // Normal 900px viewport, right-click near bottom edge (y=850)
+    byId(tree, "file-a.js").calls.find(([k]) => k === "on_mouse_down")[2]({ position: { x: 100, y: 850 } }, cx);
+    const ov = overlays.at(-1);
+    expect(ov.props.compact).toBe(true);
+    const splits = ov.props.items.filter((it) => it[5]).length;
+    const expectedH = 16 + ov.props.items.length * 26 + splits * 7;
+    expect(ov.height).toBe(expectedH);
+    expect(ov.at).toBeDefined();
+    expect(ov.at.y + ov.height).toBeLessThanOrEqual(900 - 8);
+    expect(ov.at.x).toBe(100);
+
+    // Short 400px viewport -> height clamped to 400 - 24 = 376
+    globalThis.window = { viewport_size: () => ({ width: 1600, height: 400 }) };
+    byId(tree, "file-a.js").calls.find(([k]) => k === "on_mouse_down")[2]({ position: { x: 100, y: 350 } }, cx);
+    const ovShort = overlays.at(-1);
+    expect(ovShort.height).toBe(376);
+    expect(ovShort.at.y + ovShort.height).toBeLessThanOrEqual(400 - 8);
+  });
 });

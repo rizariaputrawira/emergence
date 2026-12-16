@@ -5,7 +5,7 @@
 // isn't `stays` (it opens something of its own).
 
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex } from "gpui-base";
+import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import { run, props, theme } from "herdr";
 import { holdKeyboard } from "./dialog.js";
 
@@ -27,6 +27,7 @@ export default class RowMenu extends View {
   init(_props, cx) {
     this.at = firstEnabled(props()?.items ?? []);
     this.handle = cx.focus_handle();
+    this.scroll = ScrollHandle.new();
     this.dialog = holdKeyboard(cx, () => this.handle.focus());
   }
 
@@ -40,29 +41,37 @@ export default class RowMenu extends View {
   async close() { this.dialog.closed(); }
 
   render() {
-    const t = theme(), list = props()?.items ?? [];
+    const t = theme(), p = props() ?? {}, list = p.items ?? [];
+    const compact = Boolean(p.compact);
+    const rowH = compact ? 26 : 31;
+    const splitMy = compact ? 3 : 4;
+    const textSize = compact ? 12.2 : 12.8;
     if (this.at >= list.length || (this.at >= 0 && list[this.at]?.[7]?.disabled)) {
       this.at = firstEnabled(list);
     }
-    return v_flex().id("row-menu").track_focus(this.handle).size_full().min_h(0).p(5).bg(t.popover).text_size(12.8)
+    return v_flex().id("row-menu").track_focus(this.handle).size_full().min_h(0).p(5).bg(t.popover).text_size(textSize)
       .on_key_down((e, cx) => {
-        if (e.key === "down") this.at = stepEnabled(list, this.at, 1);
-        else if (e.key === "up") this.at = stepEnabled(list, this.at, -1);
-        else if (e.key === "enter") {
+        if (e.key === "down") {
+          this.at = stepEnabled(list, this.at, 1);
+          if (this.at >= 0) this.scroll.scroll_to_item(this.at);
+        } else if (e.key === "up") {
+          this.at = stepEnabled(list, this.at, -1);
+          if (this.at >= 0) this.scroll.scroll_to_item(this.at);
+        } else if (e.key === "enter") {
           if (this.at >= 0 && !list[this.at]?.[7]?.disabled) this.choose(this.at);
         } else if (e.key === "escape") this.dialog.dismiss();
         else return;
         cx.notify();
       })
       .child(
-        v_flex().flex_1().min_h(0).overflow_y_scrollbar()
+        v_flex().id("row-menu-list").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll)
           .children(list.map(([label, , , icon, hint, split, , opts], i) => {
             const disabled = Boolean(opts?.disabled);
             const danger = Boolean(opts?.danger) && !disabled;
-            return v_flex()
-              .when(Boolean(split), (el) => el.child(div().mx(7).my(4).h(1).bg(t.border)))
+            return v_flex().flex_none()
+              .when(Boolean(split), (el) => el.child(div().mx(7).my(splitMy).h(1).bg(t.border)))
               .child(
-                h_flex().id(`rm-${i}`).h(31).px(8).gap(9).rounded(7).items_center()
+                h_flex().id(`rm-${i}`).h(rowH).flex_none().px(8).gap(9).rounded(7).items_center()
                   .text_color(disabled ? t.dim : danger ? t.blocked : t.foreground)
                   .when(disabled, (el) => el.opacity(0.55))
                   .when(!disabled, (el) =>
