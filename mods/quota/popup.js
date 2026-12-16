@@ -25,6 +25,8 @@ export class QuotaPopup {
     this.dialog = holdKeyboard(cx, () => this.handle.focus());
     this.scroll = ScrollHandle.new();
     this.focusId = props()?.harness ?? null;
+    this.sel = "refresh";
+    cx.timer.every(30000, (cx2) => cx2.notify());
   }
 
   async close() {
@@ -32,9 +34,18 @@ export class QuotaPopup {
   }
 
   key(e, cx) {
-    if (e.key !== "escape") return;
-    this.dialog.dismiss();
-    cx.stop_propagation();
+    if (e.key === "escape") { this.dialog.dismiss(); cx.stop_propagation(); return; }
+    if (e.key === "tab" || e.key === "left" || e.key === "right") {
+      this.sel = this.sel === "refresh" ? "settings" : "refresh";
+      cx.stop_propagation();
+      cx.notify();
+      return;
+    }
+    if (e.key === "enter") {
+      if (this.sel === "refresh") { setShared("quota.refreshAt", Date.now()); cx.notify(); }
+      else { this.dialog.dismiss(true); run("mod.open", { name: "emergence-settings" }); }
+      cx.stop_propagation();
+    }
   }
 
   windowRow(t, w, now) {
@@ -42,7 +53,7 @@ export class QuotaPopup {
     const left = Math.max(0, 100 - used);
     const lvl = levelOf(w.usedPct);
     const ink = inkFor(t, lvl);
-    const fill = barFillPx(w.usedPct, TRACK_W);
+    const pctW = `${Math.max(0, Math.min(100, w.usedPct))}%`;
     const rst = formatReset(w.resetsAt, now);
     return v_flex().gap(4)
       .child(h_flex().items_center().justify_between().text_size(11)
@@ -51,8 +62,8 @@ export class QuotaPopup {
           .child(div().text_color(ink).child(`${used}% used`))
           .child(div().text_color(t.dim).child(`(${left}% left)`)))
         .when(Boolean(rst), (el) => el.child(div().text_color(t.dim).child(`resets in ${rst}`))))
-      .child(div().w(TRACK_W).h(6).rounded(3).bg(t.raised).overflow_hidden()
-        .when(fill > 0, (el) => el.child(div().w(fill).h(6).rounded(3).bg(ink))));
+      .child(div().w_full().h(6).rounded(3).bg(t.raised).overflow_hidden()
+        .when(used > 0, (el) => el.child(div().w(pctW).h(6).rounded(3).bg(ink))));
   }
 
   card(t, row, now) {
@@ -89,11 +100,11 @@ export class QuotaPopup {
       .child(v_flex().id("qp-list").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).gap(12)
         .children(list.length ? list.map((r) => this.card(t, r, now)) : [div().py(12).text_color(t.dim).child("No active harness quota data")]))
       .child(h_flex().flex_none().gap(8).justify_end()
-        .child(dialogButton(t, "qp-refresh", "Refresh", false, false, (_e, cx) => {
+        .child(dialogButton(t, "qp-refresh", "Refresh", this.sel === "refresh", false, (_e, cx) => {
           setShared("quota.refreshAt", Date.now());
           cx.notify();
         }))
-        .child(dialogButton(t, "qp-settings", "Settings", false, false, () => {
+        .child(dialogButton(t, "qp-settings", "Settings", this.sel === "settings", false, () => {
           this.dialog.dismiss(true);
           run("mod.open", { name: "emergence-settings" });
         })));

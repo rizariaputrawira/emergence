@@ -465,7 +465,7 @@ describe("FilesPlus Zed behavior", () => {
     expect(m["Paste"][7]?.disabled).toBe(true);
     expect(m["Undo"][7]?.disabled).toBe(true);
     expect(m["Redo"][7]?.disabled).toBe(true);
-    expect(m["Trash"]).toBeDefined();
+    expect(m["Delete (Undoable)"]).toBeDefined();
     expect(m["Delete Permanently…"][7]?.danger).toBe(true);
 
     // Folder menu
@@ -481,7 +481,7 @@ describe("FilesPlus Zed behavior", () => {
     m = labelMap(items);
     expect(m["New File…"]).toBeDefined();
     expect(m["Paste"][7]?.disabled).toBe(true);
-    expect(m["Trash"]).toBeUndefined();
+    expect(m["Delete (Undoable)"]).toBeUndefined();
     expect(m["Copy Path"]).toBeDefined();
   });
 

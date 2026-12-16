@@ -20,7 +20,7 @@ export const shapesIn = (elements) => elements.filter((e) => e && !e.isDeleted &
 // One `stat` listing of the drawings folder ($1): each drawing's size and modified time. Its sum ("size:mtime") is what
 // index.json keeps, so a drawing whose sum differs from its entry's changed since the window read it. Exits 0 whenever the
 // folder is there, so an empty listing means no drawings rather than a failed one.
-export const LIST = 'cd "$1" 2>/dev/null || exit 1; for f in *.excalidraw; do [ -f "$f" ] && stat -f "%z %m %N" -- "$f"; done; exit 0';
+export const LIST = 'cd "$1" 2>/dev/null || exit 1; for f in *.excalidraw; do [ -f "$f" ] && (stat -f "%z %m %N" -- "$f" 2>/dev/null || stat -c "%s %Y %n" -- "$f" 2>/dev/null); done; exit 0';
 export const listed = (stdout) => stdout.split("\n").map((l) => l.match(/^(\d+) (\d+) (.+)$/)).filter(Boolean)
   .map(([, size, mtime, name]) => ({ name, size: Number(size), sum: `${size}:${mtime}`, modified: Number(mtime) * 1000 }));
 
@@ -28,8 +28,15 @@ export const listed = (stdout) => stdout.split("\n").map((l) => l.match(/^(\d+) 
 // Is the drawing at path still the version sum (store's size:mtime)? Checked just before drawing its picture, so a picture
 // made from newer content is never saved under an older version's name.
 export const atVersion = async (exec, path, sum) => {
-  const st = await exec("stat", ["-f", "%z:%m", path]).catch(() => null);
-  return st?.code === 0 && st.stdout.trim() === sum;
+  const bsd = await exec("stat", ["-f", "%z:%m", path]).catch(() => null);
+  if (bsd?.code === 0 && /^\d+:\d+$/.test(bsd.stdout.trim())) return bsd.stdout.trim() === sum;
+  const gnu = await exec("stat", ["-c", "%s:%Y", path]).catch(() => null);
+  if (gnu?.code === 0 && /^\d+:\d+$/.test(gnu.stdout.trim())) return gnu.stdout.trim() === sum;
+  for (const py of ["python3", "python"]) {
+    const r = await exec(py, ["-c", "import os,sys;s=os.stat(sys.argv[1]);print(f'{s.st_size}:{int(s.st_mtime)}')", path]).catch(() => null);
+    if (r?.code === 0) return r.stdout.trim() === sum;
+  }
+  return false;
 };
 export async function eachAtMost(items, n, f) {
   let next = 0;

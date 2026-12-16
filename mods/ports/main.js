@@ -188,19 +188,20 @@ export default class Ports extends View {
     openOverlay({ mod: "port-card", kind: "window", key: "port-card", width: CARD.width, height: cardHeight(s, who), props: { server: s, who, ask } });
   }
 
-  key(k, cx) {
-    if (k !== "h" && k !== "l") k = listKey(k); // j/k beside ↑/↓; not h/l: ← opens a port's card (Stop is there)
+  key(k, cx, held = false) {
+    if (k !== "h" && k !== "l") k = listKey(k); // j/k beside ↑/↓
     if (k === "ctrl-k") return run("inbox.focus");
     if (k === "ctrl-j") return run("side-chats.down");
     if (k === "ctrl-l" || k === "escape") return back();
-    if (["up", "down", "enter", "left"].includes(k) && this.sectionFolded()) return this.takeKeys(); // the keys below: folded, with the keyboard still here, they only open it
+    if (["up", "down", "enter", "backspace", "delete"].includes(k) && this.sectionFolded()) return this.takeKeys(); // the keys below: folded, with the keyboard still here, they only open it
     const rows = this.rows, i = rows.findIndex((r) => r.key === this.cur);
     if (k === "up" || k === "down") {
       const j = Math.max(0, Math.min(rows.length - 1, i + (k === "up" ? -1 : 1)));
       this.cur = rows[j]?.key ?? null;
       if (this.cur) this.list.scroll_to_item(j);
-    } else if ((k === "enter" || k === "left") && i >= 0) {
-      this.card(rows[i], this.who(rows[i], this.model()), k === "left" && rows[i].owner.kind !== "docker"); // never Stop Docker
+    } else if ((k === "enter" || (!held && (k === "backspace" || k === "delete"))) && i >= 0) {
+      const stop = k === "backspace" || k === "delete";
+      this.card(rows[i], this.who(rows[i], this.model()), stop && rows[i].owner.kind !== "docker"); // never Stop Docker
     }
     cx.notify();
   }
@@ -250,7 +251,7 @@ export default class Ports extends View {
       .on_click(() => { this.cur = s.key; this.card(s, w); })
       .child(div().id(`port-kind-${s.key}`).flex_none().tooltip(what).child(svg(ICON(icon)).size(14).text_color(t.muted)))
       .child(div().flex_none().text_size(13).text_color(t.foreground).child(`:${s.port}`))
-      .child(div().flex_none().text_size(12).text_color(t.muted).child(s.command))
+      .child(div().min_w(0).truncate().text_size(12).text_color(t.muted).child(s.command))
       .child(over && s.web ? h_flex().flex_1().justify_end().child(open) : owner);
   }
 
@@ -288,7 +289,7 @@ export default class Ports extends View {
     if (this.ringed && shared("sidebar.keys") !== "ports") setShared("sidebar.keys", "ports"); // which way a switched-off inbox passes the keyboard
     this.openAsked(cx, rows);
     const root = v_flex().id("ports").size_full().min_h(0).bg(t.chrome).text_size(13)
-      .on_size_change((size) => this.shown(size)).track_focus(this.fh).on_key_down((e, cx) => this.key(e.keystroke, cx));
+      .on_size_change((size) => this.shown(size)).track_focus(this.fh).on_key_down((e, cx) => this.key(e.keystroke, cx, e.is_held));
     if (hidden) return root;
     if (this.error || !rows.length) {
       return root
@@ -299,7 +300,7 @@ export default class Ports extends View {
     const section = root
       .child(h_flex().h(HEADER_H).pt(10).pl(16).pr(12).flex_none().items_center()
         .child(foldTitle(t, { id: "ports-fold", label: "Ports", count: rows.length, medium: true, folded, toggle: () => this.toggleSection() }))
-        .child(div().flex_1()).when(this.ringed && !folded, (el) => el.child(div().flex_none().text_size(11).text_color(t.muted).child(rows.find((r) => r.key === this.cur)?.owner.kind === "docker" ? "↵ details" : "↵ details  ← stop")))); // what key() does
+        .child(div().flex_1()).when(this.ringed && !folded, (el) => el.child(div().flex_none().text_size(11).text_color(t.muted).child(rows.find((r) => r.key === this.cur)?.owner.kind === "docker" ? "↵ details" : "↵ details  ⌫ stop")))); // what key() does
     if (folded) return section.child(div().flex_1()).child(this.working(t));
     const model = this.model();
     return section

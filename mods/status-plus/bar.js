@@ -185,10 +185,12 @@ export class Bar {
     const space = spaces().find((s) => s.active);
     const list = agents();
     const needs = list.filter((a) => a.status === "blocked").length;
-    const label = (icon, text) => h_flex().gap(6).items_center().child(svg(`mods/workspace-chrome/${icon}.svg`).size(13)).child(text);
+    const label = (icon, text) => h_flex().min_w(0).gap(6).items_center().child(svg(`mods/workspace-chrome/${icon}.svg`).size(13).flex_none()).child(div().min_w(0).truncate().child(text));
     const ink = levelInk(t);
     const segs = this.segs();
     const seg = (s) => h_flex().id(`sys-${s.id}`).h(22).px(6).gap(6).items_center().rounded(6).text_color(ink[s.level])
+      .role("button").accessibility_label(s.tip || s.name || s.id)
+      .when(Boolean(s.tip), (el) => el.tooltip(s.tip))
       .hover((x) => x.bg(t.hover))
       .when(s.id !== "ctx", (el) => el.cursor_pointer().on_click(() => this.open(s.id === "battery" ? "cpu" : s.id)))
       .when(s.id === "ctx" && s.level !== "off", (el) => el.cursor_pointer().on_click(() => this.openContext()))

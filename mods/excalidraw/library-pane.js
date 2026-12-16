@@ -9,7 +9,7 @@ import { repoName, ago, when, suggestRepo, unseen } from "./library.js";
 import { menuModel, exportMenu } from "./export-menu.js";
 
 const PREVIEW_W = 216, PREVIEW_H = 132; // the stored sketch is 144 × 88: the same shape, bigger
-const REAL_W = 272, REAL_H = 150; // the real preview's room: the pane's width, its shape kept
+const REAL_W = 252, REAL_H = 150; // the real preview's room: the pane's width, its shape kept
 
 // real: the drawing as the canvas shows it (library-view.js realPreview), fitted; until it's made, the stored sketch.
 const preview = (t, r, dim, real) => {
@@ -33,12 +33,12 @@ export function drawingPane(v, t, r, now, real = null) {
     .child(preview(t, r, false, real))
     .child(v_flex().gap(4)
       .child(v.renaming === r.name
-        ? Input.new(v.renameInput).h(26).px(6).rounded(5).border(1).border_color(t.accent).bg(t.input).text_size(14)
+        ? Input.new(v.renameInput).h(26).px(6).rounded(5).border(1).border_color(t.accent).bg(t.surface).text_size(14)
         : div().text_size(14).font_weight(600).truncate().child(`${r.pinned ? "★ " : ""}${r.title}`))
       .child(div().text_size(12).text_color(t.muted).truncate().child(`${r.name} · ${r.nodes ?? 0} shapes`))
       .child(div().text_size(12).text_color(t.muted).truncate().child(`${filed} · file changed ${ago(when(r), now)}${ago(when(r), now) === "now" ? "" : " ago"}`))
-      .when(unseen(r), (el) => el.child(h_flex().gap(6).items_center().text_size(12).text_color(t.blocked)
-        .child(div().w(6).h(6).rounded_full().bg(t.blocked)).child("Changed since you last looked")))
+      .when(unseen(r), (el) => el.child(h_flex().gap(6).items_center().text_size(12).text_color(t.working)
+        .child(div().w(6).h(6).rounded_full().bg(t.working)).child("Changed since you last looked")))
       .when(!!r.broken, (el) => el.child(div().text_size(12).text_color(t.blocked).truncate().child(`Can't read it: ${r.broken}`))))
     .child(v.picking === r.name ? picker(v, t, r) : v.exportFor === r.name ? exportPart(v, t, r) : v_flex().gap(1)
       .child(action(t, "act-open", "Open", "↵", (cx) => v.open(r, cx)))

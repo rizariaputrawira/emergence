@@ -44,6 +44,8 @@ import {
   dropDeletedTabs,
   serializeSession,
   deserializeSession,
+  saveWorkspaceDrafts,
+  takeWorkspaceDraft,
   flattenTree,
   nextCopyName,
   isDescendantOrSame,
@@ -138,6 +140,7 @@ export default class FilesPlus extends View {
     this.sessions = this.loadSessions();
     this.tabState = { tabs: [], active: null };
     this.tabData = new Map();
+    this.drafts = new Map();
     this.copies = new Set();
 
     this.entries = new Map();
@@ -363,8 +366,9 @@ export default class FilesPlus extends View {
     this.entries.set(
       path,
       entries
-        .slice(0, Math.max(0, Math.min(PER_FOLDER, TOTAL - used)))
+        .slice()
         .sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name))
+        .slice(0, Math.max(0, Math.min(PER_FOLDER, TOTAL - used)))
     );
     if (entries.length > PER_FOLDER || used + entries.length > TOTAL) this.limited = true;
   }
@@ -374,6 +378,7 @@ export default class FilesPlus extends View {
     const visiting = next !== this.context?.key;
     if (visiting) {
       if (this.context) {
+        saveWorkspaceDrafts(this.drafts, this.context.key, this.tabState, this.tabData);
         this.persistSession();
         this.context.watch?.pending?.cancel();
       }
@@ -381,6 +386,7 @@ export default class FilesPlus extends View {
       this.tabData.clear();
 
       const saved = deserializeSession(this.sessions.get(next));
+      const wsDrafts = this.drafts.get(next);
       this.context = { key: next, cwd, on, dirtyAt: 0 };
       this.root = cwd;
       this.on = on;
@@ -392,10 +398,12 @@ export default class FilesPlus extends View {
       this.limited = false;
       this.loading = false;
       this.inlineEdit = null;
-      this.tabState = { tabs: saved.tabs, active: saved.active };
+      const tabsWithDrafts = saved.tabs.map((t) => (wsDrafts?.has(t.path) ? { ...t, dirty: true, preview: false } : t));
+      this.tabState = { tabs: tabsWithDrafts, active: saved.active };
       this.narrowView = saved.active ? "editor" : "tree";
       for (const tab of this.tabState.tabs) {
-        this.loadTab(tab.path, cx, { quiet: true });
+        const restoreDraft = takeWorkspaceDraft(this.drafts, next, tab.path);
+        this.loadTab(tab.path, cx, { quiet: true, restoreDraft });
       }
     }
 
@@ -635,7 +643,14 @@ export default class FilesPlus extends View {
         ed.on("change", (_e, cx3) => {
           const val = ed.value();
           data.draft = val;
-          data.rev = (data.rev ?? 0) + 1;
+          data.revSeq = (data.revSeq ?? 0) + 1;
+          const seq = data.revSeq;
+          cx3.timer.after(250, (cx4) => {
+            if (data.revSeq === seq) {
+              data.rev = (data.rev ?? 0) + 1;
+              cx4.notify();
+            }
+          });
           const isDirty = val !== data.savedText;
           const activeTab = this.tabState.tabs.find((x) => x.path === data.path);
           if (activeTab) {
@@ -684,6 +699,7 @@ export default class FilesPlus extends View {
   }
 
   forceCloseTab(path, cx) {
+    if (this.context?.key) takeWorkspaceDraft(this.drafts, this.context.key, path);
     this.releaseTabData(path, cx);
     this.tabState = closeTab(this.tabState, path);
     if (!this.tabState.tabs.length && this.panelWidth < NARROW_PANEL_PX) this.narrowView = "tree";
@@ -703,13 +719,29 @@ export default class FilesPlus extends View {
       data.savedText = content;
       data.draft = content;
       data.conflict = false;
+      data.saveError = null;
       data.diskChanged = false;
       tab.dirty = false;
+      if (this.context?.key) takeWorkspaceDraft(this.drafts, this.context.key, path);
       if (closeAfter) this.forceCloseTab(path, cx);
       else cx.notify();
       return true;
-    } catch {
-      data.conflict = true;
+    } catch (err) {
+      const msg = String(err?.message ?? err ?? "");
+      const isConflict = !overwrite && /conflict|changed|mismatch|expected/i.test(msg);
+      if (isConflict) {
+        data.conflict = true;
+        data.saveError = null;
+      } else {
+        data.conflict = false;
+        data.saveError = msg || "Could not write file";
+      }
+      if (closeAfter) {
+        this.tabState = { ...this.tabState, active: path };
+        notify({ title: "Could not save file", body: isConflict ? `${baseName(path)} changed on disk.` : data.saveError, level: "error" });
+      } else if (!isConflict) {
+        notify({ title: "Could not save file", body: data.saveError, level: "error" });
+      }
       cx.notify();
       return false;
     }
@@ -783,8 +815,8 @@ export default class FilesPlus extends View {
 
     const historyItems = local
       ? [
-          [undoLabel, "files-plus.menu-undo", {}, ICON("undo-2"), hint("undo"), true, false, { disabled: !undoTop }],
-          [redoLabel, "files-plus.menu-redo", {}, ICON("redo-2"), hint("redo"), false, false, { disabled: !redoTop }],
+          [undoLabel, "files-plus.menu-undo", {}, ICON("undo-2"), hint("undo"), true, true, { disabled: !undoTop }],
+          [redoLabel, "files-plus.menu-redo", {}, ICON("redo-2"), hint("redo"), false, true, { disabled: !redoTop }],
         ]
       : [];
 
@@ -794,10 +826,10 @@ export default class FilesPlus extends View {
         ...(local ? [["New File…", "files-plus.menu-new-file", {}, ICON("file-plus")]] : []),
         ...(local ? [["New Folder…", "files-plus.menu-new-folder", {}, ICON("folder-plus")]] : []),
         ...(local ? [["Reveal in File Manager", "files-plus.menu-reveal", {}, ICON("external-link"), "", true]] : []),
-        ...(local ? [["Paste", "files-plus.menu-paste", {}, ICON("clipboard-paste"), hint("paste"), true, false, { disabled: !canPaste }]] : []),
+        ...(local ? [["Paste", "files-plus.menu-paste", {}, ICON("clipboard-paste"), hint("paste"), true, true, { disabled: !canPaste }]] : []),
         ...historyItems,
-        ["Copy Path", "files-plus.menu-copy-abs", {}, ICON("copy"), hint("copyPath"), true],
-        ["Collapse All Entries", "files-plus.menu-collapse-all", {}, ICON("collapse-all"), "", true],
+        ["Copy Path", "files-plus.menu-copy-abs", {}, ICON("copy"), hint("copyPath"), true, true],
+        ["Collapse All Entries", "files-plus.menu-collapse-all", {}, ICON("collapse-all"), "", true, true],
       ];
     } else if (target.dir) {
       const expanded = this.folders.has(target.path);
@@ -807,48 +839,48 @@ export default class FilesPlus extends View {
         ...(local ? [["Reveal in File Manager", "files-plus.menu-reveal", {}, ICON("external-link"), "", true]] : []),
         ...(local
           ? [
-              ["Cut", "files-plus.menu-cut", {}, ICON("scissors"), hint("cut"), true],
-              ["Copy", "files-plus.menu-copy", {}, ICON("copy"), hint("copy")],
-              ["Duplicate", "files-plus.menu-duplicate", {}, ICON("copy-plus"), hint("duplicate")],
-              ["Paste", "files-plus.menu-paste", {}, ICON("clipboard-paste"), hint("paste"), false, false, { disabled: !canPaste }],
+              ["Cut", "files-plus.menu-cut", {}, ICON("scissors"), hint("cut"), true, true],
+              ["Copy", "files-plus.menu-copy", {}, ICON("copy"), hint("copy"), false, true],
+              ["Duplicate", "files-plus.menu-duplicate", {}, ICON("copy-plus"), hint("duplicate"), false, true],
+              ["Paste", "files-plus.menu-paste", {}, ICON("clipboard-paste"), hint("paste"), false, true, { disabled: !canPaste }],
             ]
           : []),
         ...historyItems,
-        ["Copy Path", "files-plus.menu-copy-abs", {}, ICON("copy"), hint("copyPath"), true],
-        ["Copy Relative Path", "files-plus.menu-copy-rel", {}, ICON("copy"), hint("copyRelPath")],
-        [expanded ? "Collapse Folder" : "Expand Folder", "files-plus.menu-toggle-folder", {}, ICON(expanded ? "chevron-down" : "chevron-right"), "", true],
-        ["Collapse All Entries", "files-plus.menu-collapse-all", {}, ICON("collapse-all")],
+        ["Copy Path", "files-plus.menu-copy-abs", {}, ICON("copy"), hint("copyPath"), true, true],
+        ["Copy Relative Path", "files-plus.menu-copy-rel", {}, ICON("copy"), hint("copyRelPath"), false, true],
+        [expanded ? "Collapse Folder" : "Expand Folder", "files-plus.menu-toggle-folder", {}, ICON(expanded ? "chevron-down" : "chevron-right"), "", true, true],
+        ["Collapse All Entries", "files-plus.menu-collapse-all", {}, ICON("collapse-all"), "", false, true],
         ...(local
           ? [
               ["Rename…", "files-plus.menu-rename", {}, ICON("pencil"), hint("rename"), true],
-              ["Trash", "files-plus.menu-trash", {}, ICON("trash"), hint("trash")],
+              ["Delete (Undoable)", "files-plus.menu-trash", {}, ICON("trash"), hint("trash"), false, true],
               ["Delete Permanently…", "files-plus.menu-delete", {}, ICON("trash-2"), hint("deletePermanent"), false, true, { danger: true }],
             ]
           : []),
       ];
     } else {
       items = [
-        ["Open", "files-plus.menu-open", {}, ICON("file"), hint("open")],
+        ["Open", "files-plus.menu-open", {}, ICON("file"), hint("open"), false, true],
         ...(local ? [["Open in Default App", "files-plus.menu-open-default", {}, ICON("external-link")]] : []),
         ...(local ? [["Reveal in File Manager", "files-plus.menu-reveal", {}, ICON("folder-open")]] : []),
         ...(local ? [["New File…", "files-plus.menu-new-file", {}, ICON("file-plus"), "", true]] : []),
         ...(local ? [["New Folder…", "files-plus.menu-new-folder", {}, ICON("folder-plus")]] : []),
         ...(local
           ? [
-              ["Cut", "files-plus.menu-cut", {}, ICON("scissors"), hint("cut"), true],
-              ["Copy", "files-plus.menu-copy", {}, ICON("copy"), hint("copy")],
-              ["Duplicate", "files-plus.menu-duplicate", {}, ICON("copy-plus"), hint("duplicate")],
-              ["Paste", "files-plus.menu-paste", {}, ICON("clipboard-paste"), hint("paste"), false, false, { disabled: !canPaste }],
+              ["Cut", "files-plus.menu-cut", {}, ICON("scissors"), hint("cut"), true, true],
+              ["Copy", "files-plus.menu-copy", {}, ICON("copy"), hint("copy"), false, true],
+              ["Duplicate", "files-plus.menu-duplicate", {}, ICON("copy-plus"), hint("duplicate"), false, true],
+              ["Paste", "files-plus.menu-paste", {}, ICON("clipboard-paste"), hint("paste"), false, true, { disabled: !canPaste }],
             ]
           : []),
         ...historyItems,
-        ["Copy Path", "files-plus.menu-copy-abs", {}, ICON("copy"), hint("copyPath"), true],
-        ["Copy Relative Path", "files-plus.menu-copy-rel", {}, ICON("copy"), hint("copyRelPath")],
-        ["Collapse All Entries", "files-plus.menu-collapse-all", {}, ICON("collapse-all"), "", true],
+        ["Copy Path", "files-plus.menu-copy-abs", {}, ICON("copy"), hint("copyPath"), true, true],
+        ["Copy Relative Path", "files-plus.menu-copy-rel", {}, ICON("copy"), hint("copyRelPath"), false, true],
+        ["Collapse All Entries", "files-plus.menu-collapse-all", {}, ICON("collapse-all"), "", true, true],
         ...(local
           ? [
               ["Rename…", "files-plus.menu-rename", {}, ICON("pencil"), hint("rename"), true],
-              ["Trash", "files-plus.menu-trash", {}, ICON("trash"), hint("trash")],
+              ["Delete (Undoable)", "files-plus.menu-trash", {}, ICON("trash"), hint("trash"), false, true],
               ["Delete Permanently…", "files-plus.menu-delete", {}, ICON("trash-2"), hint("deletePermanent"), false, true, { danger: true }],
             ]
           : []),
@@ -874,6 +906,8 @@ export default class FilesPlus extends View {
 
   startInlineEdit(mode, target, cx) {
     if (this.on) return;
+    if (this.panelWidth < NARROW_PANEL_PX) this.narrowView = "tree";
+    else this.treeOpen = true;
     const dir = mode === "rename" ? parentDir(target?.path ?? "") : (target?.dir ? target.path : parentDir(target?.path ?? ""));
     if (dir && !this.folders.has(dir)) this.toggleFolder(dir, cx);
     this.inlineEdit = {
@@ -1122,6 +1156,7 @@ export default class FilesPlus extends View {
           { kind: "trash", origPath: target.path, isDir: Boolean(target.dir), stashPath: res.stashPath, closedTabs },
           cx2
         );
+        notify({ title: `Deleted ${baseName(target.path)}`, body: "Moved to session undo · Ctrl+Z to restore", level: "info" });
         await this.refreshDirs([parentDir(target.path)], context);
       } finally {
         this.mutating = false;
@@ -1417,13 +1452,15 @@ export default class FilesPlus extends View {
       }
     }
     if (k === "down") {
-      const next = rows[Math.min(rows.length - 1, idx + 1)];
-      if (next) this.selectedPath = next.path;
+      const nextIdx = Math.min(rows.length - 1, idx + 1);
+      const next = rows[nextIdx];
+      if (next) { this.selectedPath = next.path; this.treeScroll.scroll_to_item(nextIdx); }
       cx.notify();
       cx.stop_propagation();
     } else if (k === "up") {
-      const prev = rows[Math.max(0, idx <= 0 ? 0 : idx - 1)];
-      if (prev) this.selectedPath = prev.path;
+      const prevIdx = Math.max(0, idx <= 0 ? 0 : idx - 1);
+      const prev = rows[prevIdx];
+      if (prev) { this.selectedPath = prev.path; this.treeScroll.scroll_to_item(prevIdx); }
       cx.notify();
       cx.stop_propagation();
     } else if (k === "enter" && idx >= 0) {
@@ -1469,6 +1506,8 @@ export default class FilesPlus extends View {
       .text_color(active ? t.foreground : t.dim)
       .when(active, (el) => el.bg(t.selected))
       .hover((s) => s.bg(t.hover).text_color(t.foreground))
+      .role("button")
+      .accessibility_label(tip)
       .tooltip(tip)
       .on_mouse_down("left", stop)
       .on_click(onClick)
@@ -1521,8 +1560,11 @@ export default class FilesPlus extends View {
       .child(
         this.iconBtn(t, "files-filter-btn", "search", "Filter files", this.filterOpen, (_e, cx) => {
           this.filterOpen = !this.filterOpen;
-          if (this.filterOpen) cx.timer.after(16, () => this.filterBox.focus());
-          else {
+          if (this.filterOpen) {
+            if (this.panelWidth < NARROW_PANEL_PX) this.narrowView = "tree";
+            else this.treeOpen = true;
+            cx.timer.after(16, () => this.filterBox.focus());
+          } else {
             this.filterQuery = "";
             this.filterBox.set_value("");
             this.filterBox.blur();
@@ -1562,6 +1604,11 @@ export default class FilesPlus extends View {
             .border_color(t.border)
             .child(svg(ICON("search")).size(13).flex_none().text_color(t.dim))
             .child(Input.new(this.filterBox).flex_1().h_full().text_size(12).text_color(t.foreground))
+            .when(Boolean(this.filterQuery), (x) => x.child(div().flex_none().text_size(11).text_color(t.dim).child(String(rows.length)))
+              .child(div().id("files-filter-clear").role("button").accessibility_label("Clear filter").flex_none().px(4).py(2).rounded(4).text_size(11).text_color(t.dim)
+                .cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Clear filter")
+                .on_mouse_down("left", stop)
+                .on_click((_e, cx2) => { this.filterBox.set_value(""); this.filterQuery = ""; cx2.notify(); }).child("✕")))
         )
       )
       .when(Boolean(ed), (el) =>
@@ -1611,7 +1658,9 @@ export default class FilesPlus extends View {
           })
           .children(
             rows.map((row) => {
-              const sel = row.path === this.selectedPath || row.path === this.tabState.active;
+              const keySel = row.path === this.selectedPath, activeTab = row.path === this.tabState.active;
+              const sel = keySel || activeTab;
+              const parentDir = this.filterQuery?.trim() && row.path.includes("/") ? row.path.slice(0, row.path.lastIndexOf("/")) : "";
               const isCut = this.clipboard?.mode === "cut" && this.clipboard.root === this.root && isDescendantOrSame(this.clipboard.path, row.path);
               return h_flex()
                 .id(`file-${row.path}`)
@@ -1625,6 +1674,7 @@ export default class FilesPlus extends View {
                 .cursor_pointer()
                 .when(isCut, (el) => el.opacity(0.5))
                 .when(sel, (el) => el.bg(t.selected))
+                .when(keySel, (el) => el.border_l_2().border_color(t.accent))
                 .when(!sel, (el) => el.hover((s) => s.bg(t.hover)))
                 .on_mouse_down("right", (e, cx) => {
                   cx.stop_propagation();
@@ -1633,6 +1683,7 @@ export default class FilesPlus extends View {
                   cx.notify();
                 })
                 .on_click((e, cx) => {
+                  this.focusHandle.focus();
                   if (row.dir) this.toggleFolder(row.path, cx);
                   else this.openFileTab(row.path, cx, { preview: e.click_count < 2 });
                 })
@@ -1642,12 +1693,14 @@ export default class FilesPlus extends View {
                     : div().w(12).flex_none()
                 )
                 .child(svg(ICON(row.dir ? (row.open ? "folder-open" : "folder") : "file")).size(14).flex_none().text_color(t.muted))
-                .child(div().flex_1().min_w(0).truncate().text_size(12.5).child(row.name))
+                .child(h_flex().flex_1().min_w(0).gap(6).items_baseline()
+                  .child(div().min_w(0).truncate().text_size(12.5).child(row.name))
+                  .when(Boolean(parentDir), (el) => el.child(div().min_w(0).truncate().text_size(11).text_color(t.dim).child(parentDir))))
                 .when(Boolean(row.mark), (el) =>
                   el.child(
                     div()
                       .text_size(11)
-                      .text_color(row.mark === "A" ? t.ansi2 : row.mark === "D" || row.mark === "U" ? t.ansi1 : t.blocked)
+                      .text_color(row.mark === "A" ? t.ansi2 : row.mark === "D" || row.mark === "U" ? t.ansi1 : t.working)
                       .child(row.mark)
                   )
                 );
@@ -1756,17 +1809,22 @@ export default class FilesPlus extends View {
         .child(svg(ICON(iconName)).size(12))
         .child(label);
 
+    const viewerWidth = this.panelWidth - (this.treeOpen && this.panelWidth >= NARROW_PANEL_PX ? TREE_W : 0);
+    const canSplit = viewerWidth >= NARROW_SPLIT_PX;
+    const tightBar = viewerWidth < 420;
     return h_flex()
       .id("files-subbar")
-      .h(30)
+      .min_h(30)
       .flex_none()
       .px(12)
-      .gap(8)
+      .py(tightBar ? 4 : 0)
+      .gap(6)
+      .when(tightBar, (el) => el.flex_wrap())
       .items_center()
       .border_b(1)
       .border_color(t.border)
       .bg(t.background)
-      .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(tab.path))
+      .child(div().flex_1().min_w(60).truncate().text_size(11.5).text_color(t.dim).child(tab.path))
       .when(Boolean(data?.bytes), (el) =>
         el.child(div().flex_none().text_size(11).text_color(t.dim).child(formatBytes(data.bytes)))
       )
@@ -1797,7 +1855,7 @@ export default class FilesPlus extends View {
             .rounded(6)
             .bg(t.raised)
             .child(segBtn("md-mode-source", "Source", "code", tab.mdMode === "source", (_e, cx) => this.setMdMode(tab.path, "source", cx)))
-            .child(segBtn("md-mode-split", "Split", "columns", tab.mdMode === "split", (_e, cx) => this.setMdMode(tab.path, "split", cx)))
+            .when(canSplit, (el) => el.child(segBtn("md-mode-split", "Split", "columns", tab.mdMode === "split", (_e, cx) => this.setMdMode(tab.path, "split", cx))))
             .child(segBtn("md-mode-preview", "Preview", "eye", tab.mdMode === "preview", (_e, cx) => this.setMdMode(tab.path, "preview", cx)))
         )
       )

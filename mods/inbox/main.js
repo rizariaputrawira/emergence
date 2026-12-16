@@ -7,7 +7,8 @@ import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, Scrollbar } from "gpui-base";
 import { columnHeight, splitColumn, foldsShown, heightWaits, foldedPx, dragsOf, resizeTo, nextTurn, askedIn, endTurn, LANDS_MS, inboxHeight, SPACES_FOLDED, HEADER_H, ROW_H, EMPTY_H, LIST_PAD, CARD_GAP, FOOT_H, SHELF_MAX, SHELF_PAD, pastInbox } from "./lib.js";
 import { taskOf } from "./task.js"; // shared/task.js
-import { agents, terminals, panes, spaces, machines, keys, run, theme, setAgentOrder, layout, shared, setShared, nextCommand, focused, notify } from "herdr";
+import { agents, terminals, panes, spaces, machines, keys, run, theme, setAgentOrder, layout, shared, setShared, nextCommand, focused, notify, window } from "herdr";
+import { glyphs } from "./glyphs.js";
 import { holder, listKey, sidebarHidden } from "./keyboard.js";
 import { isFolded, withFold } from "./fold.js";
 import { foldTitle } from "./fold-title.js";
@@ -34,7 +35,6 @@ function ago(ms) {
   return m < 1 ? "now" : m < 60 ? `${m}m` : m < 1440 ? `${Math.floor(m / 60)}h` : `${Math.floor(m / 1440)}d`;
 }
 
-const GLYPH = { cmd: "⌘", shift: "⇧", alt: "⌥", ctrl: "⌃" };
 const isOff = () => Boolean(shared("sidebar.off")?.inbox); // Emergence settings
 const PORTS_FALLBACK = 32; // Ports' empty height (Working alone) until it says what it needs
 const MISMATCH_MS = 300; // a section still not drawn at its size this long after: the column can't hold it (fitSpaces)
@@ -43,7 +43,7 @@ const tried = (id) => { if (id && !shared(`welcome.tried.${id}`)) setShared(`wel
 export default class Inbox extends View {
   init(_props, cx) {
     this.shelf = true; // the Settled shelf is open
-    cx.timer.every(30000, (cx) => cx.notify()); // the ages
+    cx.timer.every(30000, (cx) => { if (!sidebarHidden() && !isOff() && !isFolded(shared("sidebar.folds"), "inbox")) cx.notify(); }); // the ages
     // The keyboard (mod.json focusable), as in spaces-plus.
     this.fh = cx.focus_handle();
     this.kb = holder({ id: "inbox", panel: false, focus: () => this.takeKeys(), held: () => this.fh.is_focused() }); // dialogs give the keyboard back (shared/keyboard.js)
@@ -263,7 +263,7 @@ export default class Inbox extends View {
         .when(this.ringed && !folded && cards.length > 0, (el) => el.child(div().flex_none().text_size(11).text_color(t.muted).child("↵ go to")))
         .when(Boolean(bound) && (folded || !this.ringed), (el) => el.child(div().id("inbox-key").h(18).flex().items_center()
           .text_size(11).tooltip("Next agent that needs you")
-          .child(bound.split("-").map((p) => GLYPH[p] ?? p.toUpperCase()).join("")))));
+          .child(glyphs(bound, window()?.platform)))));
     if (folded) return section;
     return section
       .child(div().relative().flex_1().min_h(0).child(v_flex().id("inbox-list").size_full().px(6).pb(LIST_PAD).gap(CARD_GAP).overflow_y_scroll().track_scroll(this.list)

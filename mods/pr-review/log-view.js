@@ -212,8 +212,8 @@ export const logView = {
     }
     if (lu.menu || lu.searching || diff.typing || !rows.length) return false; // its box's keys
     const bar = !["commit", "file"].includes(this.logLayout()); // the search box is drawn
-    if (bar && (key === "/" || (key === "f" && modifiers?.platform))) { lu.searching = true; lu.query.focus(); return true; }
-    if (modifiers?.platform) return false;
+    if (bar && (key === "/" || (key === "f" && (modifiers?.platform || modifiers?.control)))) { lu.searching = true; lu.query.focus(); return true; }
+    if (modifiers?.platform || modifiers?.control) return false;
     if (this.logInFiles()) return this.logFileKey(key);
     const i = rows.findIndex(({ oid }) => oid === this.log.picked), row = rows[i];
     let to = -1;

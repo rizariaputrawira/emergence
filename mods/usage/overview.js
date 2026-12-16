@@ -64,8 +64,8 @@ export const overview = {
     const d = cells.find((c) => c.t === this.hoverDay) ?? (picked.length ? total(picked)
       : { ...total(inPeriod), label: p.label.charAt(0).toUpperCase() + p.label.slice(1), peak });
     // Left: what's shown, shortening when room runs out; right: active days and the legend, always whole.
-    const readout = h_flex().h(20).gap(10).items_center().text_size(12)
-      .child(h_flex().flex_1().min_w(0).gap(10).items_center().overflow_hidden()
+    const readout = h_flex().min_h(20).gap(10).flex_wrap().items_center().text_size(12)
+      .child(h_flex().flex_1().min_w(160).gap(10).items_center().overflow_hidden()
       .child(div().flex_none().font_semibold().child(d.t != null ? `${WD[d.wd]} ${date(d.t)}` : d.label ?? this.selLabel()))
       .child(div().min_w(0).truncate().text_color(t.muted).child(!d.sessions && d.tokens ? `no session started · ${short(d.tokens)} tokens from earlier sessions' sub-agents`
         : `${d.sessions} session${d.sessions === 1 ? "" : "s"} · ${short(d.tokens)} tokens${d.cost ? ` · ${usd(d.cost)}` : ""}${d.peak ? ` · busiest ${WD[d.peak.wd]} ${date(d.peak.t)} (${d.peak.sessions})` : ""}`))
@@ -76,7 +76,10 @@ export const overview = {
         .children(LEVEL.map((a, i) => div().size(11).rounded(3).bg(i ? alpha(ink, a) : t.raised))).child(div().ml(4).child("More")));
     const metrics = [["sessions", "Sessions"], ["tokens", "Tokens"], ...(cells.some((d) => d.cost) ? [["cost", "Cost"]] : [])];
     const all = cells[0].t >= p.from;
-    return this.card(t, `Activity, last ${weeks} weeks${all ? "" : ` · ${p.label} highlighted`}`, this.segmented(t, "metric", metrics, this.metric, (v) => { this.metric = v; }),
+    return this.card(t, `Activity, last ${weeks} weeks${all ? "" : ` · ${p.label} highlighted`}`,
+      h_flex().gap(10).items_center()
+        .child(div().text_size(11).text_color(t.dim).child("Drag across chart to filter · Esc to clear"))
+        .child(this.segmented(t, "metric", metrics, this.metric, (v) => { this.metric = v; })),
       v_flex().gap(10).child(grid).child(readout));
   },
 

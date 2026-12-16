@@ -6,9 +6,12 @@ import { exec } from "herdr";
 import { mapMR, glStates, mapThreads, commitDiffText, position, versionFor } from "./gitlab-map.js";
 import { webHost, webUrl, commitPath } from "./web-url.js";
 
+const MAX_TEXT = 2_000_000;
+const capText = (s) => (s && s.length > MAX_TEXT ? `${s.slice(0, MAX_TEXT)}\n... [diff truncated at 2 MB]\n` : s);
+
 async function run(id, args, timeout) {
   const r = await exec("glab", args, { cwd: id.repo, on: id.machine, timeout });
-  if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim().split("\n").pop() || `glab exited ${r.code}`);
+  if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim().split("\n").map((l) => l.trim()).find(Boolean) || `glab exited ${r.code}`);
   return r.stdout;
 }
 // The host and project a lookup loaded, for a command. It throws unless the project has a number and its address is
@@ -51,11 +54,11 @@ export const mergedPRs = async () => [];
 export const commitUrl = (info, oid) => webUrl(info, commitPath("gitlab", oid));
 
 // The endpoint `glab mr diff --raw` reads (glab 1.132's source; its help doesn't name it), by the project's number like every other call.
-export const prDiff = (id, info, number) => call(id, info, mr(number, "/raw_diffs"), [], 120000);
+export const prDiff = async (id, info, number) => capText(await call(id, info, mr(number, "/raw_diffs"), [], 120000));
 // Oldest first, as github.js.
 export const prCommits = async (id, info, number) => (await api(id, info, mr(number, "/commits"))).reverse()
   .map((c) => ({ oid: c.id, headline: c.title, author: c.author_name || "", at: c.committed_date }));
-export const commitDiff = async (id, info, oid) => commitDiffText(await api(id, info, (p) => `${p}/repository/commits/${oid}/diff`));
+export const commitDiff = async (id, info, oid) => capText(commitDiffText(await api(id, info, (p) => `${p}/repository/commits/${oid}/diff`)));
 export const fileAt = (id, info, path, ref) =>
   call(id, info, (p) => `${p}/repository/files/${encodeURIComponent(path)}/raw?ref=${encodeURIComponent(ref)}`, [], 120000);
 

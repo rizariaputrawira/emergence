@@ -124,8 +124,10 @@ test("segments: cpu, memory and disk as dots, battery; dropped battery → disk 
     battery: { onBattery: true, percent: 64 } };
   const ids = (w) => segments(state, w).map((s) => s.id);
   expect(segments(state, 1200)).toEqual([
-    { id: "cpu", text: "34%", level: "ok" }, { id: "mem", dots: 8, lit: 9, level: "ok" },
-    { id: "disk", dots: 8, lit: 16, level: "crit" }, { id: "battery", text: "64%", level: "ok" }]);
+    { id: "cpu", text: "34%", level: "ok", tip: "CPU 34%. Click for details." },
+    { id: "mem", dots: 8, lit: 9, level: "ok", tip: "Memory 58% (normal). Click for details." },
+    { id: "disk", dots: 8, lit: 16, level: "crit", tip: "Disk 97% used. Click for details." },
+    { id: "battery", text: "64%", level: "ok", tip: "Battery 64%" }]);
   expect(ids(1000)).toEqual(["cpu", "mem", "disk"]);
   expect(ids(800)).toEqual(["cpu", "mem"]);
   expect(segments(state, 700).find((s) => s.id === "mem")).toEqual(segments(state, 1200).find((s) => s.id === "mem")); // dots at every width
@@ -135,7 +137,7 @@ test("segments: cpu, memory and disk as dots, battery; dropped battery → disk 
   expect(segments({ ...state, mem: { ...state.mem, pressure: "warn" } }, 1200)[1].level).toBe("warn"); // memory's colour: pressure, as before
 expect(segments({ ...state, cpu: null }, 1200)[0].text).toBe("–");
   expect(segments({ ...state, battery: { onBattery: false, percent: 100 } }, 1200).map((s) => s.id)).toEqual(["cpu", "mem", "disk"]);
-  expect(segments({ cpu: null, mem: null, disk: null, battery: null }, 1200)).toEqual([{ id: "cpu", text: "–", level: "ok" }]);
+  expect(segments({ cpu: null, mem: null, disk: null, battery: null }, 1200)).toEqual([{ id: "cpu", text: "–", level: "ok", tip: "CPU: measuring…" }]);
 });
 
 test("worktreePaths: every worktree's path from git worktree list --porcelain, bare entries skipped", () => {

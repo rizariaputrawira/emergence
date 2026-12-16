@@ -30,7 +30,7 @@ export function exportMenu(div, m, ui, warn, on, inline = false) {
     .on_mouse_down("left", stop(fn))
     .child(div().flex().justify_between().gap(12).child(div().text_size(13).text_color(dim ? ui.muted : ui.foreground).child(label)).child(div().text_size(12).text_color(ui.muted).child(right)))
     .when(!!note, (el) => el.child(div().text_size(11).text_color(noteColor ?? ui.muted).child(note ?? "")));
-  return div().id("export-menu").when(!inline, (el) => el.absolute().bottom(48).right(8).w(300)).when(inline, (el) => el.w_full())
+  return div().id("export-menu").when(!inline, (el) => el.absolute().bottom(48).right(8).max_w(300)).when(inline, (el) => el.w_full())
     .p(6).flex().flex_col().gap(2).rounded(10).border(1).border_color(ui.border).bg(ui.surface)
     .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
     .when(!!m.scopes, (el) => el.child(div().pb(4).child(seg("export-scope", [["whole", "Whole drawing"], ["selection", "Selection"]], m.scope, on.scope))))
@@ -45,4 +45,4 @@ export function exportMenu(div, m, ui, warn, on, inline = false) {
 
 // ⌥⌘E, the Export key on the canvas and in the drawings window (⌘E is Jump, ⌘⇧E the layout's Excalidraw tab, and both
 // run before a mod's keys). Read from the modifiers: GPUI spells the chord in its own order (alt before cmd).
-export const isExportKey = (e) => e.key === "e" && e.modifiers?.alt && e.modifiers?.platform && !e.modifiers?.shift && !e.modifiers?.control;
+export const isExportKey = (e) => e.key === "e" && e.modifiers?.alt && (e.modifiers?.platform || e.modifiers?.control) && !e.modifiers?.shift;

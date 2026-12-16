@@ -7,7 +7,8 @@
 
 import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Scrollbar, VirtualListScrollHandle, v_virtual_list } from "gpui-base";
-import { props, closeOverlay, openOverlay, theme, panes, spaces, focused, watchFolder, home, setShared, pickFolder, readTextFile, notify, exec } from "herdr";
+import { props, closeOverlay, openOverlay, theme, panes, spaces, focused, watchFolder, home, setShared, pickFolder, readTextFile, notify, exec, window } from "herdr";
+import { glyphs } from "./glyphs.js";
 import { search, repoName, freeName, ago, knownRepos, toggleRepo, trashRows, when, unseen, needPicture } from "./library.js";
 import { listRows, drawingRows, tabCounts, step, openName, chosen, nextAfter, rowKey, rowSize, rowIndex } from "./library-list.js";
 import { drawingPane, trashPane } from "./library-pane.js";
@@ -267,7 +268,7 @@ export class LibraryView {
       : div().h(24).flex_none().px(8).flex().items_end().pb(4).text_size(11).text_color(t.muted).child(h.label);
     const marks = (r) => div().w(10).h(10).flex_none().flex().items_center().justify_center().rounded_full()
       .when(r.name === this.openNow, (el) => el.border(1).border_color(t.muted))
-      .when(this.tab !== "trash" && unseen(r), (el) => el.child(div().w(6).h(6).rounded_full().bg(t.blocked)));
+      .when(this.tab !== "trash" && unseen(r), (el) => el.tooltip("Changed by an agent since you last viewed").child(div().w(6).h(6).rounded_full().bg(t.working)));
     const drawingRow = (r, found) => { // found: the words it was found by, under the title
       const on = r.name === row?.name;
       const title = div().flex_1().min_w(0).truncate().text_size(13).text_color(this.tab === "trash" ? t.muted : t.foreground).child(`${r.pinned ? "\u2605 " : ""}${r.title}`);
@@ -279,8 +280,8 @@ export class LibraryView {
         .child(div().w(28).flex_none().text_right().text_size(12).text_color(t.dim).child(this.tab === "trash" ? `${r.daysLeft}d` : ago(when(r), now)));
     };
     const empty = this.error ?? (this.query.value().trim() ? "Nothing matches." : this.tab === "trash" ? "The trash is empty. Trashed drawings wait here for 30 days."
-      : this.tab === "pinned" ? "Nothing pinned yet: \u2318S pins the selected drawing." : this.tab === "unfiled" ? "Every drawing is filed under a repo."
-      : this.tab === "repo" ? "No drawings filed under this repo yet: \u2318K files the selected one." : "No drawings yet. Ask an agent to draw something, or start one with + New drawing.");
+      : this.tab === "pinned" ? `Nothing pinned yet: ${glyphs("cmd-s", window()?.platform)} pins the selected drawing.` : this.tab === "unfiled" ? "Every drawing is filed under a repo."
+      : this.tab === "repo" ? `No drawings filed under this repo yet: ${glyphs("cmd-k", window()?.platform)} files the selected one.` : "No drawings yet. Ask an agent to draw something, or start one with + New drawing.");
     // A window is dragged by any press its mod doesn't stop (herdr.d.ts OverlaySpec.kind): only the title row drags it;
     // a press on a button, the search, the tabs, the list or the pane stays theirs (the Esc button's click got lost).
     const hold = (_e, cx) => cx.stop_propagation();
@@ -295,7 +296,7 @@ export class LibraryView {
             .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click(() => this.chooseFolder()).child("Choose folder\u2026"))
           .child(div().id("esc").h(28).px(8).flex().items_center().rounded(6).text_size(12).text_color(t.muted).cursor_pointer()
             .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(() => this.close()).child("Esc"))))
-      .child(div().relative().on_mouse_down("left", hold).child(Input.new(this.query).h(36).px(12).rounded(8).border(1).border_color(t.input).bg(t.input).text_size(13))
+      .child(div().relative().on_mouse_down("left", hold).child(Input.new(this.query).h(36).px(12).rounded(8).border(1).border_color(t.input).bg(t.surface).text_size(13))
         .when(!this.query.value(), (el) => el.child(div().absolute().left(13).top(0).h(36).flex().items_center().text_size(13).text_color(t.dim)
           .child(`Search all ${this.entries.length} drawings\u2026`))))
       .child(h_flex().p(2).gap(2).rounded(6).border(1).border_color(t.input).bg(t.raised).self_start().on_mouse_down("left", hold)
@@ -310,8 +311,9 @@ export class LibraryView {
               .on_item_click((key, cx) => this.clickRow(key, cx))) // rows can't take their own clicks in a virtual list
             .child(Scrollbar.vertical("library-list").absolute().inset_0()))
         .child(row ? (this.tab === "trash" ? trashPane(this, t, row, now) : drawingPane(this, t, row, now, this.realPreview(row, cx))) : div().flex_1()))
-      .child(div().text_size(12).text_color(t.dim).truncate().child(this.tab === "trash" ? "\u2191/\u2193 select \u00B7 \u21B5 restore \u00B7 \u2318\u232B delete forever (press twice)"
-        : "\u2191/\u2193 select \u00B7 \u21B5 open \u00B7 \u2318S pin \u00B7 \u2318R rename \u00B7 \u2318K file under \u00B7 \u2325\u2318E export \u00B7 \u2318\u232B trash"));
+      .child(div().text_size(12).text_color(t.dim).truncate().child(this.tab === "trash"
+        ? `\u2191/\u2193 select \u00B7 \u21B5 restore \u00B7 ${glyphs("cmd-backspace", window()?.platform)} delete forever (press twice)`
+        : `\u2191/\u2193 select \u00B7 \u21B5 open \u00B7 ${glyphs("cmd-s", window()?.platform)} pin \u00B7 ${glyphs("cmd-r", window()?.platform)} rename \u00B7 ${glyphs("cmd-k", window()?.platform)} file under \u00B7 ${glyphs("alt-cmd-e", window()?.platform)} export \u00B7 ${glyphs("cmd-backspace", window()?.platform)} trash`));
   }
 
   // Every repo a drawing could go in: the ones drawings name and this one (knownRepos), then the spaces' others.

@@ -55,7 +55,7 @@ test("side chats: a flip writes only supported harnesses, and side's decide foll
 
 test("toggles: the rows the keyboard walks, in drawn order", () => {
   const secs = sections(of({ "side.supported": OFFER }), { claude: true, opencode: true });
-  expect(toggles(secs).map((r) => r.id)).toEqual(["show.inbox", "show.ports", "show.side-chats", "show.quota", "tabs.names", "status.system", "status.context", "panel.files", "panel.prs", "panel.kanban", "panel.graph", "panel.side", "panel.excalidraw", "panel.skills", "panel.usage", "prs.split", "skills.big", "side.claude", "side.opencode", "welcome"]);
+  expect(toggles(secs).map((r) => r.id)).toEqual(["agents.pattern", "agents.dots", "agents.grain", "show.inbox", "show.ports", "show.side-chats", "show.quota", "tabs.names", "status.system", "status.context", "panel.files", "panel.prs", "panel.kanban", "panel.graph", "panel.side", "panel.excalidraw", "panel.skills", "panel.usage", "prs.split", "skills.big", "side.claude", "side.opencode", "welcome"]);
 });
 
 test("quota: a row per harness quota supports; installed or available ones switch, and empty before it loads", () => {
@@ -79,8 +79,8 @@ test("sub-agent history: shown only once the Agents graph offers it; 1 day, 3 da
   expect(toggles(sections(of({ "agent-graph.historyOffered": true }), null)).map((x) => x.id)).toContain("agents.history");
 });
 
-test("background: under Agents with history; seven styles, sparse dots unless chosen, the same names agent-graph draws", async () => {
-  expect(row(sections(of({}), null), "agents.pattern")).toBeUndefined();
+test("background: under Agents & Canvas; seven styles, sparse dots unless chosen, the same names agent-graph draws", async () => {
+  expect(row(sections(of({}), null), "agents.pattern").value).toBe("sparse");
   const r = row(sections(of({ "agent-graph.historyOffered": true }), null), "agents.pattern");
   expect(r).toMatchObject({ kind: "choice", value: "sparse", name: "Background" });
   expect(r.options.map((o) => o.label)).toEqual(["None", "Sparse dots", "Gravity", "Fading dots", "Isometric dots", "Graph paper", "Topographic"]);
@@ -104,8 +104,8 @@ test("grain: under Agents, Off to 25% in steps of 5, 10% unless chosen, the same
   expect(grainOpacity(30)).toBe(0.1);
 });
 
-test("dots: under Agents with history; Off to 25% in steps of 5, 25% unless chosen", () => {
-  expect(row(sections(of({}), null), "agents.dots")).toBeUndefined();
+test("dots: under Agents & Canvas; Off to 25% in steps of 5, 25% unless chosen", () => {
+  expect(row(sections(of({}), null), "agents.dots").value).toBe(25);
   const r = row(sections(of({ "agent-graph.historyOffered": true }), null), "agents.dots");
   expect(r).toMatchObject({ kind: "choice", value: 25 });
   expect(r.options.map((o) => o.label)).toEqual(["Off", "5%", "10%", "15%", "20%", "25%"]);

@@ -44,7 +44,12 @@ function startScan(quick) {
     // Your commits, PRs and worktrees in the repos the sessions name, for the last year.
     const repos = [...new Set(data.sessions.map((s) => s.repo).filter(Boolean))];
     const o = await exec(pythonCmd(), [execPath("mods/usage/output.py"), String(addDays(Date.now(), -365)), ...repos], { timeout: 180000 });
-    if (o.code === 0) { output = JSON.parse(o.stdout); outputAt = Date.now(); }
+    if (o.code === 0 && o.stdout) {
+      try { output = JSON.parse(o.stdout); outputAt = Date.now(); }
+      catch (e) { throw new Error(`output.py returned invalid JSON: ${e?.message ?? e}`); }
+    } else if (o.code !== 0) {
+      throw new Error((o.stderr || "").trim().split("\n").pop() || `output.py exited ${o.code}`);
+    }
   }).finally(() => { scanned = Date.now(); inflight = null; });
   return { sessions, done };
 }
@@ -99,10 +104,11 @@ export default class Usage extends View {
   press(kind, at, e, cx) {
     cx.stop_propagation(); // a popup window drags by any press nobody stops
     const s = this.sel?.kind === kind ? this.sel : null, keys = span(kind, at, at), all = s && keys.every((k) => s.keys.has(k));
-    const { shift, platform } = e.modifiers;
-    if (all && platform) { const k = new Set(s.keys); keys.forEach((x) => k.delete(x)); return this.setSel(k.size ? { ...s, keys: k } : null); }
+    const { shift, platform, control } = e.modifiers;
+    const mod = Boolean(platform || control);
+    if (all && mod) { const k = new Set(s.keys); keys.forEach((x) => k.delete(x)); return this.setSel(k.size ? { ...s, keys: k } : null); }
     if (all && !shift && s.keys.size === keys.length) return this.setSel(null);
-    this.drag = { kind, from: shift && s ? s.from : at, base: platform && s ? s.keys : new Set() };
+    this.drag = { kind, from: shift && s ? s.from : at, base: mod && s ? s.keys : new Set() };
     this.dragTo(kind, at);
   }
   dragTo(kind, at) {
@@ -169,28 +175,30 @@ export default class Usage extends View {
 
   header(t, present, counts, p) {
     const button = (id, tip, glyph, onClick) => h_flex().id(id).size(24).flex_none().items_center().justify_center().rounded(6)
-      .text_color(t.muted).tooltip(tip).cursor_pointer()
+      .role("button").accessibility_label(tip).text_color(t.muted).tooltip(tip).cursor_pointer()
       .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click(onClick).child(glyph);
     // Pointer handlers on Input are dropped (gpui-kit: only div/h_flex/...): the wrapper stops the press, so the
     // panel's own press-to-focus doesn't take the box's focus.
     const field = (state) => h_flex().on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .child(Input.new(state).w(104).h(24).px(8).items_center().rounded(6).border(1).border_color(t.input).bg(t.background)
         .text_size(12).text_color(t.foreground));
+    const narrow = this.width < 520;
     return v_flex().flex_none().border_b(1).border_color(t.border)
-      .child(h_flex().h(42).px(14).gap(8).items_center()
+      .child(h_flex().min_h(42).px(14).py(narrow ? 6 : 0).gap(8).flex_wrap().items_center()
         .child(div().flex_none().text_size(13).font_semibold().child("Usage"))
         .child(this.segmented(t, "range", RANGES, this.range, (v) => { this.range = v; this.picking = false; this.setSel(null); localStorage.setItem("range", String(v)); }))
         .child(div().flex_1())
         .when(Boolean(data), (el) => el.child(div().flex_none().max_w(260).truncate().text_size(11).text_color(this.error ? t.blocked : t.dim)
+          .when(Boolean(this.error), (el) => el.tooltip(this.error))
           .child(this.busy ? "scanning…" : this.error ? `rescan failed: ${this.error}` : `scanned ${ago(data.scanned_at)}`)))
         .child(button("usage-refresh", "Rescan the session logs", svg("mods/agent-graph/refresh.svg").size(13), (_e, cx) => { this.scan(cx); cx.notify(); }))
         .when(this.panel, (el) => el.child(button("usage-expand", "Open large", svg("mods/agent-graph/expand.svg").size(13), () => run("mod.open", { name: "usage" }))))
         .when(!this.panel && Boolean(props()?.overlay), (el) => el.child(div().id("usage-esc").flex_none().px(6).py(2).rounded(5).text_size(11).text_color(t.dim)
           .cursor_pointer().hover((x) => x.bg(t.hover).text_color(t.foreground)).on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(() => closeOverlay(props().overlay)).child("Esc"))))
-      .when(this.range === "custom", (el) => el.child(h_flex().px(14).pb(10).gap(8).items_center().text_size(12).text_color(t.muted)
+      .when(this.range === "custom", (el) => el.child(h_flex().px(14).pb(10).gap(8).flex_wrap().items_center().text_size(12).text_color(t.muted)
         .child("From").child(field(this.fromInput)).child("to").child(field(this.toInput))
         .child(div().text_size(11).text_color(t.dim).child(`${p.days} day${p.days === 1 ? "" : "s"}, both dates included · or click two days on the calendar`))))
-      .when(present.length > 0, (el) => el.child(h_flex().px(14).pb(10).gap(6).items_center().children(present.map((h) => {
+      .when(present.length > 0, (el) => el.child(h_flex().px(14).pb(10).gap(6).flex_wrap().items_center().children(present.map((h) => {
         const on = !this.off.has(h);
         return h_flex().id(`harness-${h}`).h(24).px(8).gap(6).flex_none().items_center().rounded(6).cursor_pointer()
           .border(1).border_color(on ? alpha(HARNESS[h].color, 0.5) : t.border).when(on, (el) => el.bg(alpha(HARNESS[h].color, 0.1)))
@@ -200,9 +208,9 @@ export default class Usage extends View {
           .child(div().text_size(11).text_color(t.dim).child(String(counts[h] ?? 0)));
       }))))
       // The views, one at a time, so none needs scrolling; then what's picked, if anything (click to clear).
-      .child(h_flex().h(36).px(14).gap(18).items_end().children(TABS.map(([id, label]) => {
+      .child(h_flex().role("tab_list").min_h(36).px(14).gap(narrow ? 12 : 18).flex_wrap().items_end().children(TABS.map(([id, label]) => {
         const on = this.tab === id;
-        return div().id(`tab-${id}`).h(36).flex().flex_none().items_center().text_size(13).cursor_pointer()
+        return div().id(`tab-${id}`).role("tab").aria_selected(on).h(36).flex().flex_none().items_center().text_size(13).cursor_pointer()
           .text_color(on ? t.foreground : t.muted).when(on, (el) => el.font_medium().border_b(2).border_color(t.accent))
           .hover((s) => s.text_color(t.foreground)).on_click((_e, cx) => { this.tab = id; localStorage.setItem("tab", id); cx.notify(); }).child(label);
       })).when(Boolean(this.sel), (el) => el.child(div().flex_1()).child(h_flex().id("usage-sel").h(24).mb(6).px(8).gap(6).min_w(0).items_center().rounded(6)
@@ -225,7 +233,11 @@ export default class Usage extends View {
       .id("usage-root").text_size(13).text_color(t.foreground).track_focus(this.handle)
       .on_size_change((s, cx) => { const w = s.width / zoom(); if (Math.abs(w - this.width) > 1) { this.width = w; cx.notify(); } })
       .on_key_down((e, cx) => {
-        if (e.keystroke === "escape" && this.panel) return run("tabs-plus.back"); // back to the terminal
+        if (e.keystroke === "escape") {
+          if (this.sel) { this.setSel(null); cx.stop_propagation(); cx.notify(); return; }
+          if (this.skillSel) { this.skillSel = null; cx.stop_propagation(); cx.notify(); return; }
+          if (this.panel) return run("tabs-plus.back"); // back to the terminal
+        }
         if (e.keystroke !== "left" && e.keystroke !== "right") return;
         const next = tabAfter(TABS, this.tab, e.keystroke, this.typing > 0);
         if (!next) return; // a date field's caret
@@ -234,8 +246,8 @@ export default class Usage extends View {
         cx.stop_propagation();
         cx.notify();
       })
-      // A drag ends where the button comes up, or when the pointer leaves the panel.
-      .on_mouse_down("left", () => this.handle.focus()).on_mouse_up("left", () => { this.drag = null; }).on_hover((on) => { if (!on) this.drag = null; });
+      // A drag ends where the button comes up, even outside the chart/panel.
+      .on_mouse_down("left", () => this.handle.focus()).on_window_mouse_up("left", () => { this.drag = null; });
     const sessions = data?.sessions ?? [];
     const present = ORDER.filter((h) => sessions.some((s) => s.h === h));
     const now = Date.now(), p = this.period(now);
@@ -243,8 +255,15 @@ export default class Usage extends View {
     // What's picked narrows everything: days replace the period, hours of the week filter inside it.
     const sel = this.sel, keep = sel ? keepOf(sel) : () => true;
     const win = sel?.kind === "days" ? { from: Math.min(...sel.keys), to: addDays(Math.max(...sel.keys), 1), days: sel.keys.size } : { from: p.from, to: p.to, days: null };
-    const counts = {};
-    for (const s of sessions) if (!s.sub && s.start >= win.from && s.start < win.to && keep(s.start)) counts[s.h] = (counts[s.h] ?? 0) + 1;
+    const ckey = `${win.from}|${win.to}|${this.selV}`;
+    let counts;
+    if (this.countsCache?.sessions === sessions && this.countsCache.key === ckey) {
+      counts = this.countsCache.counts;
+    } else {
+      counts = {};
+      for (const s of sessions) if (!s.sub && s.start >= win.from && s.start < win.to && keep(s.start)) counts[s.h] = (counts[s.h] ?? 0) + 1;
+      this.countsCache = { sessions, key: ckey, counts };
+    }
     root.child(this.header(t, present, counts, p));
     if (!data) {
       // How long it's been, and, once it runs long, why: a first scan reads every session on the machine.
@@ -297,7 +316,8 @@ export default class Usage extends View {
       })() : [empty])
       : [this.tiles(t, r), ...(r0.tiles.sessions ? [this.dayCard(t, r0, r, shown)] : []), this.heatmap(t, cells, weeks, p, r.tiles),
         ...(r.tiles.sessions ? [this.pair(this.spendCard(t, r), this.workCard(t, r)), this.tokensCard(t, r)]
-        : this.sel ? [div().p(12).text_center().text_size(13).text_color(t.muted).child(`No sessions in ${this.selLabel()}. Clear it (✕, top right) to see ${p.label}.`)] : [])];
+        : this.sel ? [div().p(12).text_center().text_size(13).text_color(t.muted).child(`No sessions in ${this.selLabel()}. Clear it (✕, top right) to see ${p.label}.`)]
+        : [!r0.tiles.sessions ? div().p(16).text_center().text_size(13).text_color(t.muted).child("No sessions recorded in this period yet. Run an agent session or pick a wider range above.") : empty])];
     return root.child(v_flex().id("usage-body").flex_1().min_h(0).p(16).gap(12).overflow_y_scrollbar().children(view));
   }
 }

@@ -195,7 +195,7 @@ const TAX_END = ["5", "6", "export { tax };", "6", "7", "// rates", "[Show 13 un
 const TAX_LAST = ["21", "23", "const c = 3;", "[Show the rest of the file]", "Rest of the file"];
 const LOOSE = ["Outdated · was lines 40–41", "Resolve", "let x;", "−", "let y;", "+", "let z;", "cy", "4h", "Drop this", "Reply…"];
 const LABELS = ["Statement", "Question", "Nit", "Minor", "Major"];
-const FIND = ["[Previous match  ⇧↵]", "[Next match  ↵]", "[Close  Esc]"];
+const FIND = ["[Previous match  Shift+↵]", "[Next match  ↵]", "[Close  Esc]"];
 
 // go: what's pressed or typed first. of: the part it's about, if not rest. ids: with spaces between.
 const STATES = {
@@ -396,13 +396,13 @@ const STATES = {
       "#8 ·", "feat/8", "→ main", "8h", "Set up", "Merged", "[feat/9 → main · by bob]", "#9 ·", "feat/9", "→ main", "9h"],
     ids: "rail-0 compare-pair pr-search st-open st-closed st-all pr-list rail-1 pr-pair-7 rail-2 pr-pair-8 rail-3 pr-pair-9" },
   "narrow: a PR": { ...NARROW, go: () => press(...OPEN),
-    says: ["Fix the tax", "Open", "#7", "ann · 7h", "+4", "−2", SEEN, ...PANES, "feat/7 → main", "6 files changed", ...TREE],
-    ids: "files-viewed talk-toggle commits-toggle files tree-0 tree-1 tree-2 tree-3 tree-4 tree-5 tree-6 tree-7 tree-8" },
+    says: ["Fix the tax", "Open", "#7", "ann · 7h", "[Open feat/7 against main in Compare branches]", "Compare", "[Show feat/7 in the Git log, at the PR's head commit]", "+4", "−2", SEEN, ...PANES, "feat/7 → main", "6 files changed", ...TREE],
+    ids: "pr-compare pr-log files-viewed talk-toggle commits-toggle files tree-0 tree-1 tree-2 tree-3 tree-4 tree-5 tree-6 tree-7 tree-8" },
   "narrow: the Commits list": { ...NARROW, go: () => press(...OPEN, "commits-toggle"),
-    says: ["Fix the tax", "Open", "#7", "ann · 7h", "+4", "−2", SEEN, "[The conversation: the description, comments on the PR and reviews]", "2 comments",
+    says: ["Fix the tax", "Open", "#7", "ann · 7h", "[Open feat/7 against main in Compare branches]", "Compare", "[Show feat/7 in the Git log, at the PR's head commit]", "+4", "−2", SEEN, "[The conversation: the description, comments on the PR and reviews]", "2 comments",
       "[Back to the changes]", "2 commits", "feat/7 → main", "All changes", "2 commits, with comments", "1", "1111111", "Round it", "ann · 1d", "2", "2222222",
       "Add b", "bob · 3h"],
-    ids: "files-viewed talk-toggle commits-toggle commits commit-all commit-1111111aaa commit-2222222bbb" },
+    ids: "pr-compare pr-log files-viewed talk-toggle commits-toggle commits commit-all commit-1111111aaa commit-2222222bbb" },
   "narrow: a file": { ...NARROW, go: () => press(...OPEN, "tree-6"),
     says: ["web/new.js", "Added", "+1", "−0", BOX[0], "[Find  Ctrl+F]", "[One line each]", "[Previous file  ↑]", "[Next file  ↓]", ...NEW_LINES],
     ids: "file-viewed find-open wrap file--1 file-1 diff r-1-0 r-1-1" },

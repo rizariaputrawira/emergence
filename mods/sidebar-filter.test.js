@@ -5,8 +5,8 @@ import { REPO, SECTIONS, KEYS, live, calls, val, all, byId } from "./sidebar-set
 
 const { acts } = KEYS["spaces-plus"], XY = 'p:[null,"/r/shop-xy"]', START = Date.now(), FOLDED = { spaces: true };
 const ROWS = ["s:s1", "s:s2", "o:s1", XY, "c:s1"]; // the repo, its worktree in a space (x), Other worktrees, one in none (xy), Clean up
-const DIALOGS = [["left", "s:s2", "Delete worktree?"], ["right", "s:s2", "Archive worktree?"], ["left", XY, "Delete worktree?"], ["right", XY, "Archive worktree?"],
-  ...ROWS.map((row) => ["shift-left", row, "worktree-sweep"]), ["enter", "c:s1", "worktree-sweep"]]; // what keys ask, and on which row
+const DIALOGS = [["backspace", "s:s2", "Delete worktree?"], ["a", "s:s2", "Archive worktree?"], ["backspace", XY, "Delete worktree?"], ["a", XY, "Archive worktree?"],
+  ...ROWS.map((row) => ["shift-backspace", row, "worktree-sweep"]), ["enter", "c:s1", "worktree-sweep"]]; // what keys ask, and on which row
 
 const has = (s) => (s.cx.focus ? "list" : s.box.held ? "box" : "terminal"); // who has the keyboard
 const put = (s, place) => { s.box.held = place === "box"; s.cx.focus = place === "list"; }; // it goes there by itself, with no event
@@ -69,14 +69,15 @@ async function inList(s, k, is_held = false) {
   return [s.ran.filter(([c]) => c !== "layout.resize" && c !== "git").map(([c, what]) => (c === "overlay" ? what : c)), state(s) !== was];
 }
 const NOTHING = [[], false];
-async function asks(s) { // with the box closed, every key that asks does, new or held
+async function asks(s) { // with the box closed, every key that asks does when freshly pressed (held repeats are ignored)
   s.state["sidebar.folds"] = {};
   Object.assign(s.view, { othersOpen: new Set(["s1"]), foldedSpaces: new Set() });
   draw(s);
-  for (const [k, row, dialog] of DIALOGS) for (const is_held of [false, true]) {
+  for (const [k, row, dialog] of DIALOGS) {
     put(s, "list");
     s.view.cur = row;
-    expect([k, row, is_held, await inList(s, k, is_held)]).toEqual([k, row, is_held, [[dialog], false]]);
+    expect([k, row, false, await inList(s, k, false)]).toEqual([k, row, false, [[dialog], false]]);
+    expect([k, row, true, await inList(s, k, true)]).toEqual([k, row, true, k === "enter" ? [[dialog], false] : NOTHING]);
   }
 }
 
@@ -210,7 +211,7 @@ describe("the list's keys while the box is open", () => {
     }
   });
   test("no key changes a saved fold: ←, → and l do nothing, and h only goes to a row's repo. ↑, ↓, j, k and the keys that leave work", async () => {
-    for (const folds of [[], ["s1"]]) for (const text of ["", "x"]) for (const k of ["left", "right", "shift-left", "h", "l"]) {
+    for (const folds of [[], ["s1"]]) for (const text of ["", "x"]) for (const k of ["left", "right", "shift-left", "backspace", "delete", "shift-backspace", "a", "h", "l"]) {
       const s = await typing({ text, folds });
       for (const row of s.rows) for (const is_held of [false, true]) {
         put(s, "list");

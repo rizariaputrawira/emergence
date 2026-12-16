@@ -114,9 +114,9 @@ test("memory and disk draw their icon and 16 dots each, with no figures; CPU kee
   expect(stand.said.filter((s) => /GB/.test(s))).toEqual([]);
 });
 
-test("the bar's items show no hover text", () => {
+test("the bar's items show informative tooltips for context and system metrics", () => {
   drawn(ANSWER);
-  expect(stand.tips).toEqual([]);
+  expect(stand.tips.some((t) => /before it compacts/.test(t))).toBe(true);
 });
 
 test("Bar.fast and Bar.slow use sysstats.py with python3 on WSL and python on native Windows", async () => {

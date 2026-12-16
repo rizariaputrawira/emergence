@@ -25,6 +25,7 @@ export default class EmergenceWelcome extends View {
     this.checks = null;
     this.found = null;
     this.copied = false;
+    this.cur = 0;
     cx.spawn(async (cx) => {
       const [gh, dot, known] = await Promise.all([signedIn(), ok(exec("dot", ["-V"])), knownAgents().catch(() => [])]);
       this.checks = { gh, dot };
@@ -44,9 +45,10 @@ export default class EmergenceWelcome extends View {
   // A card runs what its key runs; the welcome steps aside so the panel it opens has the keyboard.
   go(action) { this.dialog.dismiss(true); run(...command(action)); }
 
-  card(t, c) {
+  card(t, c, i) {
+    const sel = i === this.cur;
     return v_flex().id(`ew-${c.id}`).flex_1().min_w(0).p(14).gap(10).rounded(10).cursor_pointer().border_1()
-      .border_color(c.done ? t.border : t.input).bg(c.done ? t.popover : t.surface).hover((s) => s.bg(t.hover))
+      .border_color(sel ? t.accent : c.done ? t.border : t.input).bg(sel ? t.selected : c.done ? t.popover : t.surface).hover((s) => s.bg(t.hover))
       .on_click(() => this.go(c.action))
       .child(h_flex().items_center().justify_between()
         .child(div().w(32).h(32).flex().items_center().justify_center().rounded(8).bg(t.raised)
@@ -77,7 +79,7 @@ export default class EmergenceWelcome extends View {
           cx.write_to_clipboard(PROMPT); this.copied = true; cx.notify();
         })),
       div().text_size(11.5).text_color(t.dim).child(this.found === null ? "Looking for agents…"
-        : this.found.length ? `Found here: ${this.found.join(", ")}` : "No agents found on this Mac yet."));
+        : this.found.length ? `Found here: ${this.found.join(", ")}` : "No agents found on this machine yet."));
   }
 
   setupBox(t) {
@@ -94,9 +96,19 @@ export default class EmergenceWelcome extends View {
   render(cx) {
     const t = theme(), tried = Object.fromEntries(CARDS.map((c) => [c.id, shared(`welcome.tried.${c.id}`)]));
     const list = cards(keys(), tried), n = list.filter((c) => c.done).length;
-    const pairs = [0, 2, 4].map((i) => h_flex().gap(12).child(this.card(t, list[i])).child(this.card(t, list[i + 1])));
+    const pairs = [0, 2, 4].map((i) => h_flex().gap(12).child(this.card(t, list[i], i)).child(this.card(t, list[i + 1], i + 1)));
     return v_flex().id("emergence-welcome").track_focus(this.handle)
-      .on_mouse_down("left", () => this.handle.focus()).on_key_down((e) => { if (e.key === "escape") this.dialog.dismiss(); })
+      .on_mouse_down("left", () => this.handle.focus()).on_key_down((e, cx) => {
+        if (e.key === "escape") { this.dialog.dismiss(); return; }
+        else if (e.key === "right") this.cur = Math.min(list.length - 1, this.cur + 1);
+        else if (e.key === "left") this.cur = Math.max(0, this.cur - 1);
+        else if (e.key === "down") this.cur = Math.min(list.length - 1, this.cur + 2);
+        else if (e.key === "up") this.cur = Math.max(0, this.cur - 2);
+        else if (e.key === "enter" && list[this.cur]) { this.go(list[this.cur].action); return; }
+        else return;
+        cx.stop_propagation();
+        cx.notify();
+      })
       .size_full().min_h(0).p(28).gap(20).rounded(DIALOG.radius).bg(t.popover).text_size(13)
       .child(h_flex().gap(20).items_center()
         .child(v_flex().flex_1().min_w(0).gap(6)

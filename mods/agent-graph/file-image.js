@@ -66,12 +66,42 @@ export const imageFacts = (i) => [i.kind.toUpperCase(), i.width && `${i.width} Ã
 
 const why = (r) => (r.stderr || r.stdout || "").trim().split("\n").pop().replace(/^[a-z]+: /, "").replace(/^[^:]*: /, "");
 
-// A picture's size in px: sips for a raster one (it takes no "--": path is absolute), an SVG's own opening tag; null if
-// neither can tell.
+const isAbs = (p) => typeof p === "string" && (p.startsWith("/") || /^[A-Za-z]:[\\/]/.test(p));
+const isRegular = (t) => t === "Regular File" || t === "regular file" || t === "regular empty file";
+
+const STAT_PY = "import os,stat,sys;p=sys.argv[1];s=os.stat(p);k='Regular File' if stat.S_ISREG(s.st_mode) else 'Other';print(f'{k}|{s.st_size}|{int(s.st_mtime)}')";
+const DIMS_PY = "import struct,sys\np=sys.argv[1]\nwith open(p,'rb') as f: d=f.read(65536)\nif d[:8]==b'\\x89PNG\\r\\n\\x1a\\n' and len(d)>=24: w,h=struct.unpack('>II',d[16:24]); print(f'pixelWidth: {w}\\npixelHeight: {h}')\nelif d[:6] in (b'GIF87a',b'GIF89a') and len(d)>=10: w,h=struct.unpack('<HH',d[6:10]); print(f'pixelWidth: {w}\\npixelHeight: {h}')\nelif d[:4]==b'RIFF' and d[8:12]==b'WEBP' and len(d)>=30:\n c=d[12:16]\n if c==b'VP8 ': w,h=struct.unpack('<HH',d[26:30]); print(f'pixelWidth: {w&0x3fff}\\npixelHeight: {h&0x3fff}')\n elif c==b'VP8L': b0,b1,b2,b3=d[21:25]; print(f'pixelWidth: {(b0|((b1&0x3f)<<8))+1}\\npixelHeight: {((b1>>6)|(b2<<2)|((b3&0xf)<<10))+1}')\n elif c==b'VP8X': w=int.from_bytes(d[24:27],'little')+1; h=int.from_bytes(d[27:30],'little')+1; print(f'pixelWidth: {w}\\npixelHeight: {h}')\nelif d[:2]==b'\\xff\\xd8':\n i=2\n while i+4<len(d):\n  if d[i]!=0xff: i+=1; continue\n  m=d[i+1]\n  if m in (0xc0,0xc1,0xc2,0xc3,0xc5,0xc6,0xc7,0xc9,0xca,0xcb,0xcd,0xce,0xcf) and i+9<=len(d): h,w=struct.unpack('>HH',d[i+5:i+9]); print(f'pixelWidth: {w}\\npixelHeight: {h}'); break\n  if m in (0xd8,0xd9) or 0xd0<=m<=0xd7: i+=2; continue\n  i+=2+struct.unpack('>H',d[i+2:i+4])[0]";
+
+async function pyExec(exec, code, args, { allowEmpty = false } = {}) {
+  for (const py of ["python3", "python"]) {
+    const r = await exec(py, ["-c", code, ...args], T).catch(() => null);
+    if (r?.code === 0 && (allowEmpty || (r.stdout ?? "").trim())) return r;
+  }
+  return null;
+}
+
+// A picture's size in px: sips (macOS) or Python header parse for raster, an SVG's own opening tag; null if neither can tell.
 export async function measureImage(path, kind, exec) {
-  return kind === "svg"
-    ? svgSize((await exec("head", ["-c", String(SVG_HEAD), "--", path], T).catch(() => ({}))).stdout)
-    : exec("sips", ["-g", "pixelWidth", "-g", "pixelHeight", path], T).then((r) => (r.code ? null : sipsSize(r.stdout)), () => null);
+  if (kind === "svg") {
+    const h = await exec("head", ["-c", String(SVG_HEAD), "--", path], T).catch(() => null);
+    if (h?.code === 0 && h.stdout) return svgSize(h.stdout);
+    const p = await pyExec(exec, `import sys;print(open(sys.argv[1],'rb').read(${SVG_HEAD}).decode('utf-8','replace'))`, [path]);
+    return p ? svgSize(p.stdout) : null;
+  }
+  const s = await exec("sips", ["-g", "pixelWidth", "-g", "pixelHeight", path], T).catch(() => null);
+  const d = s && !s.code ? sipsSize(s.stdout) : null;
+  if (d) return d;
+  const p = await pyExec(exec, DIMS_PY, [path]);
+  return p ? sipsSize(p.stdout) : null;
+}
+
+async function statImage(path, exec) {
+  const bsd = await exec("stat", ["-f", "%HT|%z|%m", "--", path], T).catch((e) => ({ code: 1, stderr: String(e) }));
+  if (!bsd.code && (bsd.stdout ?? "").includes("|")) return bsd;
+  const gnu = await exec("stat", ["-c", "%F|%s|%Y", "--", path], T).catch(() => null);
+  if (gnu && !gnu.code && (gnu.stdout ?? "").includes("|")) return gnu;
+  const py = await pyExec(exec, STAT_PY, [path]);
+  return py ?? bsd;
 }
 
 // path -> { image: { kind, width, height, bytes, src (for image()), copy (to delete) } } | { error, image? } | null (not
@@ -80,23 +110,37 @@ export async function readImage(path, exec, home, folder) {
   const kind = imageKind(path);
   if (!kind) return null;
   if (typeof folder !== "string" || !FOLDER.test(folder)) return { error: "No folder to show pictures from." };
-  if (!path.startsWith("/")) return { error: "Not a file's full path." }; // so sips (which takes no "--") never reads it as an option
-  const st = await exec("stat", ["-f", "%HT|%z|%m", "--", path], T).catch((e) => ({ code: 1, stderr: String(e) }));
+  if (!isAbs(path)) return { error: "Not a file's full path." }; // so sips (which takes no "--") never reads it as an option
+  const st = await statImage(path, exec);
   if (st.code) return { error: `Couldn't read it: ${why(st) || "stat failed"}` };
   const [type, b, m] = (st.stdout ?? "").trim().split("|"), bytes = Number(b);
-  if (type !== "Regular File" || !Number.isFinite(bytes)) return { error: "Not a regular file." }; // a FIFO would hang cp
+  if (!isRegular(type) || !Number.isFinite(bytes)) return { error: "Not a regular file." }; // a FIFO would hang cp
   if (tooBig(kind, bytes)) return { error: "Too big to show here.", image: { kind, bytes } };
   const dims = await measureImage(path, kind, exec);
   if (!dims) return { error: "Can't read this picture.", image: { kind, bytes } };
   if (tooBig(kind, bytes, dims)) return { error: "Too big to show here.", image: { kind, ...dims, bytes } };
-  const name = copyName(path, m, bytes, kind), dir = `${home}/${folder}`;
-  await exec("mkdir", ["-p", dir], T).catch(() => ({}));
-  const cp = await exec("cp", ["--", path, `${dir}/${name}`], T).catch((e) => ({ code: 1, stderr: String(e) }));
-  if (cp.code) return { error: `Couldn't copy it to show: ${(cp.stderr || "").trim().split("\n").pop()}`, image: { kind, bytes } };
-  return { image: { kind, ...dims, bytes, src: `${folder}/${name}`, copy: `${dir}/${name}` } };
+  const name = copyName(path, m, bytes, kind);
+  const win = home.includes("\\") || /^[A-Za-z]:[\\/]/.test(path);
+  const sep = win ? "\\" : "/";
+  const dir = `${home.replace(/[\\/]+$/, "")}${sep}${win ? folder.replaceAll("/", "\\") : folder}`;
+  const dst = `${dir}${sep}${name}`;
+  if (win) {
+    const cp = await pyExec(exec, "import os,shutil,sys;os.makedirs(sys.argv[2],exist_ok=True);shutil.copy2(sys.argv[1],sys.argv[3])", [path, dir, dst], { allowEmpty: true });
+    if (!cp) return { error: "Couldn't copy it to show: copy failed", image: { kind, bytes } };
+  } else {
+    await exec("mkdir", ["-p", dir], T).catch(() => ({}));
+    const cp = await exec("cp", ["--", path, dst], T).catch((e) => ({ code: 1, stderr: String(e) }));
+    if (cp.code) return { error: `Couldn't copy it to show: ${(cp.stderr || "").trim().split("\n").pop()}`, image: { kind, bytes } };
+  }
+  return { image: { kind, ...dims, bytes, src: `${folder}/${name}`, copy: dst } };
 }
 
 // Deletes the copies a window or panel made (readImage's image.copy): only its own, since another may be showing its.
 export async function dropPictures(exec, copies) {
-  if (copies.length) await exec("rm", ["-f", "--", ...copies], T).catch(() => {});
+  if (!copies.length) return;
+  if (copies.some((c) => c.includes("\\"))) {
+    await pyExec(exec, "import os,sys\nfor p in sys.argv[1:]:\n if os.path.exists(p): os.remove(p)", copies, { allowEmpty: true });
+  } else {
+    await exec("rm", ["-f", "--", ...copies], T).catch(() => {});
+  }
 }

@@ -86,7 +86,7 @@ export default class RowMenu extends View {
                       .on_click(() => this.choose(i))
                   )
                   .child(svg(icon).size(14).flex_none().text_color(disabled ? t.dim : danger ? t.blocked : t.muted))
-                  .child(div().flex_1().child(label))
+                  .child(div().flex_1().min_w(0).truncate().child(label))
                   .child(div().text_size(11).text_color(t.dim).child(hint ?? ""))
               );
           }))

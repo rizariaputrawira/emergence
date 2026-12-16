@@ -177,7 +177,7 @@ export default class Tabs extends View {
     this.hidFolded = false; // the folded sidebar's hide has been sent (render)
     this.shownEnds = []; // which of an open sidebar's hidden top row and footer have been sent a show (render)
     this.order = null; // the agent order last set while the sidebar was hidden (render)
-    cx.spawn(async (cx) => { for (;;) { const c = await nextCommand(); if (commands[c]) commands[c](); else if (c === "update") this.applyUpdate(cx); else if (c === "worktrees") openOverlay({ mod: "worktree", kind: "dialog", width: 560, height: 480, props: { space: focused()?.space, folder: focused()?.cwd, action: "open" } }); else if (PANELS.some(([id]) => id === c)) this.toggle(c, true); cx.notify(); } });
+    cx.spawn(async (cx) => { for (;;) { const c = await nextCommand(); if (commands[c]) commands[c](); else if (c === "update") this.applyUpdate(cx); else if (c === "worktrees") openOverlay({ kind: "dialog", width: 560, height: 480, layout: { type: "column", children: [{ type: "block", content: { mod: "worktree", props: { space: focused()?.space, folder: focused()?.cwd, action: "open" } } }, { type: "block", size: { px: 0 }, content: { mod: "dialog-return" } }] } }); else if (PANELS.some(([id]) => id === c)) this.toggle(c, true); cx.notify(); } });
     this.update = null; // { behind, busy?, error? } once main has commits this clone lacks
     cx.spawn(async (cx) => { await cx.sleep(16); this.checkUpdate(cx); this.welcome(); }); // host calls before the first frame never resolve
     cx.timer.every(3600000, (cx) => this.checkUpdate(cx));
@@ -455,7 +455,7 @@ export default class Tabs extends View {
     const item = (c, i) => {
       const program = panes().find(p => p.tab === c.id && p.program?.agent)?.program ?? panes().find(p => p.tab === c.id)?.program;
       const name = /^tb\d+$/.test(c.name) ? program?.name ?? "Terminal" : c.name;
-      return h_flex().id(`tab-${c.id}`).h(29).px(10).gap(7).rounded(8).items_center().flex_none().text_size(13)
+      return h_flex().id(`tab-${c.id}`).role("tab").aria_selected(c.active).h(29).px(10).gap(7).rounded(8).items_center().flex_none().text_size(13)
         // A rename or status dot on this or an earlier tab can push the active one out.
         .when(i <= active, el => el.on_size_change((_size, cx) => { this.scroll.scroll_to_item(active); cx.notify(); }))
         .bg(c.active ? t.raised : t.chrome).text_color(c.active ? t.foreground : t.muted)
@@ -468,10 +468,10 @@ export default class Tabs extends View {
         })
         .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: c.id, space: space.id } } }); })
         .when(Boolean(program?.icon), el => el.child(program.tint ? svg(program.icon).size(14).text_color(t.muted) : image(program.icon).size(14)))
-        .child(div().max_w(170).truncate().child(c.zoomed ? `${name} Z` : name))
-        .when(c.status === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working)))
+        .child(div().max_w(170).truncate().when(c.zoomed, el => el.tooltip("Pane is zoomed (Z)")).child(c.zoomed ? `${name} Z` : name))
+        .when(c.status === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
         .when(c.status === "blocked" || c.status === "done", el => el.child(div().size(6).rounded(3).bg(t[c.status])))
-        .when(c.active, el => el.child(div().id(`close-${c.id}`).text_color(t.dim).on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); run("tab.close", { id: c.id }); }).child(svg("mods/pane/close.svg").size(12))));
+        .when(c.active, el => el.child(div().id(`close-${c.id}`).role("button").accessibility_label("Close tab").tooltip("Close tab").p(2).rounded(4).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground)).on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); run("tab.close", { id: c.id }); }).child(svg("mods/pane/close.svg").size(12))));
     };
     const root = layout(), sidebar = find(root, "sidebar"), w = window(), side = stateOf(sidebar);
     // Folded (an old rail or dots width, or an edge dragged under 200): hidden once each time it becomes so.
@@ -541,12 +541,13 @@ export default class Tabs extends View {
               .tooltip("Panel size: Wide")
               .child(svg("mods/tabs-plus/terminal-hide.svg").size(15).text_color(t.accent)).child("Wide")
           : canWide
-            ? h_flex().id("terminal-minimize").size(28).flex_none().items_center().justify_center().rounded(8)
+            ? h_flex().id("terminal-minimize").h(28).px(6).gap(3).flex_none().items_center().justify_center().rounded(8)
                 .bg(t.chrome).text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground))
                 .role("button").accessibility_label("Panel size")
                 .on_mouse_down("left", stop).on_click(openSizeMenu)
                 .tooltip(minKey ? `Panel size (${glyphs(minKey)} for full width)` : "Panel size")
                 .child(svg("mods/tabs-plus/terminal-hide.svg").size(15))
+                .child(svg("mods/workspace-chrome/chevron-down.svg").size(10).text_color(t.dim))
             : h_flex().id("terminal-minimize").size(28).flex_none().items_center().justify_center().rounded(8)
                 .bg(t.chrome).text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground))
                 .role("button").accessibility_label("Hide terminal")
@@ -554,10 +555,33 @@ export default class Tabs extends View {
                 .tooltip(minKey ? `Hide terminal (${glyphs(minKey)})` : "Hide terminal")
                 .child(svg("mods/tabs-plus/terminal-hide.svg").size(15)),
     ] : [];
+    const hiddenPanels = shared("tabs.off") ?? {};
+    const needs = needsLabel(needYou(agents(), terminals())), railKey = bound.find((b) => b.action === "tabs-plus.rail")?.keys;
+    const barW = this.barWidth ?? Infinity;
+    const baseReserved = 140 + lightsPadding + 32 + 64 + (minButton.length ? (mainHidden ? 115 : wide ? 68 : canWide ? 42 : 34) : 0)
+      + (this.update ? 84 : 0) + (w?.buttons ? 104 : 0) + (side === "hidden" ? (needs ? 130 : 36) : 0);
+    const panelBudget = Math.max(0, barW - baseReserved);
+    const allEnabled = GROUPS.flat().filter((id) => enabled.includes(id));
+    const userOff = new Set(allEnabled.filter((id) => Boolean(hiddenPanels[id])));
+    const dynOff = new Set();
+    let compactNames = false;
+    if (Number.isFinite(barW)) {
+      const estW = (ids, withNames) => ids.reduce((acc, id) => {
+        const label = PANELS.find((p) => p[0] === id)?.[1] ?? "";
+        const isNamed = id === activePanel || (withNames && shared("tabs.names") === true);
+        return acc + (isNamed ? 36 + label.length * 7 : 30);
+      }, 0) + Math.max(0, ids.length - 1) * 2 + 24;
+      const shownIds = allEnabled.filter((id) => !userOff.has(id) || id === activePanel);
+      if (shared("tabs.names") === true && estW(shownIds, true) > panelBudget) compactNames = true;
+      const order = [...allEnabled].reverse().filter((id) => !userOff.has(id) && id !== activePanel);
+      while (order.length && estW(allEnabled.filter((id) => (!userOff.has(id) && !dynOff.has(id)) || id === activePanel), !compactNames) + (userOff.size || dynOff.size ? 38 : 0) > panelBudget) {
+        dynOff.add(order.shift());
+      }
+    }
     const panelButton = ([id, label, icon]) => {
       const on = panel && !panel.hidden && body?.active === id, key = bound.find((b) => b.action === `tabs-plus.${id}`)?.keys;
       // Only the open panel says its name (all do with Emergence settings' Panel names); every tooltip does.
-      const named = on || shared("tabs.names") === true;
+      const named = on || (shared("tabs.names") === true && !compactNames);
       return h_flex().id(`panel-${id}`).h(28).px(named ? 10 : 7).gap(6).flex_none().items_center().rounded(8)
         .text_size(12).bg(on ? t.selected : t.chrome).text_color(on ? t.foreground : t.muted)
         .when(on, el => el.border(1).border_color(t.border).hover(s => s.border_color(t.input)))
@@ -566,13 +590,10 @@ export default class Tabs extends View {
         .on_mouse_down("left", stop)
         .on_click(() => this.toggle(id)).tooltip(key ? `${label} (${glyphs(key)})` : label).child(svg(icon).size(15)).when(named, el => el.child(label));
     };
-    const keysKey = bound.find((b) => b.action === "mod.open:emergence-keys")?.keys;
-    const settingsKey = bound.find((b) => b.action === "mod.open:emergence-settings")?.keys;
-    const hiddenPanels = shared("tabs.off") ?? {};
     const visibleGroups = GROUPS
-      .map((ids) => ids.filter((id) => enabled.includes(id) && (!hiddenPanels[id] || activePanel === id)))
+      .map((ids) => ids.filter((id) => enabled.includes(id) && ((!userOff.has(id) && !dynOff.has(id)) || activePanel === id)))
       .filter((ids) => ids.length);
-    const overflowIds = GROUPS.flat().filter((id) => enabled.includes(id) && Boolean(hiddenPanels[id]));
+    const overflowIds = allEnabled.filter((id) => userOff.has(id) || dynOff.has(id));
     const hasPanelsZone = visibleGroups.length > 0 || overflowIds.length > 0;
     const overflowButton = h_flex().id("panel-more").size(28).flex_none().items_center().justify_center().rounded(8)
       .bg(t.chrome).text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground))
@@ -589,8 +610,8 @@ export default class Tabs extends View {
         openOverlay({ mod: "row-menu", kind: "popup", width: 224, height: Math.min(340, items.length * 31 + 14), props: { items } });
       })
       .child(svg("mods/tabs-plus/more.svg").size(15));
-    // Hidden only: a button to show the sidebar, and who needs you (the Inbox is hidden with it).
-    const needs = needsLabel(needYou(agents(), terminals())), railKey = bound.find((b) => b.action === "tabs-plus.rail")?.keys;
+    const keysKey = bound.find((b) => b.action === "mod.open:emergence-keys")?.keys;
+    const settingsKey = bound.find((b) => b.action === "mod.open:emergence-settings")?.keys;
     const hiddenOnly = side !== "hidden" ? [] : [
       h_flex().id("sidebar-show").size(28).flex_none().items_center().justify_center().rounded(8).text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground))
         .on_mouse_down("left", stop).on_click(() => run("tabs-plus.rail")).tooltip(railKey ? `Show the sidebar (${glyphs(railKey)})` : "Show the sidebar")
@@ -599,7 +620,8 @@ export default class Tabs extends View {
       ...(needs ? [h_flex().id("sidebar-needs").h(28).px(6).gap(6).flex_none().items_center().rounded(8).text_size(12).text_color(t.blocked).hover(s => s.bg(t.hover))
         .on_mouse_down("left", stop).on_click(() => run("tabs-plus.attention")).role("button").accessibility_label(needs).child(div().size(6).rounded(3).bg(t.blocked)).child(needs)] : []),
     ];
-    return h_flex().size_full().min_w(0).px(10).pl(lightsPadding).gap(3).items_center().bg(t.chrome)
+    return h_flex().id("tabs-root").size_full().min_w(0).px(10).pl(lightsPadding).gap(3).items_center().bg(t.chrome)
+      .on_size_change((size, cx) => { const nw = Math.round(size.width / zoom()); if (nw > 0 && nw !== this.barWidth) { this.barWidth = nw; cx.notify(); } })
       .on_mouse_up("left", () => { this.pressed = null; })
       .children(hiddenOnly)
       .on_scroll_wheel(e => { if (Math.abs(e.delta.y) >= 1) { this.restoreMain(); run(e.delta.y > 0 ? "tab.prev" : "tab.next"); } })

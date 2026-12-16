@@ -26,6 +26,8 @@ import {
   createHistory,
   pushHistory,
   historyLabel,
+  saveWorkspaceDrafts,
+  takeWorkspaceDraft,
 } from "./lib.js";
 
 describe("validateEntryName", () => {
@@ -314,5 +316,18 @@ describe("tree clipboard, naming, shortcuts, and history helpers", () => {
     expect(h.undo.length).toBe(2);
     expect(historyLabel(h.undo.at(-1))).toBe("Trash");
     expect(historyLabel({ kind: "copy", label: "Duplicate" })).toBe("Duplicate");
+  });
+
+  test("saveWorkspaceDrafts and takeWorkspaceDraft preserve dirty buffers across workspace switches", () => {
+    const drafts = new Map();
+    const tabState = { tabs: [{ path: "a.js", dirty: true }, { path: "b.js", dirty: false }] };
+    const tabData = new Map([
+      ["a.js", { savedText: "old", draft: "new", editor: { value: () => "new" } }],
+      ["b.js", { savedText: "same", draft: "same", editor: { value: () => "same" } }],
+    ]);
+    saveWorkspaceDrafts(drafts, "ws1", tabState, tabData);
+    expect(takeWorkspaceDraft(drafts, "ws1", "b.js")).toBe(null);
+    expect(takeWorkspaceDraft(drafts, "ws1", "a.js")).toEqual({ draft: "new", savedText: "old" });
+    expect(takeWorkspaceDraft(drafts, "ws1", "a.js")).toBe(null);
   });
 });

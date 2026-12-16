@@ -25,13 +25,15 @@ const alpha = (c, a) => c.slice(0, 7) + Math.round(a * 255).toString(16).padStar
 
 // One of a dialog's buttons: 32px, 12/500. Exactly one is filled (on): the one Enter presses, with ↵ (solid, or
 // blocked at 18% when danger). The others are raised with an input border, a danger one in blocked text.
-export function dialogButton(t, id, label, on, danger, onClick) {
-  return h_flex().id(id).h(DIALOG.button).px(14).gap(6).items_center().rounded(8).cursor_pointer()
+export function dialogButton(t, id, label, on, danger, onClick, disabled = false) {
+  return h_flex().id(id).role("button").accessibility_label(label).h(DIALOG.button).px(14).gap(6).items_center().rounded(8)
+    .when(!disabled, (el) => el.cursor_pointer().hover((s) => s.opacity(0.88)))
+    .when(disabled, (el) => el.opacity(0.5))
     .border_1().text_size(12).font_medium()
     .map((el) => on && danger ? el.bg(alpha(t.blocked, 0.18)).border_color(alpha(t.blocked, 0.5)).text_color(t.blocked)
       : on ? el.bg(t.solid).border_color(t.solid).text_color(t.solid_foreground)
       : el.bg(t.raised).border_color(t.input).text_color(danger ? t.blocked : t.foreground))
-    .hover((s) => s.opacity(0.88)).on_click(onClick).child(label).when(on, (el) => el.child(div().text_size(11).opacity(0.7).child("↵")));
+    .on_click((e, cx) => { if (!disabled) onClick(e, cx); }).child(label).when(on && !disabled, (el) => el.child(div().text_size(11).opacity(0.7).child("↵")));
 }
 
 // Herdr can hand a new overlay the keyboard a moment late, and how late varies (Jump lost typing before 150 ms, the keys
@@ -58,7 +60,7 @@ export function holdKeyboard(cx, focus) {
       setShared(OVER, overSignal(false, went));
     },
     escChip(t) {
-      return div().id("dialog-esc").flex_none().px(6).py(2).rounded(5).text_size(11).text_color(t.dim).cursor_pointer()
+      return div().id("dialog-esc").role("button").accessibility_label("Close").flex_none().px(6).py(2).rounded(5).text_size(11).text_color(t.dim).cursor_pointer()
         .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(() => handle.dismiss()).child("Esc");
     },
   };

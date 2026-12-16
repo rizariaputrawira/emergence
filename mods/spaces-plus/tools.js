@@ -35,7 +35,7 @@ export const tools = {
   // Drawn like +, and made only while they show: hidden, they take no room and no clicks. Filter looks switched on while
   // the box is open.
   toolButtons(t) {
-    return TOOLS.map(([tool, icon, label]) => div().id(`spaces-${tool}`).size(26).flex_none().flex().items_center().justify_center().rounded(6)
+    return TOOLS.map(([tool, icon, label]) => div().id(`spaces-${tool}`).cursor_pointer().size(26).flex_none().flex().items_center().justify_center().rounded(6)
       .hover(s => s.bg(t.hover).text_color(t.foreground)).tooltip(label).role("button").accessibility_label(label)
       .when(tool === "filter" && this.filtering, (el) => el.bg(t.selected).text_color(t.foreground))
       .on_click((_e, cx) => this.pressTool(tool, cx)).child(svg(`mods/spaces-plus/${icon}.svg`).size(14)));

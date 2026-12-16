@@ -13,7 +13,7 @@ const WHOLE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/; // SHA-1 or SHA-256
 const UP = /(^|\/)\.\.(\/|$)/;
 const T = { timeout: 15000 };
 const WRITE = 'out=$1; shift; "$@" > "$out" || { rm -f -- "$out"; exit 1; }'; // Git's bytes straight to the file: exec's stdout is text
-const gone = { error: "This version isn't on this Mac." };
+const gone = { error: "This version isn't on this machine." };
 const ROW = { pad: 12, label: 18, gap: 6, note: 36, between: 16, tall: 360 }; // px: a picture row's parts
 
 // A binary file whose name is a picture's (an SVG's text change stays a text diff): its sides, each side's width, and

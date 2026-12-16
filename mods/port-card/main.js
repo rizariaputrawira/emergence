@@ -75,7 +75,7 @@ export default class PortCard extends View {
     return heldOutcome(r, pid, port);
   }
 
-  async stop(cx) {
+  async stop(cx, force = false) {
     const { pid, port } = props().server;
     this.asking = false;
     if (!canStop(props().who)) return; // never Docker, however Stop was reached
@@ -91,7 +91,7 @@ export default class PortCard extends View {
       cx.notify();
       return;
     }
-    const k = await exec("kill", [String(pid)], EXEC).catch((e) => ({ code: 1, stderr: String(e?.message ?? e) }));
+    const k = await exec("kill", force ? ["-9", String(pid)] : [String(pid)], EXEC).catch((e) => ({ code: 1, stderr: String(e?.message ?? e) }));
     if (k.code !== 0) {
       notify({ title: `Couldn't stop :${port}`, body: (k.stderr ?? "").trim(), level: "error" });
       cx.notify();
@@ -123,8 +123,12 @@ export default class PortCard extends View {
     const go = w.kind === "sure" || w.kind === "probable"
       ? [{ id: "go", label: w.agent ? "Go to agent" : "Go to terminal", act: () => this.goTo() }] : [];
     const stop = canStop(w) && live ? [{ id: "ask", label: "Stop", danger: true, act: (cx) => { this.asking = true; this.sel = null; cx.notify(); } }] : [];
+    const retry = canStop(w) && this.state === "still" ? [
+      { id: "retry", label: "Retry", act: (cx) => this.stop(cx, false) },
+      { id: "force", label: "Force stop", danger: true, act: (cx) => this.stop(cx, true) },
+    ] : [];
     const open = s.web && live ? [{ id: "open", label: "Open", act: (cx) => this.open(cx) }] : [];
-    return [...go, ...stop, ...open];
+    return [...go, ...stop, ...retry, ...open];
   }
 
   selected(list) {
@@ -136,9 +140,13 @@ export default class PortCard extends View {
     const list = this.buttons(), i = list.findIndex((b) => b.id === this.selected(list));
     if (e.key === "escape") this.dialog.dismiss();
     else if (e.key === "enter") list[i]?.act(cx);
-    else if (["left", "right", "tab"].includes(e.key) && list.length) {
+    else if (e.key === "tab" && list.length) {
+      this.sel = list[(i + 1) % list.length].id;
+      cx.notify();
+    } else if ((e.key === "left" || e.key === "right") && list.length) {
       const step = e.key === "left" ? -1 : 1;
-      this.sel = list[(i + step + list.length) % list.length].id;
+      const next = Math.max(0, Math.min(list.length - 1, i + step));
+      this.sel = list[next].id;
       cx.notify();
     } else return;
     cx.stop_propagation();
@@ -191,8 +199,8 @@ export default class PortCard extends View {
         .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(address))
         .child(s.network
           ? h_flex().flex_none().gap(4).items_center().text_size(11).text_color(t.working).child(svg(ICON("globe")).size(12)).child("Your network")
-          : div().flex_none().text_size(11).text_color(t.dim).child("This Mac only"))
-        .child(h_flex().id("pc-copy").flex_none().gap(4).items_center().cursor_pointer().text_size(11).text_color(t.muted)
+          : div().flex_none().text_size(11).text_color(t.dim).child("This machine only"))
+        .child(h_flex().id("pc-copy").role("button").accessibility_label("Copy address").flex_none().gap(4).items_center().cursor_pointer().text_size(11).text_color(t.muted)
           .hover((x) => x.text_color(t.foreground)).tooltip("Copy")
           .on_click((_e, cx) => this.copy(cx, address))
           .child(this.copied ? div().child("Copied") : svg(ICON("copy")).size(13))))
@@ -226,12 +234,15 @@ export default class PortCard extends View {
         .when(!!s.cwd && s.cwd !== w.folder, (el) => el.child(field("Folder", div().id("pc-folder").whitespace_nowrap().overflow_hidden()
           .text_ellipsis_start().text_color(t.foreground).tooltip(s.cwd).child(w.folderText || s.cwd))))
         .child(field("Running", div().id("pc-running").tooltip(`pid ${s.pid}`).child(running)))
-        .when(others.length > 0, (el) => el.child(field("Also on", div().text_color(t.foreground).child(others.map((x) => `:${x}`).join("  "))))))
+        .when(others.length > 0, (el) => el.child(field("Also on", div().min_w(0).truncate().text_color(t.foreground).tooltip(others.map((x) => `:${x}`).join("  ")).child(others.map((x) => `:${x}`).join("  "))))))
       // The Stop question states the deciding fact (Ports' stopFact, never a verdict) in the button row, so asking never
       // changes the dialog's height.
       .child(h_flex().h(M.buttons).flex_none().gap(8).items_center()
         .child(div().flex_1().min_w(0).max_h(M.buttons).overflow_hidden().text_size(12).line_height("16px").text_color(t.muted)
-          .when(this.asking, (el) => el.child(`Stop ${s.command} (pid ${s.pid})? ${w.fact ? `${w.fact} ` : ""}Closes ${portList(s.ports)}.`)))
+          .when(this.asking, (el) => {
+            const msg = `Stop ${s.command} (pid ${s.pid})? ${w.fact ? `${w.fact} ` : ""}Closes ${portList(s.ports)}.`;
+            return el.tooltip(msg).child(div().min_w(0).truncate().child(msg));
+          }))
         .children(list.map(button)));
   }
 }

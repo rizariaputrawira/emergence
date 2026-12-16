@@ -30,7 +30,7 @@ test("setup rows: checking, then a dot and a fix where there is one", () => {
   expect(setup(null).map((r) => r.state)).toEqual(["checking", "checking", "checking"]);
   const rows = setup({ gh: true, dot: false, theme: "default" });
   expect(rows.map((r) => [r.id, r.state])).toEqual([["gh", "ok"], ["dot", "missing"], ["theme", "off"]]);
-  expect(rows.find((r) => r.id === "dot").note).toContain("brew install graphviz");
+  expect(rows.find((r) => r.id === "dot").note).toContain("Install Graphviz for agents’ drawings.");
   expect(rows.find((r) => r.id === "theme").fix).toEqual(["app.theme", { name: "emergence" }]);
   expect(setup({ gh: true, dot: true, theme: "emergence" }).every((r) => r.state === "ok" && !r.fix)).toBe(true);
 });

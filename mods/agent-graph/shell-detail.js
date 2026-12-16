@@ -37,7 +37,7 @@ export class ShellDetail {
         else if (out?.error?.code === "gone") this.ended = `${out.error.message} What it wrote is below.`;
         else if (++misses >= 3) this.ended = `Stopped updating: ${out?.error?.message ?? "Couldn't read it."}`;
         cx.notify();
-        if (wrote) this.scroll.scroll_to_item(1); // to its newest lines, only when there are new ones: you may be reading up
+        if (wrote && this.follow !== false) this.scroll.scroll_to_item(1); // to its newest lines, only when following & there are new ones
         if (this.err || this.ended) return;
         await cx.sleep(LIVE_MS);
         if (this.closed) return;
@@ -68,7 +68,12 @@ export class ShellDetail {
   command(t) {
     const c = this.d ? this.d.command : undefined;
     return v_flex().flex_none().gap(6)
-      .child(div().text_size(12).font_medium().text_color(t.muted).child("Command"))
+      .child(h_flex().items_center().justify_between()
+        .child(div().text_size(12).font_medium().text_color(t.muted).child("Command"))
+        .when(Boolean(c), (el) => el.child(div().id("sh-copy-cmd").role("button").accessibility_label("Copy command").px(6).py(2).rounded(4).text_size(11).text_color(t.dim)
+          .cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
+          .on_click((_e, cx) => { cx.write_to_clipboard(c); this.copied = "cmd"; cx.notify(); cx.timer.after(1200, (cx2) => { if (this.copied === "cmd") { this.copied = null; cx2.notify(); } }); })
+          .child(this.copied === "cmd" ? "Copied" : "Copy"))))
       .child(c ? TextView.markdown(`sh-cmd-${c.length}`, code(c)).selectable(true).scrollable(false).w_full().text_size(13)
         : div().text_size(12).text_color(t.dim).child(c === null ? "Its command isn't in a transcript Emergence can read." : "Reading…"));
   }
@@ -77,11 +82,23 @@ export class ShellDetail {
   output(t, now) {
     const d = this.d;
     const head = shellOutputHead(d, now);
+    const following = this.follow !== false;
     return v_flex().flex_1().min_h(0).gap(6)
-      .child(div().flex_none().text_size(12).font_medium().text_color(t.muted).child(head))
+      .child(h_flex().flex_none().items_center().justify_between()
+        .child(div().text_size(12).font_medium().text_color(t.muted).child(head))
+        .when(Boolean(d?.output), (el) => el.child(h_flex().gap(6).items_center()
+          .child(div().id("sh-follow").role("button").accessibility_label("Auto-scroll").px(6).py(2).rounded(4).text_size(11)
+            .text_color(following ? t.accent : t.dim).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
+            .on_click((_e, cx) => { this.follow = !following; if (this.follow) this.scroll.scroll_to_item(1); cx.notify(); })
+            .child(following ? "Following" : "Paused"))
+          .child(div().id("sh-copy-out").role("button").accessibility_label("Copy output").px(6).py(2).rounded(4).text_size(11).text_color(t.dim)
+            .cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
+            .on_click((_e, cx) => { cx.write_to_clipboard(d.output); this.copied = "out"; cx.notify(); cx.timer.after(1200, (cx2) => { if (this.copied === "out") { this.copied = null; cx2.notify(); } }); })
+            .child(this.copied === "out" ? "Copied" : "Copy")))))
       .child(!d ? div().text_size(12).text_color(t.dim).child("Reading…")
         : !d.output ? div().text_size(12).text_color(t.dim).child("It hasn't written anything yet.")
         : v_flex().id("sh-out").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll)
+          .on_scroll_wheel((_e, cx) => { if (this.follow !== false) { this.follow = false; cx.notify(); } })
           .child(TextView.markdown(`sh-out-${d.bytes}`, code(d.output)).selectable(true).scrollable(false).w_full().text_size(13))
           .child(div().h(1)));
   }

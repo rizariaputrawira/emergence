@@ -489,3 +489,35 @@ export function historyLabel(entry) {
     default: return "";
   }
 }
+
+export function saveWorkspaceDrafts(drafts, key, tabState, tabData) {
+  if (!key || !tabData) return;
+  const dirtyTabs = new Set((tabState?.tabs ?? []).filter((t) => t.dirty).map((t) => t.path));
+  let map = drafts.get(key);
+  for (const [path, data] of tabData.entries()) {
+    if (!data?.editor) continue;
+    const text = data.editor.value?.() ?? data.draft;
+    const isDirty = dirtyTabs.has(path) || (text !== undefined && text !== data.savedText);
+    if (isDirty) {
+      if (!map) {
+        map = new Map();
+        drafts.set(key, map);
+      }
+      map.set(path, { draft: text, savedText: data.savedText ?? "" });
+    } else if (map) {
+      map.delete(path);
+    }
+  }
+  if (map && map.size === 0) drafts.delete(key);
+}
+
+export function takeWorkspaceDraft(drafts, key, path) {
+  const map = drafts?.get(key);
+  if (!map) return null;
+  const draft = map.get(path) ?? null;
+  if (draft) {
+    map.delete(path);
+    if (map.size === 0) drafts.delete(key);
+  }
+  return draft;
+}

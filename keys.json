@@ -57,7 +57,12 @@
   },
   "mod:side-chats": {
     "ctrl-k": "ports.up",
+    "ctrl-j": "quota.down",
     "ctrl-l": "side-chats.back"
+  },
+  "mod:quota": {
+    "ctrl-k": "side-chats.up",
+    "ctrl-l": "tabs-plus.back"
   },
   "mod:jump": {
     "ctrl-j": "jump.down",

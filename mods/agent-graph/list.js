@@ -13,7 +13,17 @@ const ESTIMATE = "≈ at API prices (subscription)";
 const alpha = (c, a) => c.slice(0, 7) + Math.round(a * 255).toString(16).padStart(2, "0");
 
 export function list(t, tree) {
-  const rows = [];
+  if (!tree.length) {
+    this.listIds = [];
+    const why = !this.agents.length ? (this.scanning ? "Scanning…" : "No agents yet") : "No active agents";
+    return v_flex().size_full().items_center().justify_center().gap(10).text_color(t.muted).text_size(13)
+      .child(why)
+      .when(this.activeOnly && this.agents.length > 0, (el) => el.child(h_flex().id("ag-show-all").h(26).px(10).items_center().rounded(6)
+        .border(1).border_color(t.border).text_size(12).text_color(t.foreground).cursor_pointer().hover((s) => s.bg(t.hover))
+        .on_click((_e, cx) => { this.activeOnly = false; this.view = null; cx.notify(); }).child("Show all")));
+  }
+  const rows = [], ids = [];
+  const pushRow = (id, el) => { ids.push(id); rows.push(el); };
   const row = (id, depth) => h_flex().id(id).h(28).flex_none().pl(8 + depth * 16).pr(8).gap(8).items_center().rounded(7);
   const dim = (text) => div().flex_none().text_size(11).text_color(t.dim).child(text);
   const agent = (a, depth) => {
@@ -22,7 +32,7 @@ export function list(t, tree) {
     const sub = a.sub, warn = this.cardConflicts(a), tip = this.tip(a), line = metricLine(a.history ? a.total : a.m ?? a.total);
     const group = a.history || a.shellCard, shell = a.shell || a.shellCard; // a card that folds open; a background shell (lib shellItems)
     const c = this.ctx?.[a.id], fig = ctxFigure(c, p?.name ?? c?.harness); // live agents only: none is read for the others
-    rows.push(row(`l:${a.id}`, depth).border_1().border_color(a.here ? t.accent : alpha(t.border, 0)).cursor_pointer()
+    pushRow(a.id, row(`l:${a.id}`, depth).border_1().border_color(sel ? t.accent : a.here ? t.accent : alpha(t.border, 0)).cursor_pointer()
       .when(!!tone, (el) => el.bg(alpha(tone, 0.08))).when(sel && !tone, (el) => el.bg(t.selected))
       .hover((s) => s.bg(tone ? alpha(tone, 0.14) : t.hover))
       .when(!!tip, (el) => el.tooltip(tip))
@@ -47,13 +57,13 @@ export function list(t, tree) {
     if (sub && sel) {
       for (const e of sub.edited.slice(0, MAX_FILES)) rows.push(row(`l:${a.id}|${e.path}`, depth + 1).h(22).child(this.file(t, e, 1)));
       const more = sub.edited.length - MAX_FILES;
-      if (more > 0) rows.push(row(`l:${a.id}|more`, depth + 1).h(22).text_size(11).text_color(t.dim).child(`+${more} more`));
+      if (more > 0) pushRow(null, row(`l:${a.id}|more`, depth + 1).h(22).text_size(11).text_color(t.dim).child(`+${more} more`));
     }
     for (const c of a.children) agent(c, depth + 1);
   };
   for (const r of tree) {
     const none = r.kind === "none";
-    rows.push(row(`l:${r.id}`, 0).when(rows.length > 0, (el) => el.mt(8))
+    pushRow(null, row(`l:${r.id}`, 0).when(rows.length > 0, (el) => el.mt(8))
       .when(!none, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).tooltip(`Every worktree of ${r.name}`).on_click(() => this.worktrees(r)))
       .child(svg(ICON(none ? "folder" : "repo")).size(14).flex_none().text_color(t.muted))
       .child(div().flex_1().min_w(0).truncate().font_semibold().text_color(none ? t.muted : t.foreground).child(r.name))
@@ -62,7 +72,7 @@ export function list(t, tree) {
       const git = w.kind === "worktree";
       const ab = git && (w.ahead || w.behind) ? [w.ahead && `↑${w.ahead}`, w.behind && `↓${w.behind}`].filter(Boolean).join(" ") : "";
       const total = this.totalLine(w.total);
-      rows.push(row(`l:${w.id}`, 1).border_1().border_color(w.here ? t.accent : alpha(t.border, 0))
+      pushRow(w.id, row(`l:${w.id}`, 1).border_1().border_color(w.here ? t.accent : alpha(t.border, 0))
         .when(this.sel === w.id, (el) => el.bg(t.selected)).on_click((_e, cx) => { this.sel = w.id; cx.notify(); })
         .child(this.chevron(t, w, 1))
         .child(svg(ICON(git ? "branch" : "folder")).size(14).flex_none().text_color(t.muted))
@@ -76,7 +86,8 @@ export function list(t, tree) {
       for (const a of w.agents) agent(a, 2);
     }
   }
+  this.listIds = ids;
   return this.measure(div().id("ag-list-body").flex_1().min_h(0).relative())
-    .child(v_flex().id("ag-list").absolute().inset_0().overflow_y_scroll().p(6).children(rows))
+    .child(v_flex().id("ag-list").absolute().inset_0().overflow_y_scroll().track_scroll(this.listScroll).p(6).children(rows))
     .child(Scrollbar.vertical("ag-list").absolute().inset_0());
 }

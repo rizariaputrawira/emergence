@@ -97,7 +97,7 @@ is "$keys" global cmd-shift-u -;                  is "$keys" layout:emergence al
 is "$keys" global cmd-shift-m -;                  is "$keys" layout:emergence alt-shift-u tabs-plus.usage
 is "$keys" layout:emergence cmd-shift-j -;        is "$keys" layout:emergence alt-shift-i tabs-plus.attention
 is "$keys" mod:ports ctrl-k inbox.focus;          is "$keys" mod:side-chats ctrl-k ports.up        # Side chats moved after Ports
-is "$keys" mod:side-chats ctrl-j -                                                                   # an action we no longer bind goes too
+is "$keys" mod:side-chats ctrl-j quota.down                                                            # Side chats navigates down into Quota
 echo "$out" | grep -q 'skip .*alt-e' || fail "a skipped key isn't reported"
 
 # 4b. cmd-alt-b (it went with the sidebar's narrow sizes) goes while it's still ours; a cmd-alt-b of their own stays.

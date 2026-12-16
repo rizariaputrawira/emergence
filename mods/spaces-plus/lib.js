@@ -108,8 +108,8 @@ export function hintOf(r, folded) {
   if (!r) return "";
   if (r.kind === "others") return r.open ? "← hide" : "→ show";
   if (r.kind === "clean") return "↵ choose";
-  if (actionTarget(r)) return "← delete  → archive";
-  if (closeTarget(r)) return "← close  ↵ open";
+  if (actionTarget(r)) return "⌫ delete  a archive";
+  if (closeTarget(r)) return "⌫ close  ↵ open";
   return r.kids ? (folded ? "→ unfold" : "← fold") : "↵ open";
 }
 

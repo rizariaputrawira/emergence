@@ -4,7 +4,7 @@
 // props().panel: lives in the emergence layout's right panel (block "graph") instead of a popup.
 
 import { View, div, svg, image, PathBuilder } from "gpui-kit";
-import { v_flex, h_flex } from "gpui-base";
+import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import { agents, terminals, panes, spaces, focused, exec, run, theme, props, closeOverlay, openOverlay, setShared, shared, home, layout, appHome, nextCommand } from "herdr";
 import { buildTree, layout as graphLayout, parseRevParse, prsByBranch, mrsAsPRs, cleanTitle, RANK, mix, sidebarCursor, openOnActive, filterCounts, activeNudge, graphTerminals,
   subItems, dotsAlpha, grainOpacity, backdrop, subState, harnessOf, subRequests, overlaps, conflictsOf, metered, fold, foldables, metricLine, costLabel, summary, refold, worktreeOwners, worktreeNote, GONE, detailRequest, historySince, trackSessions, endedItems, ctxDue, ctxRequests, BREATH, shellItems, writingShells } from "./lib.js";
@@ -93,6 +93,7 @@ export default class AgentGraph extends View {
     this.view = null; // { x, y, z } once the person pans or zooms; null = fitted
     this.offsets = new Map(JSON.parse(localStorage.getItem("offsets") || "[]")); // node id -> { x, y } the person dragged it by
     this.sel = null;
+    this.listScroll = ScrollHandle.new();
     this.folds = refold(JSON.parse(localStorage.getItem("folds") || "{}")); // card id -> folded (true) / open (false) the person chose
     this.owners = new Map(); // worktree card id -> the sub-agent working there (render, lib worktreeOwners)
     this.subs = {}; // subagents.py's last answer: address -> { edited, subagents }
@@ -279,8 +280,8 @@ export default class AgentGraph extends View {
   fitView(L) {
     const W = this.size.width, H = this.size.height, p = this.panel ? PANEL_PAD : PAD;
     const wz = (W - 2 * p) / Math.max(1, L.width), hz = (H - 2 * p) / Math.max(1, L.height);
-    // A panel is tall and narrow: rather than shrink text to fit the height, run off the bottom (scroll pans).
-    const z = clamp(Math.min(ZFIT, wz, this.panel ? Math.max(hz, PANEL_Z) : hz));
+    // A panel is tall and narrow: floor both axes at PANEL_Z so card text stays legible (pan/scroll handles overflow).
+    const z = clamp(Math.min(ZFIT, this.panel ? Math.max(wz, PANEL_Z) : wz, this.panel ? Math.max(hz, PANEL_Z) : hz));
     return { z, x: (W - L.width * z) / 2 - L.x0 * z, y: Math.max(p, (H - L.height * z) / 2) - L.y0 * z };
   }
 
@@ -387,7 +388,13 @@ export default class AgentGraph extends View {
         else if (k === "r") { this.offsets.clear(); localStorage.removeItem("offsets"); this.view = null; }
         else if (k === "a") { this.activeOnly = !this.activeOnly; this.view = null; this.nudge = false; }
         else if ((k === "left" || k === "right") && picks[i]?.data.foldable && picks[i].data.folded !== (k === "left")) this.setFold([this.sel], k === "left");
-        else if ((k === "down" || k === "up") && picks.length) this.sel = picks[(i + (k === "down" ? 1 : picks.length - 1)) % picks.length].data.id;
+        else if ((k === "down" || k === "up") && picks.length) {
+          this.sel = picks[(i + (k === "down" ? 1 : picks.length - 1)) % picks.length].data.id;
+          if (list && this.listScroll && this.listIds) {
+            const ri = this.listIds.indexOf(this.sel);
+            if (ri >= 0) this.listScroll.scroll_to_item(ri);
+          }
+        }
         else if (k === "enter" && i >= 0 && noTerminal(picks[i].data)) this.toggle(picks[i].data);
         else if (k === "enter" && i >= 0) return this.open(picks[i].data);
         else return;
@@ -412,6 +419,7 @@ export default class AgentGraph extends View {
     const W = this.panel ? this.size?.width ?? Infinity : Infinity;
     const n = filterCounts(items);
     const button = (id, tip, onClick) => h_flex().id(id).h(24).px(8).gap(6).items_center().rounded(6).flex_none()
+      .role("button").accessibility_label(tip)
       .border(1).border_color(t.border).text_size(12).text_color(t.muted).cursor_pointer().tooltip(tip)
       .hover((s) => s.bg(t.hover).border_color(t.input).text_color(t.foreground))
       .on_click((_e, cx) => { onClick(cx); cx.notify(); });
@@ -431,7 +439,7 @@ export default class AgentGraph extends View {
       .child(label).when(active && !!lit, (el) => el.child(div().size(6).rounded_full().bg(tone)))
       .child(div().text_size(11).text_color(active && lit ? tone : t.dim).child(String(count)));
     return h_flex().flex_none().items_center().border_b(1).border_color(t.border)
-      .map((el) => this.panel ? el.h(42).px(14).gap(8) : el.h(40).px(16).gap(12))
+      .map((el) => this.panel ? el.min_h(42).px(W < 420 ? 10 : 14).py(W < 420 ? 4 : 0).gap(W < 420 ? 6 : 8).when(W < 420, (x) => x.flex_wrap()) : el.h(40).px(16).gap(12))
       .child(div().flex_none().text_size(this.panel ? 13 : 15).font_semibold().child("Agents"))
       .child(div().flex_1())
       .when(!!hint, (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(hint)))
@@ -629,6 +637,7 @@ export default class AgentGraph extends View {
     const icon = p?.icon ? (p.tint ? svg(p.icon).size(16 * z).flex_none().text_color(t.foreground) : image(p.icon).w(16 * z).h(16 * z).flex_none()) : null;
     return this.card(t, n, x, y, z, tone)
       .when(sel && !tone, (el) => el.bg(t.selected))
+      .when(sel, (el) => el.border_color(t.accent))
       .cursor_pointer()
       .hover((s) => s.bg(tone ? mix(t.background, tone, 0.14) : sel ? t.selected : t.raised).border_color(isFoc ? t.accent : tone ?? t.input).shadow_sm())
       .on_click(() => { if (this.drag?.moved) return; if (sub) this.sel = d.id; this.open(d); }) // a pan that started on the card isn't a click

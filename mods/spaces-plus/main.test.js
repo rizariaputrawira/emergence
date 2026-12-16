@@ -254,14 +254,14 @@ test("Delete worktrees, however it's opened, lists every worktree of its space's
   expect(asked()).toEqual([[ALL, [TAX]]]); // it ticks only merged ones with no space
   expect(on("c:shop", "enter")).toEqual([[ALL, [TAX]]]);
   for (const [cur, ticked] of [["s:shop", []], ["s:checkout", [key("/r/checkout")]], ["o:shop", []], [`p:${TAX}`, [TAX]], ["c:shop", []]])
-    expect([cur, on(cur, "shift-left")]).toEqual([cur, [[ALL, ticked]]]);
+    expect([cur, on(cur, "shift-backspace")]).toEqual([cur, [[ALL, ticked]]]);
   expect(await menu("checkout")).toEqual([[ALL, [key("/r/checkout")]]]);
   expect(await menu(WT)).toEqual([[ALL, [TAX]]]);
-  expect(on("s:api", "shift-left")).toEqual([[["/w/old"], []]]);
-  expect(on("s:notes", "shift-left")).toEqual([[[], []]]); // not a repo
+  expect(on("s:api", "shift-backspace")).toEqual([[["/w/old"], []]]);
+  expect(on("s:notes", "shift-backspace")).toEqual([[[], []]]); // not a repo
   // its main checkout isn't open, so its list isn't known: still the one it was asked on
   expect(BILLING in view.trees).toBe(false);
-  expect(on("s:hotfix", "shift-left")).toEqual([[["/r/hotfix"], [key("/r/hotfix")]]]);
+  expect(on("s:hotfix", "shift-backspace")).toEqual([[["/r/hotfix"], [key("/r/hotfix")]]]);
   expect(await menu("hotfix")).toEqual([[["/r/hotfix"], [key("/r/hotfix")]]]);
 });
 

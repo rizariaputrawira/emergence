@@ -395,7 +395,7 @@ export default class PrReview extends View {
         s.info.defaultBranch ??= named; // two lookups can both have asked: the first answer stays
       } catch (e) {
         const text = reason(e);
-        s.error = /remote|not a github|no known/i.test(text) ? "No GitHub or GitLab remote for this repository." : text;
+        s.error = /no.*remote|remote.*not found|could not read from remote|does not appear to be a git repository|not a github|no known/i.test(text) ? "No GitHub or GitLab remote for this repository." : text;
       }
       s.loading = false;
       if (s.info) { // the first lookup to end with the repo loaded uses up the link; a later one never changes the PR open
@@ -467,9 +467,13 @@ export default class PrReview extends View {
   // A diff in place, taken at head `at` (null for this branch): it stays on the same file, wherever that now sits.
   // Comments waiting for that head go on it.
   applyDiff(d, text, at = null) {
+    const MAX_TEXT = 2_000_000;
+    const truncated = Boolean(text && text.length > MAX_TEXT);
+    const capped = truncated ? text.slice(0, MAX_TEXT) : text;
     const keep = d.files?.[d.fi]?.path, hx = new Map(d.files?.map((f) => [f.path, f.hx])); // the file shown and the sideways scrolls stay
-    d.text = text;
-    d.files = parseDiff(text);
+    d.text = capped;
+    d.truncated = truncated;
+    d.files = parseDiff(capped);
     for (const f of d.files) f.hx = hx.get(f.path);
     d.order = fileTree(d.files).filter((r) => !r.dir).map((r) => r.fi); // the tree's (and the arrows') file order
     const fi = d.files.findIndex((f) => f.path === keep);
@@ -708,7 +712,8 @@ export default class PrReview extends View {
     const start = (el, size) => el.child(this.repoLine(t, size, name, branch, machine)).when(!ownBack, (el) => el.child(this.tabBar(t)));
     if (this.panel) {
       const wide = Boolean(shared("tabs-plus.wide")), mainHidden = Boolean(shared("tabs-plus.mainHidden")); // full size is tabs-plus' (its wide)
-      return h_flex().h(42).flex_none().pl(back ? 8 : 14).pr(8).gap(8).items_center().border_b(1).border_color(t.border)
+      const tight = (this.width ?? 800) < 430;
+      return h_flex().min_h(42).flex_none().pl(back ? 8 : tight ? 10 : 14).pr(tight ? 6 : 8).py(tight && !back ? 4 : 0).gap(tight ? 4 : 8).when(tight && !back, (el) => el.flex_wrap()).items_center().border_b(1).border_color(t.border)
         .when(Boolean(back), (el) => el.child(btn("pr-back", "chevron-left", "Back", back.press))
           .child(div().min_w(0).truncate().font_semibold().child(back.title))
           .child(div().flex_1()))

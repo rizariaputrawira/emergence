@@ -63,7 +63,7 @@ test("sidePicture: not a picture, another machine, or an id that isn't one: noth
   expect(await ask({ blob: null })).toEqual({ error: "Git names no version for this side." });
   expect(await ask({ blob: "--output=x" })).toEqual({ error: "Git names no version for this side." });
   expect(await ask({ path: "../x.png", blob: "1a2b3c4" , exec: async (...a) => { ran.push(a); return { code: 1, stdout: "", stderr: "missing" }; } }))
-    .toEqual({ error: "This version isn't on this Mac." }); // not in Git, and a path out of the repo is never read from disk
+    .toEqual({ error: "This version isn't on this machine." }); // not in Git, and a path out of the repo is never read from disk
   expect(ran.filter((c) => c[1]?.includes("hash-object"))).toEqual([]);
 });
 

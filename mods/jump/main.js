@@ -9,7 +9,7 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, ScrollHandle } from "gpui-base";
-import { agents, spaces, panes, focused, exec, run, theme, props, shared, setShared, openOverlay, home, nextCommand, layout, readTextFile, writeTextFile, appHome } from "herdr";
+import { agents, spaces, panes, focused, exec, run, theme, props, shared, setShared, openOverlay, home, nextCommand, layout, readTextFile, writeTextFile, appHome, window } from "herdr";
 import { holdKeyboard } from "./dialog.js";
 import { jumpRows, rowKey, selected, step, STATE } from "./lib.js";
 import { parseQuery, SOURCES } from "./query.js";
@@ -360,7 +360,7 @@ export default class Jump extends View {
   // ⌘O: a commit's page on the web, from origin's address (shared/web-url.js); ⌘E stays open, as for ctrl-y.
   openWeb(cx) {
     const l = this.list(), r = l.rows[selected(l, this.sel)];
-    if (r?.kind !== "commit") return this.say(r, "⌘O opens a commit's page", cx);
+    if (r?.kind !== "commit") return this.say(r, `${window()?.platform === "macos" ? "⌘O" : "Win+O"} opens a commit's page`, cx);
     const url = commitWebUrl(this.commits?.remote, r.oid);
     if (url) cx.open_url(url);
     else this.say(r, "No web address for this repo", cx);
@@ -389,7 +389,7 @@ export default class Jump extends View {
     if (r.kind === "tab" || r.tab) run("tab.select", { id: (r.tab ?? r).tb.id });
     else if (r.kind === "space") run("space.select", { id: r.s.id });
     else if (r.kind === "wt") run("space.new", { folder: r.path, machine: r.machine ?? "" });
-    else openOverlay({ mod: "worktree", kind: "dialog", width: 560, height: 480, props: { space: r.space.id, folder: r.cwd, action: "new", branch: r.branch } });
+    else openOverlay({ kind: "dialog", width: 560, height: 480, layout: { type: "column", children: [{ type: "block", content: { mod: "worktree", props: { space: r.space.id, folder: r.cwd, action: "new", branch: r.branch } } }, { type: "block", size: { px: 0 }, content: { mod: "dialog-return" } }] } });
   }
 
   render(cx) {
@@ -414,7 +414,7 @@ export default class Jump extends View {
     };
     // One line: indent, mark, name (and dim words after it), what it's on (cut), then the right-hand note.
     const line = (r, on, icon, name, after, middle, right) => h_flex().h(ROW_H).mx(6).pr(10).pl(10 + (r.depth ?? 0) * INDENT).gap(8).items_center()
-      .rounded(6).cursor_pointer().when(on, (x) => x.bg(t.selected)).when(!on, (x) => x.hover((h) => h.bg(t.hover)))
+      .rounded(6).when(r.kind !== "repo", (x) => x.cursor_pointer()).when(on, (x) => x.bg(t.selected)).when(!on && r.kind !== "repo", (x) => x.hover((h) => h.bg(t.hover)))
       .child(div().size(14).flex_none().flex().items_center().justify_center().when(Boolean(icon), (x) => x.child(icon)))
       .child(div().flex_none().max_w(180).truncate().text_size(13).text_color(r.dim ? t.dim : t.foreground).when(Boolean(r.here), (x) => x.font_semibold()).child(name))
       .children(after.filter(Boolean).map((a) => div().min_w(0).max_w(110).truncate().text_size(12).text_color(t.dim).child(a))) // the 400px list keeps the state on the right
@@ -465,31 +465,47 @@ export default class Jump extends View {
       })
       .child(h_flex().h(52).flex_none().px(16).gap(10).items_center().border_b(1).border_color(t.border)
         .child(svg("mods/workspace-chrome/search.svg").size(16).flex_none().text_color(t.dim))
-        .child(Input.new(this.input).id("jump-input").flex_1().h_full().text_size(15).text_color(t.foreground))
+        .child(Input.new(this.input).id("jump-input").flex_1().min_w(0).h_full().text_size(15).text_color(t.foreground))
         .child(div().flex_none().text_size(11).text_color(t.dim).child(parseQuery(this.input.value()).text.trim() ? `${l.shown} of ${l.total} ${noun}` : `${l.total} ${noun}`))
-        .child(div().flex_none().text_size(11).text_color(t.dim).child(said ?? `↑↓ · ↵ go · Ctrl+Enter window · Ctrl+Y copy${rows[at]?.kind === "commit" ? " · Ctrl+O web" : ""} · Ctrl+R last search`))
         .child(this.dialog.escChip(t)))
       .child(h_flex().flex_none().px(16).py(6).gap(12).items_center().text_size(12).text_color(t.muted) // the prefixes (query.js), as board B1
-        .child("Type a prefix for one place:")
-        .children(SOURCES.map((p) => [`${p.key}:`, p.label]).map(([k, what]) => h_flex().gap(5).items_center()
-          .child(div().px(5).rounded(4).border_1().border_color(t.border).text_size(11).text_color(t.foreground).child(k)).child(what))))
-      .child(h_flex().flex_1().min_h(0).items_start().gap(12).pr(16).pb(12)
+        .child("Filter:")
+        .children(SOURCES.map((p) => [`${p.key}:`, p.label]).map(([k, what]) => {
+          const cur = this.input.value().trimStart();
+          const on = cur.startsWith(k);
+          return h_flex().id(`jump-src-${k[0]}`).gap(5).items_center().cursor_pointer()
+            .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+            .on_click((_e, cx) => {
+              const v = this.input.value();
+              const next = on ? v.replace(new RegExp(`^\\s*${k}\\s*`), "") : `${k} ${v.replace(/^\s*[scd]:\s*/i, "")}`;
+              this.input.set_value(next);
+              this.input.focus();
+              this.sel = null;
+              cx.notify();
+            })
+            .child(div().px(5).rounded(4).border_1().border_color(on ? t.accent : t.border).when(on, (x) => x.bg(t.selected)).text_size(11).text_color(on ? t.accent : t.foreground).child(k))
+            .child(div().text_color(on ? t.foreground : t.muted).child(what));
+        })))
+      .child(h_flex().flex_1().min_h(0).items_start().gap(12).pr(16).pb(8)
         .child(v_flex().id("jump-list").w(list).flex_none().h_full().py(6).overflow_y_scrollbar().track_scroll(this.scroll)
           .children(rows.map((r, i) => div().id(`jump-${i}`).on_click((_e, cx) => this.go(r, cx)).child(row(r, i))))
           .when(!rows.length, (x) => x.child(div().p(16).text_center().text_size(13).text_color(t.muted).child("Nothing matches."))))
-        .child(this.preview(t, rows[at], this.realOf(rows[at], cx), { width: box.width - list - PANE_AROUND, height: box.height - PANE_TEXT_H })));
+        .child(this.preview(t, rows[at], this.realOf(rows[at], cx), { width: box.width - list - PANE_AROUND, height: box.height - PANE_TEXT_H })))
+      .child(h_flex().h(28).flex_none().px(16).items_center().border_t(1).border_color(t.border).text_size(11).text_color(t.dim)
+        .child(said ?? `↑↓ · ↵ go · Ctrl+Enter window · Ctrl+Y copy${rows[at]?.kind === "commit" ? " · Ctrl+O web" : ""} · Ctrl+R last search`));
   }
 
   // The pane beside the list (preview.js): the highlighted row's title, a few lines, and what ↵ does.
   preview(t, r, real, room = { width: Infinity, height: Infinity }) {
     const p = previewOf(r, { ago, tilde }), fit = real ? pictureFit(real, { width: Math.min(REAL_W, room.width), height: Math.min(REAL_H, room.height) }) : null;
-    return v_flex().id("jump-preview").flex_1().min_w(0).h_full().mt(6).p(12).gap(6).rounded(8).border_1().border_color(t.border)
+    return v_flex().id("jump-preview").flex_1().min_w(0).h_full().mt(6).p(14).gap(8).rounded(8).bg(t.surface).border_1().border_color(t.border)
       .when(Boolean(p), (x) => x
         .when(Boolean(real), (x) => x.child(image(real.file).w(fit.width).h(fit.height).flex_none()))
         .when(!real && Boolean(p?.image), (x) => x.child(image(p.image).w(SKETCH_W).h(SKETCH_H).flex_none()))
-        .child(div().text_size(14).font_medium().text_color(t.foreground).truncate().child(p?.title ?? ""))
-        .children((p?.lines ?? []).map((line) => div().text_size(12).text_color(t.muted).truncate().child(line)))
+        .child(v_flex().gap(4).pb(8).border_b(1).border_color(t.border)
+          .child(div().text_size(14).font_semibold().text_color(t.foreground).truncate().child(p?.title ?? ""))
+          .children((p?.lines ?? []).map((line) => div().text_size(12).text_color(t.muted).truncate().child(line))))
         .child(div().flex_1())
-        .child(div().text_size(12).text_color(t.dim).child(p?.action ?? "")));
+        .child(div().text_size(11.5).text_color(t.dim).child(p?.action ?? "")));
   }
 }

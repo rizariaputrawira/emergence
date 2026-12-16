@@ -26,7 +26,7 @@ function enter(text) {
   view.wts = [{ path: "/r/app", key: "app", repo: "app", branch: "main", main: true, machine: null, at: 0 }];
   view.render(cx);
   submit({}, cx);
-  return { said: stand.said.filter((s) => s.startsWith("New worktree")), asked: opened.map((o) => [o.mod, o.props.action, o.props.branch]) };
+  return { said: stand.said.filter((s) => s.startsWith("New worktree")), asked: opened.map((o) => { const wt = o.layout ? o.layout.children[0].content : o; return [wt.mod, wt.props.action, wt.props.branch]; }) };
 }
 
 test("↵ on \"new\" opens Herdr's worktree dialog without a branch, so it asks for one; a name is still created as typed", () => {
@@ -565,7 +565,7 @@ test("⌘O with no web address, or on a session, opens nothing and says why on t
     expect([none.urls, none.said.includes("No web address for this repo")]).toEqual([[], true]);
   }
   const session = await cmdO("s:app", "git@github.com:own/shop.git", (rows) => rows.find((r) => r.kind === "tab" || r.kind === "space"));
-  expect([session.urls, session.said.includes("⌘O opens a commit's page")]).toEqual([[], true]);
+  expect([session.urls, session.said.includes("Win+O opens a commit's page")]).toEqual([[], true]);
 });
 
 test("the key line names ⌘O only on a commit", async () => {

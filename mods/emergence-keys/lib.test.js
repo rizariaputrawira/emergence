@@ -11,7 +11,7 @@ test("rows: bound keys from keys.json, unbound shows —, in-mod keys as written
   expect(rows(b, "git log")).toEqual([["Git", [["↑ ↓ · ← → · ↵ · / or Ctrl+F", "Git log: move · parent / child · into the commit's files (an uncommitted row: Changes) · search"]]]]); // as README lists them
   expect(all["Back to the terminal you came from"]).toBe("Ctrl+L · Esc");
   expect(all["Move between panes and (n)vim splits (nav-keys, optional)"]).toBe("—");
-  expect(rows(b, "archive")).toEqual([["Sidebar", [["→", "On a worktree: archive it, or delete it permanently (asks first; also on right-click)"]]]]);
+  expect(rows(b, "archive")).toEqual([["Sidebar", [["A", "On a worktree: archive it (asks first; also on right-click)"]]]]);
 });
 
 test("rows: an action bound in several sections shows the binding from the section the row names", () => {
@@ -39,7 +39,7 @@ test("rows over the repo's keys.json: every sidebar move and the side chat key s
 });
 
 test("rows: Spaces' n, o and r, after the delete keys", () => {
-  expect(rows([], "worktree").find(([s]) => s === "Sidebar")[1].slice(4)).toEqual([
+  expect(rows([], "worktree").find(([s]) => s === "Sidebar")[1].slice(5)).toEqual([
     ["n", "New worktree, branched from the repo's main checkout (Herdr's dialog)"],
     ["o", "Open one of the repo's worktrees (Herdr's dialog)"],
     ["r", "Rename: on an open worktree, its branch and space (asks first); elsewhere, the space"]]);

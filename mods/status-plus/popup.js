@@ -5,7 +5,7 @@
 // Every close gives the keyboard back to where it was (shared emergence.over), unless a row took it elsewhere.
 
 import { div, image, svg } from "gpui-kit";
-import { v_flex, h_flex } from "gpui-base";
+import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import { exec, home, props, theme, terminals, panes, agents, run, shared, setShared, window as herdrWindow } from "herdr";
 import { execPath, pythonCmd, toExecPath } from "./exec-path.js";
 import { holdKeyboard } from "./dialog.js";
@@ -51,6 +51,7 @@ const pct = (v) => (v >= 10 ? `${Math.round(v)}%` : `${v.toFixed(1)}%`);
 export class Popup {
   constructor(cx) {
     this.handle = cx.focus_handle();
+    this.scroll = ScrollHandle.new();
     this.dialog = holdKeyboard(cx, () => this.handle.focus());
     this.tab = props()?.tab ?? "cpu";
     this.cur = 0; // the keyboard's row among the actionable ones
@@ -87,6 +88,7 @@ export class Popup {
           this.cpu = cpuSample(this.sample, next, this.sys.cores) ?? this.cpu;
           this.sample = next;
         }
+        this.error = !ps && !sys && !vm ? "Could not read system stats." : null;
       } else {
         const d = await sysstats(["fast"]);
         this.sys = d?.cores && d?.mem ? { total: d.mem.total, cores: d.cores, pressure: d.mem.pressure } : null;
@@ -96,7 +98,11 @@ export class Popup {
           this.cpu = cpuSample(this.sample, next, d.cores) ?? this.cpu;
           this.sample = next;
         }
+        this.error = !d ? "Could not read system stats (sysstats.py failed)." : null;
       }
+      cx.notify();
+    } catch (e) {
+      this.error = String(e?.message ?? e ?? "Could not read system stats.");
       cx.notify();
     } finally {
       this.busy = false;
@@ -115,9 +121,11 @@ export class Popup {
     this.paths = paths;
     cx.notify();
     for (const p of paths) {
+      if (this.closed) { this.measuring = false; return; }
       const kb = isMac()
         ? parseDu(await out("du", ["-sk", p], { timeout: DU_TIMEOUT_MS }))
         : (await sysstats(["du", toExecPath(p)], { timeout: DU_TIMEOUT_MS }))?.kb ?? null;
+      if (this.closed) { this.measuring = false; return; }
       this.sizes = { ...this.sizes, [p]: kb ?? "big" };
       cx.notify();
     }
@@ -125,7 +133,7 @@ export class Popup {
     this.measuring = false;
   }
 
-  async close() { this.dialog.closed(); } // status-plus/main.js forwards Herdr's close hook (this copy isn't the View)
+  async close() { this.closed = true; this.dialog.closed(); } // status-plus/main.js forwards Herdr's close hook (this copy isn't the View)
 
   goTo(address) {
     run("agent.focus", { terminal: address });
@@ -150,7 +158,7 @@ export class Popup {
     const i = TABS.findIndex(([k]) => k === this.tab);
     if (e.key === "escape") this.dialog.dismiss();
     else if (e.key === "left" || e.key === "right") this.switchTab(TABS[(i + (e.key === "left" ? -1 : 1) + TABS.length) % TABS.length][0], cx);
-    else if (e.key === "up" || e.key === "down") { this.cur = Math.max(0, Math.min(acts.length - 1, this.cur + (e.key === "up" ? -1 : 1))); cx.notify(); }
+    else if (e.key === "up" || e.key === "down") { this.cur = Math.max(0, Math.min(acts.length - 1, this.cur + (e.key === "up" ? -1 : 1))); this.scroll.scroll_to_item(this.cur); cx.notify(); }
     else if (e.key === "enter") acts[this.cur]?.();
     else return;
     cx.stop_propagation();
@@ -178,8 +186,8 @@ export class Popup {
     const act = (fn) => { acts.push(fn); return acts.length - 1; };
     const ringed = (i) => i === this.cur;
 
-    const tabs = h_flex().h(28).p(2).gap(2).flex_none().rounded(8).bg(t.raised)
-      .children(TABS.map(([k, label]) => h_flex().id(`sys-tab-${k}`).flex_1().h_full().items_center().justify_center().rounded(6).text_size(12)
+    const tabs = h_flex().role("tab_list").h(28).p(2).gap(2).flex_none().rounded(8).bg(t.raised)
+      .children(TABS.map(([k, label]) => h_flex().id(`sys-tab-${k}`).role("tab").aria_selected(tab === k).flex_1().h_full().items_center().justify_center().rounded(6).text_size(12)
         .cursor_pointer().when(tab === k, (el) => el.bg(t.background).text_color(t.foreground).font_medium())
         .when(tab !== k, (el) => el.text_color(t.muted).hover((x) => x.text_color(t.foreground)))
         .on_click((_e, cx) => this.switchTab(k, cx)).child(label)));
@@ -217,10 +225,11 @@ export class Popup {
       const { shown, rest } = (({ rows, rest }) => splitAgents(rows, rest, key))(byAgent(procs, cpuBy, byPid));
       const fmt = (v) => (key === "cpu" ? pct(v) : fmtBytes(v * 1024));
       head = tab === "cpu"
-        ? (this.cpu ? headline(pct(this.cpu.total), `of ${this.sys?.cores ?? "?"} cores`, this.cpu.total / 100, level("cpu", this.cpu.total)) : headline("…", "measuring", 0, "ok"))
+        ? (this.cpu ? headline(pct(this.cpu.total), `of ${this.sys?.cores ?? "?"} cores`, this.cpu.total / 100, level("cpu", this.cpu.total))
+          : headline("…", this.error ?? "measuring", 0, this.error ? "crit" : "ok"))
         : (this.mem ? headline(`${fmtBytes(this.mem.used)} of ${fmtBytes(this.mem.total)}`,
           `pressure ${this.mem.pressure}${this.mem.swap != null ? ` · swap ${fmtBytes(this.mem.swap)}` : ""}`, this.mem.used / this.mem.total, level("mem", this.mem.pressure))
-          : headline("…", "", 0, "ok"));
+          : headline("…", this.error ?? "", 0, this.error ? "crit" : "ok"));
       const agentRows = shown.map((r) => {
         const i = act(() => this.goTo(r.address));
         return row(`ag-${r.address}`, i, [
@@ -259,6 +268,6 @@ export class Popup {
       .child(h_flex().flex_none().gap(12).items_center().child(div().flex_1().child(tabs))
         .child(this.dialog.escChip(t)))
       .child(head)
-      .child(v_flex().id(`sys-list-${tab}`).flex_1().min_h(0).mx(-10).overflow_y_scrollbar().children(list));
+      .child(v_flex().id(`sys-list-${tab}`).flex_1().min_h(0).mx(-10).overflow_y_scrollbar().track_scroll(this.scroll).children(list));
   }
 }

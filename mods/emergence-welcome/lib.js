@@ -31,7 +31,7 @@ export function setup(checks) {
     checks.gh ? { id: "gh", state: "ok", name: "Pull requests ready" }
       : { id: "gh", state: "missing", name: "Pull requests need gh or glab", note: "gh auth login, or install glab." },
     checks.dot ? { id: "dot", state: "ok", name: "Graphviz installed" }
-      : { id: "dot", state: "missing", name: "Graphviz not found", note: "For agents’ drawings: brew install graphviz" },
+      : { id: "dot", state: "missing", name: "Graphviz not found", note: "Install Graphviz for agents’ drawings." },
     on ? { id: "theme", state: "ok", name: "Emergence theme is on" }
       : { id: "theme", state: "off", name: "Emergence theme is off", note: "Optional near-black look.", fix: ["app.theme", { name: "emergence" }] },
   ];

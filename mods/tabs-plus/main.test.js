@@ -1031,4 +1031,15 @@ describe("minimizing the terminal area (main block)", () => {
     const keys = JSON.parse(await Bun.file(new URL("../../keys.json", import.meta.url)).text());
     expect(keys["layout:emergence"]["alt-shift-m"]).toBe("tabs-plus.minimize");
   });
+
+  test("narrow barWidth dynamically overflows non-active panel buttons into panel-more", () => {
+    panel.hidden = false;
+    body.active = "files";
+    const v = view();
+    v.barWidth = 420;
+    const root = v.render(cx);
+    expect(byId(root, "panel-files")).toBeDefined();
+    expect(byId(root, "panel-more")).toBeDefined();
+    expect(byId(root, "panel-usage")).toBeUndefined();
+  });
 });

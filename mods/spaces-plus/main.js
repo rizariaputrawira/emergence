@@ -103,7 +103,7 @@ export default class Spaces extends View {
       }
     });
     this.refreshMachines(cx);
-    cx.timer.every(15000, cx => this.refreshMachines(cx));
+    cx.timer.every(15000, (cx) => { if (!sidebarHidden()) this.refreshMachines(cx); });
     // Refresh only when the refs could have changed (see `due`).
     cx.timer.every(250, (cx) => this.checkNew(cx));
   }
@@ -372,9 +372,9 @@ export default class Spaces extends View {
       ...(target.space
         ? [["Rename", "space.rename", { id: target.space }, I + "square-pen.svg"], ["Close space", "space.close", { id: target.space }, I + "x.svg"]]
         : [["Open", "space.new", { folder: target.path, machine: target.on ?? "" }, I + "plus.svg", "↵"]]),
-      ["Archive worktree…", "spaces-plus.ask-archive", {}, I + "archive.svg", "→", true, true], // stays: its confirm follows
-      ["Delete worktree…", "spaces-plus.ask-delete", {}, "mods/row-menu/trash.svg", "←", false, true],
-      ["Delete worktrees…", "spaces-plus.ask-sweep", {}, "mods/row-menu/trash.svg", "⇧←", false, true],
+      ["Archive worktree…", "spaces-plus.ask-archive", {}, I + "archive.svg", "a", true, true], // stays: its confirm follows
+      ["Delete worktree…", "spaces-plus.ask-delete", {}, "mods/row-menu/trash.svg", "⌫", false, true, { danger: true }],
+      ["Delete worktrees…", "spaces-plus.ask-sweep", {}, "mods/row-menu/trash.svg", window()?.platform === "macos" ? "⇧⌫" : "Shift+⌫", false, true, { danger: true }],
     ];
     openOverlay({ mod: "row-menu", kind: "popup", width: 230, height: 190, props: { items } });
   }
@@ -529,7 +529,7 @@ export default class Spaces extends View {
             .tooltip(repair?.error || "This machine was rebuilt or replaced. Click to connect to the new one.")
             .on_click((_e, cx) => { cx.stop_propagation(); this.reconnect(machine, cx); })
             .child(repair?.busy ? "Connecting…" : "Connect"))))
-        .when(connected, el => el.child(div().id(`machine-add-${m ?? "local"}`).flex_none().px(4).rounded(4).hover(s => s.bg(t.hover).text_color(t.foreground))
+        .when(connected, el => el.child(div().id(`machine-add-${m ?? "local"}`).role("button").accessibility_label("New space").tooltip("New space").cursor_pointer().flex_none().px(4).rounded(4).hover(s => s.bg(t.hover).text_color(t.foreground))
           .on_click((_e, cx) => { cx.stop_propagation(); run("space.new", { machine: m ?? "" }); }).child("+")))
         .child(div().size(6).rounded(3).flex_none().bg(connected ? t.ansi2 : t.dim))
         .child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11).flex_none());
@@ -629,7 +629,7 @@ export default class Spaces extends View {
           .justify_end() // only matters if something can't fit (arrows of four digits): it goes past the left, not the status
           .when(Boolean(tree), el => el.pl(INDENT))
           .child((this.query() ? this.rows.some((r) => r.parent === `s:${w.id}`) : kids) // with filter text, only if one of them shows
-            ? slot().id(`fold-${w.id}`).text_color(t.dim).hover(s => s.text_color(t.foreground))
+            ? slot().id(`fold-${w.id}`).role("button").accessibility_label(folded ? `Unfold ${w.name}` : `Fold ${w.name}`).tooltip(folded ? "Unfold" : "Fold").cursor_pointer().text_color(t.dim).hover(s => s.text_color(t.foreground))
               .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); this.fold(w.id, cx); })
               .child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(SLOT))
             : slot())
@@ -719,19 +719,20 @@ export default class Spaces extends View {
     if (!this.fh.is_focused()) return;
     this.mouse = false;
     const rows = this.rows ?? [], i = rows.findIndex((r) => r.key === this.cur), r = rows[i];
-    if (this.filtering && (["left", "right", "shift-left", "n", "o", "r"].includes(k) || (k === "enter" && (held || r?.kind === "clean")))) return;
+    if (this.filtering && (["left", "right", "shift-left", "backspace", "delete", "shift-backspace", "shift-delete", "a", "n", "o", "r"].includes(k) || (k === "enter" && (held || r?.kind === "clean")))) return;
     const vim = k === "h" || k === "l";
-    k = listKey(k); // h/j/k/l beside the arrows; h/l only move and fold (with the box open, h only moves), never delete or archive
+    k = listKey(k); // h/j/k/l beside the arrows; arrows and h/l only move and fold, never delete or archive
     if (k === "ctrl-j") return run("inbox.focus");
     if (k === "ctrl-l" || k === "escape") return back();
-    if (["up", "down", "left", "right", "enter", "shift-left", "n", "o", "r"].includes(k) && this.sectionFolded()) return this.takeKeys(); // the keys below: folded, with the keyboard still here, they only open it
+    if (["up", "down", "left", "right", "enter", "backspace", "delete", "shift-backspace", "shift-delete", "a", "n", "o", "r"].includes(k) && this.sectionFolded()) return this.takeKeys(); // the keys below: folded, with the keyboard still here, they only open it
     if (["n", "o", "r"].includes(k)) { if (r && !held) this.worktreeKey(k, r, cx); return; } // worktree-keys.js
-    if (k === "shift-left") return this.askSweep(repoOf(r), r && actionTarget(r)); // ← deletes one; ⇧← ticks several
+    if (k === "shift-backspace" || k === "shift-delete") { if (!held) this.askSweep(repoOf(r), r && actionTarget(r)); return; } // ⇧⌫ ticks several
     if (k === "up" || k === "down") this.cur = rows[Math.max(0, Math.min(rows.length - 1, i + (k === "up" ? -1 : 1)))]?.key ?? null;
     else if (!r) return;
     else if (vim && this.filtering) this.cur = (k === "left" && r.parent) || this.cur; // no saved fold changes
-    else if (!vim && (k === "left" || k === "right") && actionTarget(r)) this.ask(k === "left" ? "delete" : "archive", actionTarget(r), cx);
-    else if (!vim && k === "left" && closeTarget(r)) this.askClose(closeTarget(r)); // close-key.js
+    else if ((k === "backspace" || k === "delete") && actionTarget(r)) { if (!held) this.ask("delete", actionTarget(r), cx); }
+    else if ((k === "backspace" || k === "delete") && closeTarget(r)) { if (!held) this.askClose(closeTarget(r)); } // close-key.js
+    else if (k === "a" && actionTarget(r)) { if (!held) this.ask("archive", actionTarget(r), cx); }
     else if (r.kind === "others" && (k === "enter" || (k === "right" && !r.open) || (k === "left" && r.open))) this.toggleOthers(r.id, cx); // → opens, ← closes
     else if (r.kind === "clean" && k === "enter") this.askSweep(r.repo, null, r.ticks);
     else if (k === "right" && r.kids && this.foldedSpaces.has(r.w.id)) this.fold(r.w.id, cx);
@@ -779,7 +780,7 @@ export default class Spaces extends View {
         .child(div().flex_1())
         .when(showTools, (el) => el.children(this.toolButtons(t)))
         .when(this.shows && !sectionFolded && !showTools, (el) => { const r = (this.rows ?? []).find((x) => x.key === this.cur); return el.child(div().flex_none().pr(6).text_size(11).text_color(t.muted).child(hintOf(r, Boolean(r?.w && this.foldedSpaces.has(r.w.id))))); })
-        .child(div().id("space-new").size(26).flex_none().flex().items_center().justify_center().rounded(6).hover(s => s.bg(t.hover).text_color(t.foreground))
+        .child(div().id("space-new").role("button").accessibility_label("New space").tooltip("New space").cursor_pointer().size(26).flex_none().flex().items_center().justify_center().rounded(6).hover(s => s.bg(t.hover).text_color(t.foreground))
           .on_click(() => { this.next = null; run("space.new"); }).child(svg("mods/workspace-chrome/plus.svg").size(14))));
     const rows = this.grouped(t, sectionFolded);
     this.afterRows(sectionFolded, cx);

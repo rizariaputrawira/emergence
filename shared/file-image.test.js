@@ -164,3 +164,14 @@ test("tooBig: past IMAGE_MAX bytes (SVG_MAX for an SVG), or once measured, past 
   expect([tooBig("png", IMAGE_MAX), tooBig("png", IMAGE_MAX + 1), tooBig("svg", SVG_MAX + 1)]).toEqual([false, true, true]);
   expect([tooBig("png", 9, { width: 10000, height: 5000 }), tooBig("png", 9, { width: 10001, height: 5000 })]).toEqual([false, true]);
 });
+
+test("readImage: falls back to GNU stat -c and python3 when macOS stat -f / sips fail", async () => {
+  const { calls, exec } = programs({
+    stat: (args) => (args[0] === "-f" ? { code: 1, stderr: "invalid option" } : { code: 0, stdout: "regular file|120|1765000000\n" }),
+    sips: () => ({ code: 1, stderr: "not found" }),
+    python3: () => ({ code: 0, stdout: "pixelWidth: 32\npixelHeight: 16\n" }),
+  });
+  const got = await readImage("/r/linux.png", exec, "/app", DIR);
+  expect(got.image).toMatchObject({ kind: "png", width: 32, height: 16, bytes: 120 });
+  expect(calls.some((c) => c[0] === "python3")).toBe(true);
+});

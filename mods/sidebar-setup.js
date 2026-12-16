@@ -29,7 +29,7 @@ export const SECTIONS = {
   ports: {
     has: { rows: [{ key: "1:5173", pid: 1, port: 5173, ports: [5173], command: "node", hosts: ["127.0.0.1"], url: "http://localhost:5173", web: true, kind: "web",
       network: false, age: 60, cwd: "/r/shop", owner: { kind: "orphan" }, by: { agent: "Codex", app: null, left: false } }] },
-    says: ["Ports", "1", "↵ details  ← stop", ":5173", "node", "Working", "0"],
+    says: ["Ports", "1", "↵ details  ⌫ stop", ":5173", "node", "Working", "0"],
     clicks: ["port-1:5173", "ports-working"],
     shares: { "ports.want": 41 + 30 + 32 },
   },
@@ -98,8 +98,8 @@ export async function live(name, { saved = {}, has = SECTIONS[name].has, focus =
 
 // acts: the keys that act on its rows. leaves: those that leave or change section, and what each runs.
 export const KEYS = {
-  "spaces-plus": { acts: ["up", "down", "left", "right", "enter", "shift-left", "h", "j", "k", "l", "n", "o", "r"], leaves: { "ctrl-j": ["inbox.focus"] } },
+  "spaces-plus": { acts: ["up", "down", "left", "right", "enter", "backspace", "shift-backspace", "a", "h", "j", "k", "l", "n", "o", "r"], leaves: { "ctrl-j": ["inbox.focus"] } },
   inbox: { acts: ["up", "down", "enter", "j", "k"], leaves: { "ctrl-k": ["spaces-plus.focus"] } },
-  ports: { acts: ["up", "down", "enter", "left", "j", "k"], leaves: { "ctrl-k": ["inbox.focus"], "ctrl-j": ["side-chats.down"] } },
-  "side-chats": { acts: ["up", "down", "enter", "j", "k"], leaves: {} },
+  ports: { acts: ["up", "down", "enter", "backspace", "j", "k"], leaves: { "ctrl-k": ["inbox.focus"], "ctrl-j": ["side-chats.down"] } },
+  "side-chats": { acts: ["up", "down", "enter", "j", "k"], leaves: { "ctrl-j": ["quota.down"] } },
 };

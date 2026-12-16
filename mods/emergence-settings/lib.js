@@ -77,7 +77,7 @@ function sizedRow(get) {
 
 // Which of the sidebar's sections show (shared sidebar.off, {inbox?, ports?, "side-chats"?, quota?: true}; each reads its own).
 const SHOW = [["inbox", "Inbox", "The agents waiting on you. Off: Alt+Shift+I goes straight to the first one."],
-  ["ports", "Ports", "The servers on this Mac, checked every 5 seconds. Off: not checked at all."],
+  ["ports", "Ports", "The servers on this machine, checked every 5 seconds. Off: not checked at all."],
   ["side-chats", "Side chats", "The open side chats. Off: only the list goes; chats keep running."],
   ["quota", "Quota", "Live 5h and 7d plan usage bars above Settings. Off: not checked at all."]];
 function showRows(get) {
@@ -105,7 +105,7 @@ export function sections(get, known) {
   const names = get("tabs.names") === true, system = get("status.system") !== false, context = get("status.context") !== false;
   const split = get("pr-review.split") === true, big = get("skills.big") === true;
   return [
-    ...(get("agent-graph.historyOffered") ? [{ title: "Agents", rows: [historyRow(get), patternRow(get), dotsRow(get), grainRow(get)] }] : []),
+    { title: "Agents & Canvas", rows: [...(get("agent-graph.historyOffered") ? [historyRow(get)] : []), patternRow(get), dotsRow(get), grainRow(get)] },
     { title: "Sidebar", rows: [...showRows(get), sizedRow(get)] },
     { title: "Window", rows: [
       flip("tabs.names", "Panel names", "Every panel button says its name, not only the open one.", names, [["tabs.names", !names]]),
@@ -123,7 +123,7 @@ export function sections(get, known) {
       empty: "Shows once Side chats has loaded in the emergence layout." },
     { title: "Quota", about: "Harnesses shown in the sidebar quota bars.", rows: quotaRows(get, known),
       empty: "Shows once Quota has loaded in the emergence layout." },
-    { title: "Welcome", rows: [{ id: "welcome", name: "Welcome page", about: "What Emergence adds, what to try first, and what's left to set up.",
+    { title: "Welcome", about: "App-level preferences (theme, font, keymap) live in Herdr Settings.", rows: [{ id: "welcome", name: "Welcome page", about: "What Emergence adds, what to try first, and what's left to set up.",
       open: ["mod.open", { name: "emergence-welcome" }] }] },
   ];
 }

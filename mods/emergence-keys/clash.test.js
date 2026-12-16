@@ -12,11 +12,17 @@ const HERDR_GLOBAL = ["cmd-+", "cmd-,", "cmd--", "cmd-/", "cmd-0", "cmd-1", "cmd
   "cmd-shift-p", "cmd-shift-t", "cmd-shift-w", "cmd-t", "cmd-w", "ctrl-1", "ctrl-2", "ctrl-3", "ctrl-4", "ctrl-5", "ctrl-6", "ctrl-7",
   "ctrl-8", "ctrl-9", "ctrl-h", "ctrl-j", "ctrl-k", "ctrl-l", "ctrl-n", "ctrl-p", "ctrl-shift-tab", "ctrl-tab", "f2", "shift-f2"];
 
-const MOD = { "⌘": "cmd", "⌃": "ctrl", "⌥": "alt", "⇧": "shift" }, NAMED = { "↵": "enter", "↑": "up", "↓": "down", "←": "left", "→": "right", esc: "escape" };
+const MOD = { "⌘": "cmd", "⌃": "ctrl", "⌥": "alt", "⇧": "shift" }, NAMED = { "↵": "enter", "↑": "up", "↓": "down", "←": "left", "→": "right", esc: "escape", enter: "enter" };
+const WORD_MOD = { win: "cmd", ctrl: "ctrl", alt: "alt", shift: "shift" };
 // "cmd-shift-a" and "shift-cmd-a" alike: modifiers sorted, then the key.
 const norm = (k) => { const p = k.split("-"), key = p.pop() || "-"; return [...p.sort(), key].join("-"); };
-// A row's text as keystrokes: "⌘↵ · ⌃Y · [ ] · / or ⌘F" -> ["cmd-enter", "ctrl-y", "[", "]", "/", "cmd-f"]
+// A row's text as keystrokes: "⌘↵ · ⌃Y · [ ] · / or ⌘F" or "Win+↵ · Ctrl+Y" -> ["cmd-enter", "ctrl-y", "[", "]", "/", "cmd-f"]
 export const strokes = (text) => text.split(/\s+|·/).filter((t) => t && t !== "or").map((t) => {
+  if (t.includes("+")) {
+    const parts = t.split("+"), raw = parts.pop() || "+";
+    const mods = parts.map((m) => WORD_MOD[m.toLowerCase()] ?? m.toLowerCase());
+    return norm([...mods, NAMED[raw.toLowerCase()] ?? raw.toLowerCase()].join("-"));
+  }
   let i = 0; const mods = [];
   while (MOD[t[i]]) mods.push(MOD[t[i++]]);
   const key = t.slice(i);

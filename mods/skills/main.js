@@ -48,6 +48,7 @@ async function scan(repo) {
   const src = [["Agents", `${h}/.agents/skills`], ["Claude", `${h}/.claude/skills`], ["OpenCode", `${h}/.config/opencode/skills`], ["Codex", `${h}/.codex/skills`]];
   if (repo && repo !== h) src.push(["Project", `${repo}/.agents/skills`], ["Project", `${repo}/.claude/skills`]);
   const r = await exec("sh", ["-c", SCAN, "skills", ...src.flat()], { timeout: 20000 });
+  if (r.code !== 0) throw new Error((r.stderr || "").trim().split("\n").pop() || `scan exited ${r.code}`);
   return describe(mergeSkills(rows(r.stdout), ORDER));
 }
 
@@ -73,7 +74,11 @@ async function scanPlugins() {
 
 // Resolved listings only: a window never awaits work the (closing) palette started; a window refetches its own.
 async function listing(dir) {
-  if (!listings.has(dir)) listings.set(dir, parseListing((await exec("sh", ["-c", LIST, "skills", dir])).stdout, "."));
+  if (!listings.has(dir)) {
+    const r = await exec("sh", ["-c", LIST, "skills", dir]);
+    if (r?.code !== 0) throw new Error((r?.stderr || "").trim().split("\n").pop() || `list exited ${r?.code ?? "unknown"}`);
+    listings.set(dir, parseListing(r.stdout, "."));
+  }
   return listings.get(dir);
 }
 
@@ -123,6 +128,7 @@ export default class Skills extends View {
     this.plugin = null; // id of the plugin whose skills are listed (Plugins tab)
     this.lists = new Map();
     this.scroll = ScrollHandle.new();
+    this.winScroll = ScrollHandle.new();
     this.input = InputState.new({ placeholder: "Search…" });
     this.input.on("change", (_e, cx) => { this.query = this.input.value(); this.at = 0; this.scroll.scroll_to_item(0); cx.notify(); });
     this.input.on("submit", (_e, cx) => { this.open(this.results()[this.at]); cx.notify(); });
@@ -219,12 +225,13 @@ export default class Skills extends View {
       const d = s.description.replace(/\s+/g, " ").trim();
       return v_flex().id(`sk-${s.real}`).mx(6).px(12).py(10).gap(4).rounded(8).cursor_pointer()
         .when(i === this.at, (el) => el.bg(t.selected)).when(i !== this.at, (el) => el.hover((st) => st.bg(t.hover)))
+        .when(!wide, (el) => el.tooltip("Click to open"))
         .on_click((e, cx) => { if (e.click_count === 2 || !wide) this.open(s); else this.at = i; cx.notify(); })
-        .child(h_flex().h(20).gap(8).items_center()
+        .child(h_flex().min_h(20).gap(8).when(!wide, (el) => el.flex_wrap()).items_center()
           .when(Boolean(s.skills), (el) => el.child(icon("plugin").size(14).flex_none().text_color(t.muted)))
-          .child(div().flex_1().min_w(0).truncate().text_size(13).font_semibold().text_color(t.foreground).child(s.name))
+          .child(div().flex_1().min_w(100).truncate().text_size(13).font_semibold().text_color(t.foreground).child(s.name))
           .child(chips(t, s.skills ? [s.skills.length ? plural(s.skills.length, "skill") : "no skills"] : plugin ? [] : s.sources)))
-        .when(Boolean(d), (el) => el.child(div().max_h(34).overflow_hidden().text_size(12).line_height("17px").text_color(t.muted).child(d.length > 104 ? `${d.slice(0, 100).trimEnd()}…` : d)))
+        .when(Boolean(d), (el) => el.child(div().text_size(12).line_height("17px").text_color(t.muted).child(d.length > 104 ? `${d.slice(0, 100).trimEnd()}…` : d)))
         .when(Boolean(s.skills), (el) => el.child(div().truncate().text_size(11).text_color(t.dim)
           .child([/^\d/.test(s.version) ? `v${s.version}` : s.version, s.marketplace].filter(Boolean).join(" · "))));
     };
@@ -249,14 +256,25 @@ export default class Skills extends View {
           .child(h_flex().gap(8).text_size(11).text_color(t.dim)
             .child(div().min_w(0).text_ellipsis_start().whitespace_nowrap().overflow_hidden().child(tilde(sel.real)))
             .child(div().flex_none().child(files ? plural(files.length, "file") : "…"))))
-        .child(h_flex().id("sk-open").flex_none().h(28).px(12).gap(6).items_center().rounded(6).bg(t.solid).text_color(t.solid_foreground)
-          .text_size(12).cursor_pointer().hover((st) => st.opacity(0.9)).on_click((_e, cx) => { this.open(sel); cx.notify(); })
-          .child(icon("open").size(13)).child(sel.skills?.length === 0 ? "Files" : "Open").child(div().text_size(11).opacity(0.7).child("↵"))))
+        .child(h_flex().gap(6).flex_none().items_center()
+          .child(h_flex().id("sk-copy-path").role("button").accessibility_label("Copy path").h(28).px(10).gap(6).items_center().rounded(6)
+            .border_1().border_color(t.border).text_size(12).text_color(t.muted).cursor_pointer()
+            .hover((st) => st.bg(t.hover).text_color(t.foreground)).tooltip("Copy path")
+            .on_click((_e, cx) => {
+              cx.write_to_clipboard(sel.real);
+              this.copiedPath = sel.real;
+              cx.notify();
+              cx.timer.after(1200, (cx2) => { if (this.copiedPath === sel.real) { this.copiedPath = null; cx2.notify(); } });
+            })
+            .child(this.copiedPath === sel.real ? "Copied" : "Copy path"))
+          .child(h_flex().id("sk-open").flex_none().h(28).px(12).gap(6).items_center().rounded(6).bg(t.solid).text_color(t.solid_foreground)
+            .text_size(12).cursor_pointer().hover((st) => st.opacity(0.9)).on_click((_e, cx) => { this.open(sel); cx.notify(); })
+            .child(icon("open").size(13)).child(sel.skills?.length === 0 ? "Files" : "Open").child(div().text_size(11).opacity(0.7).child("↵")))))
       .child(sel.skills ? pluginBody(sel) : skillBody(sel));
 
-    const tabs = h_flex().flex_none().px(10).py(8).border_b(1).border_color(t.border).child(h_flex().flex_1().h(28).p(2).gap(2).rounded(8).bg(t.raised)
+    const tabs = h_flex().flex_none().px(10).py(8).border_b(1).border_color(t.border).child(h_flex().role("tab_list").flex_1().h(28).p(2).gap(2).rounded(8).bg(t.raised)
       .children([["skills", "Skills", cache?.skills.length], ["plugins", "Plugins", cache?.plugins.length]].map(([k, label, n]) =>
-        h_flex().id(`tab-${k}`).flex_1().h_full().gap(6).items_center().justify_center().rounded(6).text_size(12).cursor_pointer()
+        h_flex().id(`tab-${k}`).role("tab").aria_selected(this.tab === k).flex_1().h_full().gap(6).items_center().justify_center().rounded(6).text_size(12).cursor_pointer()
           .when(this.tab === k, (el) => el.bg(t.background).text_color(t.foreground).font_medium())
           .when(this.tab !== k, (el) => el.text_color(t.muted).hover((x) => x.text_color(t.foreground)))
           .on_click((_e, cx) => { if (this.tab !== k || this.plugin) this.goto(k, null); cx.notify(); })
@@ -276,7 +294,8 @@ export default class Skills extends View {
     const key = (k) => div().px(5).h(18).flex().items_center().rounded(4).border_1().border_color(t.border).text_size(11).text_color(t.muted).child(k);
     const keys = (e, cx) => {
       const k = e.keystroke; // exact chords: ⇧↑ and ⇧↓ stay the search box's, ⌘⇧R isn't a rescan
-      if (k === "escape" && this.plugin) { this.goto("plugins", null); cx.notify(); }
+      if (k === "escape" && this.input.value()) { this.input.set_value(""); this.query = ""; this.at = 0; cx.notify(); }
+      else if (k === "escape" && this.plugin) { this.goto("plugins", null); cx.notify(); }
       else if (k === "escape") panel ? run("tabs-plus.back") : closeOverlay(this.overlay); // the panel: back to the terminal
       else if (k === "down") move(1, cx);
       else if (k === "up") move(-1, cx);
@@ -290,18 +309,20 @@ export default class Skills extends View {
     const body = h_flex().flex_1().min_h(0).items_stretch()
       .child(v_flex().id("sk-list").when(wide, (el) => el.w(340).flex_none().border_r(1).border_color(t.border)).when(!wide, (el) => el.flex_1().min_w(0))
         .min_h(0).py(6).gap(2).overflow_y_scrollbar().track_scroll(this.scroll)
+        .on_mouse_down("left", () => this.input.focus())
         .children(list.length ? list.map(row) : [quiet(t, empty)]))
       .when(wide, (el) => el.child(preview));
     const count = cache && this.query ? `${list.length} of ${this.pool().length}` : "";
 
     if (panel) {
       const button = (id, name, tip, onClick) => h_flex().id(id).flex_none().size(24).items_center().justify_center().rounded(6).cursor_pointer()
+        .role("button").accessibility_label(tip)
         .text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(tip).on_click(onClick)
         .child(icon(name).size(14).when(name === "refresh" && this.loading, (el) => el.spin(900)));
-      // Keys are read with the search box focused (↵ is its submit), so a press anywhere in the panel focuses it.
+      // Keys are read with the search box focused (↵ is its submit).
       return v_flex().id("skills").track_focus(this.handle).size_full().min_h(0).rounded(10).overflow_hidden().bg(t.background).border_1().border_color(t.border)
-        .text_color(t.foreground).text_size(13).on_key_down(keys).on_mouse_down("left", () => this.input.focus())
-        .on_size_change((size, cx) => { this.width = size.width / zoom(); cx.notify(); })
+        .text_color(t.foreground).text_size(13).on_key_down(keys)
+        .on_size_change((size, cx) => { const nw = Math.round(size.width / zoom()); if (nw !== Math.round(this.width ?? 0)) { this.width = nw; cx.notify(); } })
         .child(h_flex().h(42).flex_none().px(14).gap(8).items_center().border_b(1).border_color(t.border)
           .child(div().text_size(13).font_semibold().child("Library"))
           .child(div().text_size(11).text_color(t.dim).child(count))
@@ -309,8 +330,10 @@ export default class Skills extends View {
           .child(button("sk-rescan", "refresh", "Rescan  Ctrl+R", (_e, cx) => this.load(cx, true)))
           .child(button("sk-expand", "expand", "Open as palette", () => run("mod.open", { name: "skills" }))))
         .child(h_flex().h(40).flex_none().px(14).gap(8).items_center().border_b(1).border_color(t.border)
+          .on_mouse_down("left", () => this.input.focus())
           .child(icon("search").size(14).flex_none().text_color(t.dim))
-          .child(Input.new(this.input).flex_1().h_full().text_size(13).text_color(t.foreground)))
+          .child(Input.new(this.input).flex_1().h_full().text_size(13).text_color(t.foreground))
+          .when(Boolean(this.query), (el) => el.child(button("sk-clear", "close", "Clear search", (_e, cx) => { this.input.set_value(""); this.query = ""; this.at = 0; cx.notify(); }))))
         .child(tabs)
         .when(Boolean(crumbs), (el) => el.child(crumbs))
         .child(body);
@@ -435,8 +458,9 @@ export default class Skills extends View {
     const close = () => closeOverlay(this.overlay), big = shared("skills.big") === true;
     const step = (d, cx) => {
       const i = files.findIndex((f) => f.path === cur);
-      const next = files[Math.max(0, Math.min(i + d, files.length - 1))];
-      if (next && next.path !== cur) { this.show(next.path, cx); cx.notify(); }
+      const ni = Math.max(0, Math.min(i + d, files.length - 1));
+      const next = files[ni];
+      if (next && next.path !== cur) { this.show(next.path, cx); this.winScroll.scroll_to_item(ni); cx.notify(); }
     };
     const group = (f) => (fileKind(f.path) === "md" ? "Docs" : fileKind(f.path) === "asset" ? "Assets" : f.path.startsWith("scripts/") ? "Scripts" : "Files");
     const strip = [];
@@ -512,7 +536,7 @@ export default class Skills extends View {
           .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_mouse_down("left", stop).on_click(close)
           .child(icon("close").size(14))))
       .child(h_flex().flex_1().min_h(0).items_stretch().on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); this.handle.focus(); })
-        .child(v_flex().id("skw-files").w(232).flex_none().min_h(0).py(8).gap(2).bg(t.surface).border_r(1).border_color(t.border).overflow_y_scrollbar()
+        .child(v_flex().id("skw-files").w(232).flex_none().min_h(0).py(8).gap(2).bg(t.surface).border_r(1).border_color(t.border).overflow_y_scrollbar().track_scroll(this.winScroll)
           .children(this.files ? strip : [quiet(t, this.listError ? "" : "Loading files…")]))
         .child(content))
       .child(this.grip("grip-r", 1, 0, (g) => g.top(14).bottom(14).right(0).w(4)))

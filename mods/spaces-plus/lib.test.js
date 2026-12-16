@@ -229,14 +229,14 @@ test("removes says only what's known of headOf's answer", () => {
 import { hintOf } from "./lib.js";
 test("hintOf: what the arrows and ↵ do on each kind of row, as main.js key() does", () => {
   const linked = { linked: true, repo: JSON.stringify([null, "/r/.git"]), top: "/r/wt", branch: "feat/x" };
-  expect(hintOf({ kind: "wt", path: "/r/wt", label: "feat/x" }, false)).toBe("← delete  → archive");
-  expect(hintOf({ kind: "space", w: { id: "s1" }, g: linked, kids: 2 }, false)).toBe("← delete  → archive"); // key() asks before it folds
+  expect(hintOf({ kind: "wt", path: "/r/wt", label: "feat/x" }, false)).toBe("⌫ delete  a archive");
+  expect(hintOf({ kind: "space", w: { id: "s1" }, g: linked, kids: 2 }, false)).toBe("⌫ delete  a archive"); // key() asks before it folds
   expect(hintOf({ kind: "space", w: { id: "s1" }, g: { linked: false }, kids: 2 }, false)).toBe("← fold");
   expect(hintOf({ kind: "space", w: { id: "s1" }, g: { linked: false }, kids: 2 }, true)).toBe("→ unfold");
   expect(hintOf({ kind: "others", open: false }, false)).toBe("→ show");
   expect(hintOf({ kind: "others", open: true }, false)).toBe("← hide");
   expect(hintOf({ kind: "clean" }, false)).toBe("↵ choose");
-  expect(hintOf({ kind: "space", w: { id: "s1" }, g: null, noRepo: true, kids: 0 }, false)).toBe("← close  ↵ open"); // close-key.js
+  expect(hintOf({ kind: "space", w: { id: "s1" }, g: null, noRepo: true, kids: 0 }, false)).toBe("⌫ close  ↵ open"); // close-key.js
   expect(hintOf({ kind: "space", w: { id: "s1" }, g: null, kids: 0 }, false)).toBe("↵ open"); // Git not read yet
   expect(hintOf(undefined, false)).toBe("");
 });

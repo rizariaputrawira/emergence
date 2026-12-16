@@ -35,7 +35,9 @@ export default class WorktreeSweep extends View {
     // key -> its branch, read here first; null: detached; missing: unknown, or not read yet. Never the item's own
     // branch: Spaces' list can be old (the row's name, its label, still comes from there).
     this.branches = {};
-    for (const it of props()?.items ?? []) cx.spawn(async (cx) => {
+    const items = props()?.items ?? [];
+    let idx = 0;
+    const checkOne = async (it, cx) => {
       const head = headOf(await exec("git", [...SAFE, "-C", it.path, "symbolic-ref", "-q", "HEAD"], { on: it.on }).catch(() => ({ code: null })));
       if (head.known) this.branches = { ...this.branches, [it.key]: head.branch };
       const st = await exec("git", [...SAFE, "-C", it.path, "status", "--porcelain"], { on: it.on }).catch(() => ({ code: 1 }));
@@ -44,6 +46,9 @@ export default class WorktreeSweep extends View {
       const only = head.known ? await exec("git", [...SAFE, "-C", it.path, ...onlyHereArgs(head.branch)], { on: it.on }).catch(() => ({ code: 1 })) : { code: null };
       this.only = { ...this.only, [it.key]: onlyHereCount(only) };
       cx.notify();
+    };
+    for (let w = 0; w < Math.min(6, items.length); w++) cx.spawn(async (cx) => {
+      while (idx < items.length) await checkOne(items[idx++], cx);
     });
   }
 
@@ -79,9 +84,16 @@ export default class WorktreeSweep extends View {
 
   key(e, cx) {
     const items = props()?.items ?? [], a = this.asking;
-    if (e.key === "escape") this.dialog.dismiss();
+    if (e.key === "escape") {
+      if (a) { this.asking = null; cx.stop_propagation(); cx.notify(); return; }
+      this.dialog.dismiss();
+      return;
+    }
     else if (a && e.key === "enter") this.press(a.list[a.sel][1]);
-    else if (a && ["left", "right", "tab"].includes(e.key)) this.asking = { ...a, sel: step(a.sel, e.key, a.list.length) };
+    else if (a && ["left", "right", "tab"].includes(e.key)) {
+      const k = e.key === "tab" && e.modifiers?.shift ? "left" : e.key;
+      this.asking = { ...a, sel: step(a.sel, k, a.list.length) };
+    }
     else if (a) return;
     else if (e.key === "up" || e.key === "down") this.cur = Math.max(0, Math.min(items.length - 1, this.cur + (e.key === "up" ? -1 : 1)));
     else if ((e.key === "space" || e.key_char === " ") && items[this.cur]) this.ticked = tick(this.ticked, items[this.cur].key);
@@ -118,8 +130,8 @@ export default class WorktreeSweep extends View {
   row(it, i, t) {
     const on = this.ticked.has(it.key), state = this.state(it, i, t), cur = i === this.cur && !this.asking;
     const tag = [it.repo, it.space ? "open" : "", it.archived ? "archived" : ""].filter(Boolean).join(" · ");
-    return h_flex().id(`ws-${i}`).h(32).flex_none().px(10).gap(10).items_center().rounded(6).cursor_pointer()
-      .when(cur, (el) => el.bg(t.hover)).hover((s) => s.bg(t.hover))
+    return h_flex().id(`ws-${i}`).role("check_box").checked(on).accessibility_label(it.label).h(32).flex_none().px(10).gap(10).items_center().rounded(6).cursor_pointer()
+      .when(cur, (el) => el.bg(t.selected).border_l_2().border_color(t.accent)).hover((s) => s.bg(t.hover))
       .on_click((_e, cx) => { if (!this.asking) { this.cur = i; this.ticked = tick(this.ticked, it.key); cx.notify(); } })
       .child(h_flex().size(14).flex_none().items_center().justify_center().rounded(3).border_1()
         .map((el) => on ? el.bg(t.solid).border_color(t.solid) : el.border_color(t.input))
@@ -128,7 +140,7 @@ export default class WorktreeSweep extends View {
         .tooltip(`${it.label}\n${it.path}`).child(it.label)) // whole there: names that differ only at the end are cut off alike
       .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(tag))
       .child(div().flex_none().text_size(12).child(state)) // whole: a long name is cut off first
-      .child(div().id(`wopen-${i}`).flex_none().px(8).py(2).rounded(5).text_size(12).text_color(t.muted).border_1().border_color(t.input)
+      .child(div().id(`wopen-${i}`).role("button").accessibility_label(`Open ${it.label}`).flex_none().px(8).py(2).rounded(5).text_size(12).text_color(t.muted).border_1().border_color(t.input)
         .hover((s) => s.bg(t.hover).text_color(t.foreground))
         .on_click((_e, cx) => { cx.stop_propagation(); if (!this.asking) this.open(it); }).child("Open"));
   }
@@ -141,7 +153,7 @@ export default class WorktreeSweep extends View {
     const buttons = a
       ? a.list.map(([label, what], i) => dialogButton(t, `wb${i}`, label, a.sel === i, what === "force", choose(what)))
       : [dialogButton(t, "wb-cancel", "Cancel", false, false, () => this.dialog.dismiss()),
-        dialogButton(t, "wb-ask", n ? `Delete ${n}…` : "Delete…", ready, false, (_e, cx) => { this.ask(); cx.notify(); }).when(!ready, (el) => el.opacity(0.5))];
+        dialogButton(t, "wb-ask", n ? `Delete ${n}…` : "Delete…", ready, false, (_e, cx) => { this.ask(); cx.notify(); }, !ready)];
     // The red one is at the left, and the others are one group at the right: on the next line when they don't fit.
     // The group's left margin takes the spare room, so the red one is never pushed right.
     const red = a?.list[0][1] === "force" ? 1 : 0;
@@ -152,8 +164,21 @@ export default class WorktreeSweep extends View {
         .child(div().flex_1().min_w(0).truncate().text_size(15).font_semibold().text_color(t.foreground).child("Delete worktrees"))
         .child(this.dialog.escChip(t)))
       .child(v_flex().flex_1().min_h(0).gap(8)
-        .child(div().min_h(18).flex_none().text_size(12).text_color(t.muted) // it wraps in a narrow window
-          .child("Space ticks, ↑/↓ move, O opens one to look, ↵ deletes the ticked."))
+        .child(h_flex().flex_none().gap(8).items_center()
+          .child(div().flex_1().min_w(0).child(div().min_h(18).flex_none().text_size(12).text_color(t.muted) // it wraps in a narrow window
+            .child("Space ticks, ↑/↓ move, O opens one to look, ↵ deletes the ticked.")))
+          .when(!a && items.length > 0, (el) => el.child(h_flex().flex_none().gap(6)
+            .child(div().id("ws-all-clean").role("button").accessibility_label("Select all clean").px(7).py(2).rounded(5).text_size(11.5).text_color(t.muted).border_1().border_color(t.border)
+              .cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
+              .on_click((_e, cx) => {
+                const next = new Set(this.ticked);
+                for (const it of items) if (this.counts[it.key] === 0 && !commitsMark(this.only[it.key], this.branches[it.key])) next.add(it.key);
+                this.ticked = next;
+                cx.notify();
+              }).child("Select all clean"))
+            .when(this.ticked.size > 0, (el2) => el2.child(div().id("ws-clear").role("button").accessibility_label("Clear selection").px(7).py(2).rounded(5).text_size(11.5).text_color(t.muted).border_1().border_color(t.border)
+              .cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
+              .on_click((_e, cx) => { this.ticked = new Set(); cx.notify(); }).child("Clear"))))))
         .child(v_flex().id("ws-list").flex_1().min_h(0).p(4).rounded(6).bg(t.surface).border_1().border_color(t.border)
           .overflow_y_scrollbar().track_scroll(this.list)
           .when(!items.length, (el) => el.child(div().p(8).text_color(t.dim).child("No worktrees to delete.")))

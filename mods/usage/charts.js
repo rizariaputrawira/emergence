@@ -12,6 +12,14 @@ export const alpha = (c, a) => c.slice(0, 7) + Math.round(a * 255).toString(16).
 // A layer's fill, made once per colour and reused (a native Background is reusable), not on every frame.
 const fills = new Map();
 const fillOf = (c) => fills.get(c) ?? fills.set(c, Background.linear_gradient(180, Background.stop(alpha(c, 0.42), 0), Background.stop(alpha(c, 0.1), 100))).get(c);
+const pathCache = new Map();
+const cachedPath = (key, build) => {
+  if (pathCache.has(key)) return pathCache.get(key);
+  if (pathCache.size >= 64) pathCache.clear();
+  const p = build();
+  pathCache.set(key, p);
+  return p;
+};
 
 // Smooth stacked areas, w x h, one point per bucket spread edge to edge (a single bucket spans the width): each
 // harness's layer in a soft vertical gradient of its colour under a crisp top line, faint dashed gridlines behind.
@@ -19,24 +27,34 @@ export function areas(t, { w, h, buckets, field, order, colors, max }) {
   const n = buckets.length, X = (i) => (n > 1 ? (i / (n - 1)) * w : 0), Y = (v) => h - (v / max) * (h - 2);
   const xs = n > 1 ? buckets.map((_, i) => X(i)) : [0, w];
   const pts = (vals) => (n > 1 ? vals : [vals[0], vals[0]]).map((v, i) => [xs[i], Y(v)]);
-  let grid = PathBuilder.stroke(1).dash_array([3, 4]);
-  for (const f of [0.5, 1]) grid = grid.move_to(0, Y(max * f)).line_to(w, Y(max * f));
-  const els = [layer(w, h, grid.build(), alpha(t.border, 0.9))];
+  const bkey = `a:${w}:${h}:${field}:${max}:${n}:${buckets[0]?.t ?? ""}:${buckets[n - 1]?.t ?? ""}:${order.join(",")}`;
+  const gridPath = cachedPath(`${bkey}:grid`, () => {
+    let grid = PathBuilder.stroke(1).dash_array([3, 4]);
+    for (const f of [0.5, 1]) grid = grid.move_to(0, Y(max * f)).line_to(w, Y(max * f));
+    return grid.build();
+  });
+  const els = [layer(w, h, gridPath, alpha(t.border, 0.9))];
   for (const L of stack(buckets, field, order)) {
     const top = pts(L.hi), bottom = pts(L.lo).reverse();
-    const fill = curve(PathBuilder.fill().move_to(...top[0]), top).line_to(...bottom[0]);
-    els.push(layer(w, h, curve(fill, bottom).close().build(), fillOf(colors[L.h])));
+    const fillPath = cachedPath(`${bkey}:${L.h}:fill`, () => {
+      const fill = curve(PathBuilder.fill().move_to(...top[0]), top).line_to(...bottom[0]);
+      return curve(fill, bottom).close().build();
+    });
+    els.push(layer(w, h, fillPath, fillOf(colors[L.h])));
     // its top line only where it's more than a sliver (2% of the height): a thin layer would otherwise outline the stack
     const thick = (n > 1 ? L.hi.map((v, i) => v - L.lo[i]) : [L.hi[0] - L.lo[0], L.hi[0] - L.lo[0]]);
-    const segs = monotone(top);
-    let line = PathBuilder.stroke(1.5), pen = false, drawn = false;
-    segs.forEach((g, i) => {
-      if (!(thick[i] > max * 0.02 || thick[i + 1] > max * 0.02)) { pen = false; return; } // a sliver isn't drawn over
-      if (!pen) { line = line.move_to(...top[i]); pen = true; }
-      line = line.cubic_bezier_to(g.to[0], g.to[1], g.c1[0], g.c1[1], g.c2[0], g.c2[1]);
-      drawn = true;
+    const linePath = cachedPath(`${bkey}:${L.h}:line`, () => {
+      const segs = monotone(top);
+      let line = PathBuilder.stroke(1.5), pen = false, drawn = false;
+      segs.forEach((g, i) => {
+        if (!(thick[i] > max * 0.02 || thick[i + 1] > max * 0.02)) { pen = false; return; } // a sliver isn't drawn over
+        if (!pen) { line = line.move_to(...top[i]); pen = true; }
+        line = line.cubic_bezier_to(g.to[0], g.to[1], g.c1[0], g.c1[1], g.c2[0], g.c2[1]);
+        drawn = true;
+      });
+      return drawn ? line.build() : null;
     });
-    if (drawn) els.push(layer(w, h, line.build(), colors[L.h]));
+    if (linePath) els.push(layer(w, h, linePath, colors[L.h]));
   }
   return els;
 }

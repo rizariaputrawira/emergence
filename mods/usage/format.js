@@ -14,7 +14,21 @@ export const ORDER = Object.keys(HARNESS);
 export const EFFORT = ["off", "minimal", "low", "medium", "high", "xhigh", "max", "default"];
 // Effort: one clearly different hue per level, still reading cool (less) to hot (more): blue, green, yellow,
 // orange, red. Neighbours never share a hue, so every level is told apart at a glance.
-export const EFFORT_INK = { off: "#9ca3af", minimal: "#93c5fd", low: "#3b82f6", medium: "#10b981", high: "#eab308", xhigh: "#f97316", max: "#dc2626", default: "#4b5563" };
+export const isLightTheme = (t) => {
+  const c = String(t?.background ?? "#000000").slice(1, 7);
+  if (c.length !== 6) return false;
+  const r = parseInt(c.slice(0, 2), 16), g = parseInt(c.slice(2, 4), 16), b = parseInt(c.slice(4, 6), 16);
+  return (0.2126 * r + 0.7152 * g + 0.0722 * b) > 140;
+};
+export const harnessColor = (t, h) => (h === "pi" && isLightTheme(t) ? "#b58900" : HARNESS[h]?.color ?? t?.dim);
+export const EFFORT_INK = { off: "#9ca3af", minimal: "#93c5fd", low: "#3b82f6", medium: "#10b981", high: "#eab308", xhigh: "#f97316", max: "#dc2626", default: "#6b7280" };
+export const effortColor = (t, l) => {
+  if (isLightTheme(t)) {
+    if (l === "high") return "#b45309";
+    if (l === "minimal") return "#2563eb";
+  } else if (l === "default") return "#9ca3af";
+  return EFFORT_INK[l] ?? t?.dim;
+};
 export const MONTH = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 export const WD = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 export const short = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)}B` : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(Math.round(n ?? 0)));

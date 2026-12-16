@@ -44,7 +44,11 @@ export default class ConfirmSafe extends View {
     const bs = this.buttons(props());
     if (e.key === "escape") this.done(null);
     else if (e.key === "enter") this.done(bs[this.sel]?.[1]);
-    else if (["left", "right", "tab"].includes(e.key)) { this.sel = step(this.sel, e.key, bs.length); cx.notify(); }
+    else if (["left", "right", "tab"].includes(e.key)) {
+      const k = e.key === "tab" && e.modifiers?.shift ? "left" : e.key;
+      this.sel = step(this.sel, k, bs.length);
+      cx.notify();
+    }
     else return;
     cx.stop_propagation();
   }

@@ -9,6 +9,7 @@ import {
   focused,
   layout,
   theme,
+  settings,
   props,
   shared,
   setShared,
@@ -126,6 +127,8 @@ export default class AgentKanban extends View {
       .when(active, (el) => el.bg(tint(t.accent, "26")))
       .text_color(active ? t.accent : t.muted)
       .hover((s) => s.bg(t.hover).text_color(t.foreground))
+      .role("button")
+      .accessibility_label(tip)
       .tooltip(tip)
       .on_mouse_down("left", stop)
       .on_click((_e, cx) => {
@@ -138,14 +141,17 @@ export default class AgentKanban extends View {
   renderHeader(t, total, blockedCount) {
     const scope = this.scopeValue();
     const summary = this.cardsMode() === "summary";
+    const narrow = (this.boardWidth || 860) < 480;
 
     return h_flex()
       .id("ak-header")
-      .h(42)
+      .min_h(42)
       .flex_none()
-      .pl(14)
+      .pl(narrow ? 10 : 14)
       .pr(8)
-      .gap(8)
+      .py(narrow ? 4 : 0)
+      .gap(narrow ? 6 : 8)
+      .when(narrow, (el) => el.flex_wrap())
       .items_center()
       .border_b(1)
       .border_color(t.border)
@@ -184,7 +190,7 @@ export default class AgentKanban extends View {
       .child(div().flex_1().min_w(0))
       .child(
         h_flex()
-          .w(168)
+          .w(narrow ? 116 : 168)
           .h(26)
           .px(7)
           .gap(5)
@@ -305,7 +311,12 @@ export default class AgentKanban extends View {
             .on_mouse_down("left", stop)
             .on_click((_e, cx) => {
               cx.stop_propagation();
-              this.toggleColumn(col.id);
+              if ((this.boardWidth || 860) < 560) {
+                this.activeCol = col.id;
+                cx.notify();
+              } else {
+                this.toggleColumn(col.id);
+              }
             })
             .child(svg(ICON(col.icon)).size(12).flex_none().text_color(on ? color : t.dim))
             .child(div().text_size(11.5).font_medium().child(col.label))
@@ -323,6 +334,7 @@ export default class AgentKanban extends View {
   renderCard(card, t, compact, summary) {
     const color = this.statusColor(t, card.status);
     const active = card.focused || focused()?.agent === card.address;
+    const selected = this.selCard === card.address;
     const hot = card.status === "blocked";
     const age = formatAge(card.since);
     const progIcon = card.program?.icon;
@@ -370,9 +382,9 @@ export default class AgentKanban extends View {
         .gap(5)
         .rounded(9)
         .cursor_pointer()
-        .bg(active ? t.raised : t.surface)
+        .bg(active || selected ? t.selected : t.raised)
         .border_1()
-        .border_color(active ? t.accent : hot ? tint(color, "99") : t.border)
+        .border_color(active || selected ? t.accent : hot ? tint(color, "99") : t.border)
         .hover((s) => s.bg(t.hover))
         .on_click(() => this.focusAgent(card))
         .child(
@@ -605,7 +617,7 @@ export default class AgentKanban extends View {
             .rounded(8)
             .cursor_pointer()
             .bg(t.accent)
-            .text_color(t.background)
+            .text_color(t.accent_foreground)
             .text_size(12)
             .font_semibold()
             .on_click(onAction)
@@ -633,6 +645,9 @@ export default class AgentKanban extends View {
     const metrics = boardMetrics(this.boardWidth, cols.length);
     const summary = this.cardsMode() === "summary";
     const searching = Boolean(this.queryText.trim());
+    const nonEmptyCols = cols.filter((c) => c.cards.length > 0);
+    const allCards = nonEmptyCols.flatMap((c) => c.cards);
+    if (this.selCard && !allCards.some((c) => c.address === this.selCard)) this.selCard = null;
 
     return v_flex()
       .id("agent-kanban")
@@ -642,12 +657,48 @@ export default class AgentKanban extends View {
           if (this.queryText) {
             this.searchBox.set_value("");
             this.queryText = "";
+            this.searchBox.blur();
+            this.focusHandle.focus();
+            cx2.stop_propagation();
+            cx2.notify();
+          } else if (!this.focusHandle.is_focused()) {
+            this.searchBox.blur();
+            this.focusHandle.focus();
+            cx2.stop_propagation();
             cx2.notify();
           } else if (this.isPanel) {
+            cx2.stop_propagation();
             run("tabs-plus.back");
           }
-        } else if (e.key === "/" && !this.searchBox.is_focused?.()) {
+          return;
+        }
+        if (e.key === "/" && this.focusHandle.is_focused()) {
           this.searchBox.focus();
+          cx2.stop_propagation();
+          return;
+        }
+        if (!this.focusHandle.is_focused() || !nonEmptyCols.length) return;
+        const curColIdx = Math.max(0, nonEmptyCols.findIndex((c) => c.cards.some((x) => x.address === this.selCard)));
+        const curCol = nonEmptyCols[curColIdx];
+        const curCardIdx = curCol ? curCol.cards.findIndex((x) => x.address === this.selCard) : -1;
+        if (e.key === "down" || e.key === "up") {
+          const nextIdx = curCardIdx < 0 ? 0 : Math.max(0, Math.min(curCol.cards.length - 1, curCardIdx + (e.key === "down" ? 1 : -1)));
+          this.selCard = curCol.cards[nextIdx]?.address ?? null;
+          cx2.stop_propagation();
+          cx2.notify();
+        } else if (e.key === "left" || e.key === "right") {
+          const nextCol = nonEmptyCols[(curColIdx + (e.key === "right" ? 1 : nonEmptyCols.length - 1)) % nonEmptyCols.length];
+          this.selCard = nextCol?.cards[0]?.address ?? null;
+          if ((this.boardWidth || 860) < 560 && nextCol) this.activeCol = nextCol.id;
+          cx2.stop_propagation();
+          cx2.notify();
+        } else if (e.key === "enter" && this.selCard) {
+          const card = allCards.find((x) => x.address === this.selCard);
+          if (card) { this.focusAgent(card); cx2.stop_propagation(); }
+        } else if (e.key === "p" && this.selCard) {
+          this.togglePin(this.selCard);
+          cx2.stop_propagation();
+          cx2.notify();
         }
       })
       .size_full()
@@ -665,7 +716,8 @@ export default class AgentKanban extends View {
           .min_w(0)
           .p(10)
           .on_size_change((size, cx2) => {
-            const w = Math.round(size.width);
+            const z = Math.max(0.5, settings()?.zoom ?? 1);
+            const w = Math.round(size.width / z);
             if (w !== this.boardWidth) {
               this.boardWidth = w;
               cx2.notify();
@@ -688,21 +740,29 @@ export default class AgentKanban extends View {
                   "Show all columns",
                   () => setShared(KEY_HIDDEN, [])
                 )
-              : h_flex()
-                  .id("ak-columns")
-                  .size_full()
-                  .min_h(0)
-                  .gap(8)
-                  .when(metrics.scrollX, (el) => el.overflow_x_scrollbar())
-                  .children(
-                    cols.map((col) =>
-                      this.renderColumn(col, t, {
-                        ...metrics,
-                        summary,
-                        searching,
-                      })
-                    )
-                  )
+              : (() => {
+                  const singleCol = (this.boardWidth || 860) < 560 && cols.length > 1;
+                  const shownCols = singleCol
+                    ? [cols.find((c) => c.id === this.activeCol) ?? cols.find((c) => c.cards.length > 0) ?? cols[0]]
+                    : cols;
+                  return h_flex()
+                    .id("ak-columns")
+                    .size_full()
+                    .min_h(0)
+                    .gap(8)
+                    .when(metrics.scrollX && !singleCol, (el) => el.overflow_x_scrollbar())
+                    .children(
+                      shownCols.map((col) =>
+                        this.renderColumn(col, t, {
+                          ...metrics,
+                          minCol: singleCol ? Math.max(180, (this.boardWidth || 348) - 20) : metrics.minCol,
+                          scrollX: false,
+                          summary,
+                          searching,
+                        })
+                      )
+                    );
+                })()
           )
       );
   }

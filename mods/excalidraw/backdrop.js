@@ -18,6 +18,7 @@ export const PATTERNS = {
 };
 const square = (x, y, r) => [[x - r, y - r], [x + r, y - r], [x + r, y + r], [x - r, y + r]];
 const edgeOf = (c, x, y) => Math.hypot(Math.max(0, Math.abs(c.x + c.w / 2 - x) - c.w / 2), Math.max(0, Math.abs(c.y + c.h / 2 - y) - c.h / 2));
+const dotCache = new Map();
 
 export function backdrop(style, W, H, z, vx, vy, cards = [], now, moving = false) {
   const p = PATTERNS[style] ?? PATTERNS.sparse;
@@ -43,6 +44,8 @@ export function backdrop(style, W, H, z, vx, vy, cards = [], now, moving = false
   // cost follows the cards' surroundings, not dots x cards
   const cols = Math.ceil((W + 2 * gap) / gap) + 1, rows = Math.ceil((H + 2 * gap) / gap) + 1, x0 = ox - gap, y0 = oy - gap;
   if (p.pull || p.fade) {
+    const ck = `${style}|${Math.ceil(W)}x${Math.ceil(H)}|${gap.toFixed(2)}|${ox.toFixed(1)},${oy.toFixed(1)}|${cards.map((c) => `${Math.round(c.x)},${Math.round(c.y)},${Math.round(c.w)},${Math.round(c.h)}`).join(";")}`;
+    if (dotCache.has(ck)) return dotCache.get(ck);
     const reach = p.fade ? 6 : 4, dist = new Float32Array(cols * rows).fill(Infinity), dx = new Float32Array(cols * rows), dy = new Float32Array(cols * rows);
     for (const c of cards) {
       const c0 = Math.max(0, Math.floor((c.x - reach * gap - x0) / gap)), c1 = Math.min(cols - 1, Math.ceil((c.x + c.w + reach * gap - x0) / gap));
@@ -56,6 +59,7 @@ export function backdrop(style, W, H, z, vx, vy, cards = [], now, moving = false
         }
       }
     }
+    const save = (res) => { if (dotCache.size >= 16) dotCache.clear(); dotCache.set(ck, res); return res; };
     const dot = (r, q, ddx = 0, ddy = 0) => square(x0 + q * gap + ddx, y0 + r * gap + ddy, p.r);
     if (p.fade) { // four steps of brightness by distance from the nearest card's edge
       const steps = [1, 0.6, 0.35, 0.15].map((alpha) => ({ alpha, polys: [] }));
@@ -63,14 +67,14 @@ export function backdrop(style, W, H, z, vx, vy, cards = [], now, moving = false
         const e = dist[r * cols + q];
         steps[e < gap * 1.5 ? 0 : e < gap * 3.5 ? 1 : e < gap * 6 ? 2 : 3].polys.push(dot(r, q));
       }
-      return { gap, layers: steps.filter((l) => l.polys.length) };
+      return save({ gap, layers: steps.filter((l) => l.polys.length) });
     }
     const polys = []; // gravity: each dot leans toward the cards, at most half a gap
     for (let r = 0; r < rows; r++) for (let q = 0; q < cols; q++) {
       const i = r * cols + q, k = Math.min(1, gap / 2 / (Math.hypot(dx[i], dy[i]) || 1));
       polys.push(dot(r, q, dx[i] * k, dy[i] * k));
     }
-    return { gap, layers: [{ alpha: 1, polys }] };
+    return save({ gap, layers: [{ alpha: 1, polys }] });
   }
 }
 

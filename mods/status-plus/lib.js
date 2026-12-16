@@ -178,10 +178,22 @@ const meter = (used, total) => ({ dots: SYS_DOTS, lit: Math.round(2 * SYS_DOTS *
 // What the bar shows: cpu ("–" until two samples), memory and disk as dots, battery (only on battery). A part whose
 // command failed (null) isn't shown.
 export function segments({ cpu, mem, disk, battery }, width) {
-  const out = [{ id: "cpu", text: cpu == null ? "–" : `${Math.round(cpu)}%`, level: cpu == null ? "ok" : level("cpu", cpu) }];
-  if (mem) out.push({ id: "mem", ...meter(mem.used, mem.total), level: level("mem", mem.pressure) });
-  if (disk && width >= MEDIUM) out.push({ id: "disk", ...meter(disk.size - disk.free, disk.size), level: level("disk", disk.free / disk.size) });
-  if (battery?.onBattery && width >= WIDE) out.push({ id: "battery", text: `${battery.percent}%`, level: level("battery", battery.percent) });
+  const cpuPct = cpu == null ? null : Math.round(cpu);
+  const out = [{ id: "cpu", text: cpuPct == null ? "–" : `${cpuPct}%`, level: cpuPct == null ? "ok" : level("cpu", cpu),
+    tip: cpuPct == null ? "CPU: measuring…" : `CPU ${cpuPct}%. Click for details.` }];
+  if (mem) {
+    const pct = mem.total ? Math.round((mem.used / mem.total) * 100) : 0;
+    out.push({ id: "mem", ...meter(mem.used, mem.total), level: level("mem", mem.pressure),
+      tip: `Memory ${pct}% (${mem.pressure ?? "normal"}). Click for details.` });
+  }
+  if (disk && width >= MEDIUM) {
+    const used = Math.max(0, disk.size - disk.free);
+    const pct = disk.size ? Math.round((used / disk.size) * 100) : 0;
+    out.push({ id: "disk", ...meter(used, disk.size), level: level("disk", disk.free / disk.size),
+      tip: `Disk ${pct}% used. Click for details.` });
+  }
+  if (battery?.onBattery && width >= WIDE) out.push({ id: "battery", text: `${battery.percent}%`, level: level("battery", battery.percent),
+    tip: `Battery ${battery.percent}%` });
   return out;
 }
 

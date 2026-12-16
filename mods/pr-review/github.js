@@ -5,9 +5,12 @@ import { exec } from "herdr";
 import { webHost, webUrl, commitPath } from "./web-url.js";
 import { githubChecks } from "./health.js";
 
+const MAX_TEXT = 2_000_000;
+const capText = (s) => (s && s.length > MAX_TEXT ? `${s.slice(0, MAX_TEXT)}\n... [diff truncated at 2 MB]\n` : s);
+
 async function run(id, args, timeout) {
   const r = await exec("gh", args, { cwd: id.repo, on: id.machine, timeout });
-  if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim().split("\n").pop() || `gh exited ${r.code}`);
+  if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim().split("\n").map((l) => l.trim()).find(Boolean) || `gh exited ${r.code}`);
   return r.stdout;
 }
 // The host and repository a lookup loaded, for a command. It throws unless the address is exactly
@@ -48,12 +51,12 @@ export const mergedPRs = async (id, info) => (await json(pulls(id, info, "list",
 // A commit's page, or null (web-url.js webUrl). Nothing is run.
 export const commitUrl = (info, oid) => webUrl(info, commitPath("github", oid));
 
-export const prDiff = (id, info, number) => pulls(id, info, "diff", [String(number)], 120000);
+export const prDiff = async (id, info, number) => capText(await pulls(id, info, "diff", [String(number)], 120000));
 // Oldest first: [{ oid, headline, author, at }].
 export const prCommits = async (id, info, number) => (await json(pulls(id, info, "view", [String(number), "--json", "commits"]))).commits
   .map((c) => ({ oid: c.oid, headline: c.messageHeadline, author: c.authors?.[0]?.login || c.authors?.[0]?.name || "", at: c.committedDate }));
 // One commit's own changes, as a unified diff (it need not be fetched locally).
-export const commitDiff = (id, info, oid) => api(id, info, (p) => ["-H", "Accept: application/vnd.github.diff", `${p.repo}/commits/${oid}`], 120000);
+export const commitDiff = async (id, info, oid) => capText(await api(id, info, (p) => ["-H", "Accept: application/vnd.github.diff", `${p.repo}/commits/${oid}`], 120000));
 // How head moved on from base: { status ("ahead" when base is an ancestor), files: [{ path, oldPath, patch }] } (patch
 // null for a file too big to show). gitlab.js has none: its threads carry no commit to start from.
 export const compare = (id, info, base, head) => json(api(id, info, (p) => [`${p.repo}/compare/${base}...${head}`,

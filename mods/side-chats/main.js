@@ -36,7 +36,7 @@ export default class SideChats extends View {
     this.cur = null; // the cursor's slot
     this.rows = [];
     cx.timer.every(FOCUS_CHECK_MS, (cx) => { if (this.fh.is_focused() !== this.ringed && !sidebarHidden()) cx.notify(); });
-    cx.timer.every(5000, (cx) => cx.notify()); // a handed-over chat that never started drops out (lib slotView)
+    cx.timer.every(5000, (cx) => { if (!sidebarHidden() && !shared("sidebar.off")?.["side-chats"] && !this.sectionFolded()) cx.notify(); }); // a handed-over chat that never started drops out (lib slotView)
     cx.spawn(async (cx) => {
       for (;;) {
         const c = await nextCommand();
@@ -68,6 +68,7 @@ export default class SideChats extends View {
   key(k, cx) {
     k = listKey(k); // h/j/k/l beside the arrows
     if (k === "ctrl-l" || k === "escape") return back();
+    if (k === "ctrl-j") return run("quota.down");
     if (["up", "down", "enter"].includes(k) && this.sectionFolded()) return this.takeKeys(); // the keys below: folded, with the keyboard still here, they only open it
     const i = this.rows.findIndex((r) => r.slot === this.cur);
     if (k === "up" || k === "down") {

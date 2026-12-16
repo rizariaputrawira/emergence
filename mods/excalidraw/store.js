@@ -113,8 +113,19 @@ export async function scan(now = Date.now()) {
 export async function markSeen(path) {
   const name = seenTarget(path, dir());
   if (!name) return;
-  const r = await exec("stat", ["-f", "%z:%m", "--", `${dir()}/${name}`]);
-  const sum = r.code === 0 ? r.stdout.trim() : "";
+  const p = `${dir()}/${name}`;
+  let r = await exec("stat", ["-f", "%z:%m", "--", p]).catch(() => ({ code: 1, stdout: "" }));
+  let sum = r.code === 0 ? r.stdout.trim() : "";
+  if (!/^\d+:\d+$/.test(sum)) {
+    r = await exec("stat", ["-c", "%s:%Y", "--", p]).catch(() => ({ code: 1, stdout: "" }));
+    sum = r.code === 0 ? r.stdout.trim() : "";
+  }
+  if (!/^\d+:\d+$/.test(sum)) {
+    for (const py of ["python3", "python"]) {
+      r = await exec(py, ["-c", "import os,sys;s=os.stat(sys.argv[1]);print(f'{s.st_size}:{int(s.st_mtime)}')", p]).catch(() => null);
+      if (r?.code === 0) { sum = r.stdout.trim(); break; }
+    }
+  }
   if (!/^\d+:\d+$/.test(sum)) return;
   await updateIndex((ix) => (ix.files[name]?.seenSum === sum ? ix : { ...ix, files: { ...ix.files, [name]: { ...ix.files[name], seenSum: sum } } }));
 }

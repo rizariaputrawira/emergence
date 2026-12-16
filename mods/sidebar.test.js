@@ -63,8 +63,8 @@ describe.each(Object.keys(SECTIONS))("%s", (name) => {
 // what render() returns: a stand-in records an element's text and clicks when it's made, even if it's never added.
 const HEADING = {
   "spaces-plus": { h: 31, name: "Spaces", weight: 0, words: ["Spaces"], clicks: ["spaces-fold", "space-new"], folded: { "spaces.want": 31 }, hint: "← fold" },
-  inbox: { h: 41, name: "Inbox", weight: 1, count: "2", words: ["Inbox", "2", "1 needs you", "⌘⇧I"], clicks: ["inbox-fold"], folded: {}, hint: "↵ go to" },
-  ports: { h: 41, name: "Ports", weight: 1, count: "1", words: ["Ports", "1", "Working", "0"], clicks: ["ports-fold", "ports-working"], folded: { "ports.want": 41 + 32 }, hint: "↵ details  ← stop" },
+  inbox: { h: 41, name: "Inbox", weight: 1, count: "2", words: ["Inbox", "2", "1 needs you", "Win+Shift+I"], clicks: ["inbox-fold"], folded: {}, hint: "↵ go to" },
+  ports: { h: 41, name: "Ports", weight: 1, count: "1", words: ["Ports", "1", "Working", "0"], clicks: ["ports-fold", "ports-working"], folded: { "ports.want": 41 + 32 }, hint: "↵ details  ⌫ stop" },
   "side-chats": { h: 41, name: "Side chats", weight: 1, count: "1", words: ["Side chats", "1"], clicks: ["side-chats-fold"], folded: { "side-chats.want": 41 }, hint: "↵ open" },
 };
 

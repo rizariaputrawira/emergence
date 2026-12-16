@@ -209,10 +209,14 @@ export class Detail {
   text(t, id, body, fold, empty) {
     if (!body) return div().text_color(t.dim).child(empty);
     const whole = this.open.has(id), all = foldMarkdown(body, Infinity), part = foldMarkdown(body, fold), shown = whole ? all : part;
-    return v_flex().gap(2)
+    return v_flex().gap(4)
+      .child(h_flex().justify_end().child(div().id(`dt-copy-${id}`).role("button").accessibility_label("Copy").px(6).py(2).rounded(4).text_size(11).text_color(t.dim)
+        .cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
+        .on_click((_e, cx) => { cx.write_to_clipboard(body); this.copiedId = id; cx.notify(); cx.timer.after(1200, (cx2) => { if (this.copiedId === id) { this.copiedId = null; cx2.notify(); } }); })
+        .child(this.copiedId === id ? "Copied" : "Copy")))
       .child(TextView.markdown(`md-${id}-${whole ? "all" : part.more}`, shown.text).selectable(true).scrollable(false)
         .w_full().text_size(13).text_color(t.foreground))
-      .when(part.more > 0, (el) => el.child(div().pt(6).text_size(12).text_color(t.muted)
+      .when(part.more > 0, (el) => el.child(div().pt(6).text_size(12).text_color(t.muted).cursor_pointer()
         .child(whole ? "Show less (space)" : `${part.more} more lines (space)`)));
   }
 

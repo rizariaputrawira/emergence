@@ -27,7 +27,8 @@ globalThis.Path2D ??= class Path2D { constructor(d) { this.d = d; } };
 // src/main.js
 import { View, div as div2, PathBuilder as PathBuilder2, image, svg } from "gpui-kit";
 import { TextareaState, Textarea } from "gpui-base";
-import { props, settings, theme, readTextFile, writeTextFile as writeTextFile2, watchFolder, notify, home as home2, appHome, run, focused, panes, closeOverlay, openOverlay, shared, nextCommand } from "herdr";
+import { props, settings, theme, readTextFile, writeTextFile as writeTextFile2, watchFolder, notify, home as home2, appHome, run, focused, panes, closeOverlay, openOverlay, shared, nextCommand, window as herdrWindow } from "herdr";
+import { glyphs } from "./glyphs.js";
 import { Buffer } from "buffer";
 import * as fs2 from "fs/promises";
 // herdr-mods: our theme and agent handoff (SOURCE.md)
@@ -5245,7 +5246,7 @@ var Excalidraw = class extends View {
   tick(cx) {
     globalThis.__runDueTimers();
     this.kb?.tick(cx); // herdr-mods: the panel's keyboard (shared/keyboard.js)
-    if (this.status !== "ready") return;
+    if ((this.panelCopy && !panelShown()) || this.status !== "ready") return;
     if (isDark(theme()) !== this.builtDark) { this.builtDark = isDark(theme()); setDark(this.builtDark); this.rebuild(cx); } // herdr-mods: theme switched
     if (this.fitNext && this.size) { this.fitNext = false; this.fitView(cx); } // herdr-mods: an agent's drawing, or its change, in view
     if (this.seenDue && this.file && (this.inWindow || (this.panelCopy && panelShown()))) { this.seenDue = false; markSeen(this.file).catch((e4) => console.log(`excalidraw: seen: ${e4?.message ?? e4}`)); } // herdr-mods: seen once shown (library.js unseen)
@@ -5283,6 +5284,7 @@ var Excalidraw = class extends View {
     this.closed = true;
     if (this.editing) this.endEdit(cx, {});
     if (this.dirty && this.status === "ready") await this.save(cx);
+    if (this.inWindow) setShared("emergence.back", Date.now());
   }
   // herdr-mods: the drawing as SVG or PNG in ~/Downloads (export.js); a toast says where, or why not.
   // scope "whole" | "selection" (the selected shapes with their labels; none selected is the whole drawing); look
@@ -5409,7 +5411,7 @@ var Excalidraw = class extends View {
     const cursor = (el) => this.tool === "hand" || this.spaceDown ? el.cursor_grab() : this.tool === "text" ? el.cursor_text() : this.tool === "selection" ? el.cursor_default() : el.cursor_crosshair();
     const canvas = cursor(div2().id("canvas").absolute().top(0).left(0).size_full().bg(bg).overflow_hidden()).on_mouse_down("left", (e4, cx) => this.onDown(e4, cx)).on_mouse_down("middle", (e4, cx) => this.onPanStart(e4, cx)).on_mouse_move((e4, cx) => this.onMove(e4, cx)).on_mouse_up("left", (e4, cx) => this.onUp(cx)).on_mouse_up("middle", (e4, cx) => this.onUp(cx)).on_scroll_wheel((e4, cx) => this.onWheel(e4, cx)).on_pinch((e4, cx) => this.onPinch(e4, cx)).children(this.ground(t, _cx)) /* herdr-mods: the background under the drawing */.child(div2().absolute().left(this.scrollX * this.vz).top(this.scrollY * this.vz).size_full().children([...this.visibleLayerViews(), this.liveView, ...this.textEditor()])).children(this.connectDots(t)).children(this.bindOutline(t)) /* herdr-mods */.child(this.emptyHint());
     const body = root.track_focus(this.focus).on_key_down((e4, cx) => this.onKey(e4, cx))
-      .on_modifiers_changed((e4, cx) => { if (this.flow && e4.modifiers?.platform === false) this.flowCommit(cx); }) // herdr-mods: letting go of ⌘ adds the previews
+      .on_modifiers_changed((e4, cx) => { if (this.flow && !e4.modifiers?.platform && !e4.modifiers?.control) this.flowCommit(cx); }) // herdr-mods: letting go of ⌘/Ctrl adds the previews
       .on_key_up((e4, cx) => {
       if (e4.key === "space") {
         this.spaceDown = false;
@@ -5458,12 +5460,13 @@ var Excalidraw = class extends View {
   }
   toolbar(t) {
     const active = (id) => this.editing ? id === "text" : this.tool === id;
-    const tool = (it) => div2().id(`tool-${it.id}`).w(34).h(30).flex().items_center().justify_center().rounded(6).cursor_pointer().tooltip(`${it.title} \u2014 ${it.key}`).bg(active(it.id) ? t.selected : "#00000000").hover((s) => s.bg(t.hover)).on_mouse_down("left", (e4, cx) => {
+    const w = (this.size?.width ?? 800) / this.herdrZoom(), compact = w < 390;
+    const tool = (it) => div2().id(`tool-${it.id}`).role("button").accessibility_label(it.title).w(compact ? 26 : 34).h(compact ? 26 : 30).flex().items_center().justify_center().rounded(6).cursor_pointer().tooltip(`${it.title} \u2014 ${it.key}`).bg(active(it.id) ? t.selected : "#00000000").hover((s) => s.bg(t.hover)).on_mouse_down("left", (e4, cx) => {
       cx.stop_propagation();
       this.setTool(it.id, cx);
-    }).child(svg(`${ICONS}/${it.id}.svg`).size(18).text_color(active(it.id) ? SELECTION : t.foreground));
-    return div2().absolute().top(8).left(0).w_full().flex().justify_center().child(
-      div2().flex().gap(2).p(4).rounded(8).bg(t.surface).border(1).border_color(t.border).children(TOOLS.map(tool))
+    }).child(svg(`${ICONS}/${it.id}.svg`).size(compact ? 15 : 18).text_color(active(it.id) ? SELECTION : t.foreground));
+    return div2().absolute().top(8).left(0).w_full().px(4).flex().justify_center().child(
+      div2().flex().flex_wrap().justify_center().gap(2).p(compact ? 3 : 4).rounded(8).bg(t.surface).border(1).border_color(t.border).children(TOOLS.map(tool))
     );
   }
   stylePanel(t) {
@@ -5472,10 +5475,10 @@ var Excalidraw = class extends View {
     const drawing = !["selection", "hand", "eraser"].includes(this.tool);
     if (!drawing && !selected.length) return div2();
     const current = selected[0] ?? this.style;
-    const swatch = (prop, color) => div2().id(`${prop}-${color}`).w(20).h(20).rounded(4).cursor_pointer().border(current[prop] === color ? 2 : 1).border_color(current[prop] === color ? SELECTION : t.swatchBorder).bg(toColor(color) ?? "#ffffff").on_mouse_down("left", (e4, cx) => {
+    const swatch = (prop, color) => div2().id(`${prop}-${color}`).w(20).h(20).rounded(4).cursor_pointer().border(current[prop] === color ? 2 : 1).border_color(current[prop] === color ? SELECTION : t.swatchBorder).bg(color === "transparent" ? t.surface : (toColor(color) ?? t.surface)).on_mouse_down("left", (e4, cx) => {
       cx.stop_propagation();
       this.applyStyle(prop, color, cx);
-    }).child(color === "transparent" ? div2().text_size(11).text_center().child("\u2205") : "");
+    }).child(color === "transparent" ? div2().text_size(11).text_center().text_color(t.muted).child("\u2205") : "");
     const option = (prop, value, label) => this.button(`${prop}-${value}`, label, current[prop] === value, t, (cx) => this.applyStyle(prop, value, cx));
     const row = (name, items) => div2().flex().flex_col().gap(4).child(div2().text_size(11).text_color(t.muted).child(name)).child(div2().flex().gap(4).children(items));
     const hasText = selected.some((e4) => e4.type === "text" || Z2(e4, map)) || this.tool === "text";
@@ -5574,13 +5577,13 @@ var Excalidraw = class extends View {
   // (export-menu.js, opens upward) and, in the panel, the drawing full size in a big window
   corner(t) {
     const ui = uiColors(t), dark = isDark(t);
-    const btn = (id, label, tip, on, active) => div2().id(id).h(28).px(10).flex().items_center().gap(6).rounded(7).text_size(12).cursor_pointer()
+    const btn = (id, label, tip, on, active) => div2().id(id).role("button").accessibility_label(typeof label === "string" ? label : tip).h(28).px(10).flex().items_center().gap(6).rounded(7).text_size(12).cursor_pointer()
       .when(active, (el) => el.bg(ui.selected)).text_color(ui.foreground)
       .hover((st) => st.bg(ui.hover)).tooltip(tip).on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); on(cx); }).child(label);
     return div2().absolute().bottom(8).right(8).flex().items_center().gap(2).p(3).rounded(9).border(1).border_color(ui.border).bg(ui.surface)
       .when(!dark, (el) => el.shadow_sm())
-      .child(btn("library", div2().flex().gap(6).child("Drawings").child(div2().text_color(ui.muted).child("\u2318O")), "Every drawing: search, pin, rename, trash", () => openLibrary(this.inWindow), false))
-      .when(!!this.file, (el) => el.child(btn("export", this.exporting ? "Exporting\u2026" : "Export \u25BE", "Copy or save this drawing as PNG or SVG (\u2325\u2318E)", (cx) => this.toggleExportMenu(cx), !!this.exportMenu)))
+      .child(btn("library", div2().flex().gap(6).child("Drawings").child(div2().text_color(ui.muted).child(glyphs("cmd-o", herdrWindow()?.platform))), "Every drawing: search, pin, rename, trash", () => openLibrary(this.inWindow), false))
+      .when(!!this.file, (el) => el.child(btn("export", this.exporting ? "Exporting\u2026" : "Export \u25BE", `Copy or save this drawing as PNG or SVG (${glyphs("alt-cmd-e", herdrWindow()?.platform)})`, (cx) => this.toggleExportMenu(cx), !!this.exportMenu)))
       .when(!this.inWindow && !!this.file, (el) => el.child(btn("big", "\u2922", "Full size: open this drawing big, in a window (Esc closes it)", () => openWindow(this.file), false)));
   }
   // herdr-mods: the Export menu opens with the selection and both PNG sizes worked out once (the selection's only when
@@ -5611,12 +5614,13 @@ var Excalidraw = class extends View {
   statusBar(t) {
     const state = this.editing ? "Editing text \xB7 Esc to finish" : this.saveError ? `Save failed: ${this.saveError}` : this.saving ? "Saving\u2026" : this.dirty ? "Unsaved" : this.lastText == null ? "New file" : "Saved";
     const w = (this.size?.width ?? 800) / this.herdrZoom(), narrow = w < 460, room = w - (narrow ? 290 : 430); // herdr-mods: logical px; the card takes ~220 of it
-    return div2().absolute().bottom(8).left(8).flex().gap(6).items_center().text_size(12).text_color(t.muted).children([
+    return div2().absolute().bottom(8).left(8).flex().gap(narrow ? 4 : 6).items_center().text_size(12).text_color(t.muted).children([
       this.button("zoom-out", "\u2212", false, t, (cx) => this.zoomBy(1 / 1.2, null, cx)),
       ...(narrow ? [] : [this.button("zoom-reset", `${Math.round(this.vz * 100)}%`, false, t, (cx) => this.setZoom(1, null, cx))]), // herdr-mods: a narrow panel keeps − + and the card
       this.button("zoom-in", "+", false, t, (cx) => this.zoomBy(1.2, null, cx)),
-      ...(narrow ? [] : [this.button("undo", "\u21B6", false, t, (cx) => this.undo(cx)), this.button("redo", "\u21B7", false, t, (cx) => this.redo(cx))]), // herdr-mods: ⌘Z still undoes
-      ...(room < 48 ? [] : [div2().min_w(0).max_w(room).truncate().child(`${basename(this.file)} \xB7 ${state}`)]) // herdr-mods: Open… is the card's Drawings; the name gives way before the card
+      this.button("undo", "\u21B6", false, t, (cx) => this.undo(cx)),
+      this.button("redo", "\u21B7", false, t, (cx) => this.redo(cx)),
+      ...(room < 90 ? [] : [div2().min_w(0).max_w(room).truncate().child(`${basename(this.file)} \xB7 ${state}`)]) // herdr-mods: Open… is the card's Drawings; the name gives way before the card
 
     ]);
   }
@@ -6206,9 +6210,9 @@ var Excalidraw = class extends View {
     const k2 = e4.keystroke.replace(/^ctrl-/, "cmd-");
     if (this.flow && !/^cmd-(left|right|up|down)$/.test(k2) && k2 !== "enter" && k2 !== "escape") this.flowCommit(cx); // herdr-mods: any other key adds the previews first
     const map = this.map();
-    if (k2 === "cmd-o") return openLibrary(this.inWindow); // herdr-mods
-    if (isExportKey(e4)) return this.toggleExportMenu(cx); // herdr-mods: the Export menu, ⌥⌘E (export-menu.js)
-    if (this.exportMenu && (k2 === "escape" || k2 === "cmd-shift-c")) { const scope = this.exportScope; this.exportMenu = null; if (k2 === "cmd-shift-c") this.exportAs("png", cx, { scope: this.selected.size ? scope : "whole", look: this.exportLook, copy: true }); cx.notify(); return; } // herdr-mods
+    if (k2 === "cmd-o") { cx.stop_propagation(); return openLibrary(this.inWindow); } // herdr-mods
+    if (isExportKey(e4)) { cx.stop_propagation(); return this.toggleExportMenu(cx); } // herdr-mods: the Export menu, ⌥⌘E / Alt+Ctrl+E (export-menu.js)
+    if (this.exportMenu && (k2 === "escape" || k2 === "cmd-shift-c")) { cx.stop_propagation(); const scope = this.exportScope; this.exportMenu = null; if (k2 === "cmd-shift-c") this.exportAs("png", cx, { scope: this.selected.size ? scope : "whole", look: this.exportLook, copy: true }); cx.notify(); return; } // herdr-mods
     // herdr-mods: copy, cut and paste are the canvas's while it has the keyboard: stopped here, so Herdr's terminal
     // copy/paste doesn't also act on the agent's prompt
     if (k2 === "cmd-c" || k2 === "cmd-x" || k2 === "cmd-v") cx.stop_propagation();
@@ -6234,9 +6238,10 @@ var Excalidraw = class extends View {
       if (sel && LINKABLE.has(sel.type)) { const nb = neighbour(sel, go, this.elements()); if (nb) { this.selected = new Set([nb.id]); cx.notify(this.liveView); cx.notify(); } }
       return;
     }
-    if (k2 === "cmd-z") return this.undo(cx);
-    if (k2 === "cmd-shift-z" || k2 === "cmd-y") return this.redo(cx);
+    if (k2 === "cmd-z") { cx.stop_propagation(); return this.undo(cx); }
+    if (k2 === "cmd-shift-z" || k2 === "cmd-y") { cx.stop_propagation(); return this.redo(cx); }
     if (k2 === "cmd-a") {
+      cx.stop_propagation();
       this.tool = "selection";
       this.selected = new Set(this.elements().filter((el) => !(el.type === "text" && el.containerId)).map((el) => el.id));
       cx.notify(this.liveView);
@@ -6244,9 +6249,10 @@ var Excalidraw = class extends View {
       return;
     }
     const plain = !e4.modifiers.platform && !e4.modifiers.control && !e4.modifiers.alt;
-    if (plain && (e4.key === ")" || e4.modifiers.shift && e4.key === "0")) return this.setZoom(1, null, cx);
-    if (plain && (e4.key === "!" || e4.modifiers.shift && e4.key === "1")) return this.fitView(cx);
+    if (plain && (e4.key === ")" || e4.modifiers.shift && e4.key === "0")) { cx.stop_propagation(); return this.setZoom(1, null, cx); }
+    if (plain && (e4.key === "!" || e4.modifiers.shift && e4.key === "1")) { cx.stop_propagation(); return this.fitView(cx); }
     if (k2 === "space") {
+      cx.stop_propagation();
       if (!this.spaceDown) {
         this.spaceDown = true;
         cx.notify();
@@ -6254,7 +6260,8 @@ var Excalidraw = class extends View {
       return;
     }
     if (k2 === "escape" || e4.key === "escape") {
-      if (this.inWindow && !this.selected.size && this.tool === "selection") return closeOverlay(this.overlay); // herdr-mods: nothing else to do: the window closes
+      cx.stop_propagation();
+      if (!this.selected.size && this.tool === "selection") return this.inWindow ? closeOverlay(this.overlay) : run("tabs-plus.back");
       this.selected = /* @__PURE__ */ new Set();
       this.tool = "selection";
       cx.notify(this.liveView);
@@ -6262,6 +6269,7 @@ var Excalidraw = class extends View {
       return;
     }
     if ((k2 === "backspace" || k2 === "delete") && this.selected.size) {
+      cx.stop_propagation();
       this.history.record(this.scene.getElementsIncludingDeleted());
       this.deleteIds(new Set(this.selected));
       this.markDirty();
@@ -6270,10 +6278,11 @@ var Excalidraw = class extends View {
     }
     if (k2 === "enter" && this.selected.size === 1) {
       const el = map.get([...this.selected][0]);
-      if (el && (el.type === "text" || ["rectangle", "diamond", "ellipse"].includes(el.type))) return this.startText({ x: el.x, y: el.y }, el, cx);
+      if (el && (el.type === "text" || ["rectangle", "diamond", "ellipse"].includes(el.type))) { cx.stop_propagation(); return this.startText({ x: el.x, y: el.y }, el, cx); }
     }
     const nudge = { left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1] }[e4.key];
-    if (nudge && this.selected.size && !e4.modifiers.platform) {
+    if (nudge && this.selected.size && !e4.modifiers.platform && !e4.modifiers.control && !e4.modifiers.alt) {
+      cx.stop_propagation();
       const step = e4.modifiers.shift ? 10 : 1;
       this.history.record(this.scene.getElementsIncludingDeleted());
       const moving = [...this.withBoundText(this.selected)].map((id) => map.get(id)).filter(Boolean);
@@ -6284,7 +6293,7 @@ var Excalidraw = class extends View {
       return;
     }
     const m = e4.modifiers;
-    if (!m.platform && !m.control && !m.alt && TOOL_KEYS[e4.key]) this.setTool(TOOL_KEYS[e4.key], cx);
+    if (!m.platform && !m.control && !m.alt && TOOL_KEYS[e4.key]) { cx.stop_propagation(); this.setTool(TOOL_KEYS[e4.key], cx); }
   }
 };
 export {

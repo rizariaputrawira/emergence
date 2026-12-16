@@ -43,14 +43,14 @@ const closeDialog = (name) => ({ mod: "confirm-safe", kind: "window", key: "conf
   title: "Close space?", name, detail: "Its terminals end. The folder stays.", path: `/r/${name}`,
   action: "Close", danger: true, command: { name: "spaces-plus.close" } } });
 
-test("← on a space with no repo, or a second space on a main checkout, asks before closing it; nothing closes yet", () => {
-  press("s:notes", "left");
-  press("s:docs", "left");
+test("⌫ on a space with no repo, or a second space on a main checkout, asks before closing it; nothing closes yet", () => {
+  press("s:notes", "backspace");
+  press("s:docs", "backspace");
   expect([ran, opened]).toEqual([[], [closeDialog("notes"), closeDialog("docs")]]);
 });
 
 test("the dialog's Close closes the space asked about, once; the keyboard comes back to Spaces after Herdr moves it", async () => {
-  press("s:notes", "left");
+  press("s:notes", "backspace");
   next("close");
   await settle();
   expect(ran).toEqual([["space.close", { id: "notes", confirmed: true }]]);
@@ -63,63 +63,63 @@ test("the dialog's Close closes the space asked about, once; the keyboard comes 
   expect(ran.length).toBe(1);
 });
 
-test("← on rows it already acts on is as before: a main checkout with rows under it folds; worktrees ask to delete", async () => {
+test("← on a main checkout with rows under it folds; ⌫ on worktrees asks to delete", async () => {
   press("s:shop", "left");
   expect([[...view.foldedSpaces], opened]).toEqual([["shop"], []]);
-  press("s:shop", "left"); // folded: still never closes
+  press("s:shop", "backspace"); // folded: still never closes
   expect(opened).toEqual([]);
   view.foldedSpaces = new Set();
   view.ask = (kind, t) => opened.push([kind, t.path]);
-  for (const cur of ["s:checkout", "s:hotfix", `p:${TAX}`]) press(cur, "left");
+  for (const cur of ["s:checkout", "s:hotfix", `p:${TAX}`]) press(cur, "backspace");
   expect(opened).toEqual([["delete", "/r/checkout"], ["delete", "/r/hotfix"], ["delete", "/w/tax"]]);
 });
 
-test("→, h, and ← with the filter box open close nothing", () => {
+test("→, h, and ⌫ with the filter box open close nothing", () => {
   for (const k of ["right", "h"]) press("s:notes", k);
   view.openBox();
-  press("s:notes", "left");
+  press("s:notes", "backspace");
   expect([ran, opened]).toEqual([[], []]);
 });
 
-test("the hint names ← close on the rows it closes", async () => {
+test("the hint names ⌫ close on the rows it closes", async () => {
   const { hintOf } = await import("./lib.js");
   press("s:notes", "down"); // draws the rows
   const row = (k) => view.rows.find((r) => r.key === k);
   expect(["s:notes", "s:docs", "s:shop", "s:checkout"].map((k) => hintOf(row(k), false)))
-    .toEqual(["← close  ↵ open", "← close  ↵ open", "← fold", "← delete  → archive"]);
+    .toEqual(["⌫ close  ↵ open", "⌫ close  ↵ open", "← fold", "⌫ delete  a archive"]);
 });
 
 test("a delete asked just before, still reading Git, never opens over the close dialog", async () => {
   let open;
   const gate = new Promise((r) => { open = r; });
   stand.herdr.exec = async (_cmd, args) => { await gate; return { code: 0, stdout: args.includes("symbolic-ref") ? "refs/heads/feat/checkout\n" : "", stderr: "" }; };
-  press("s:checkout", "left"); // delete: waits on Git
-  press("s:notes", "left");
+  press("s:checkout", "backspace"); // delete: waits on Git
+  press("s:notes", "backspace");
   open();
   for (let i = 0; i < 5; i++) await settle();
   expect(opened.map((o) => o.props.title)).toEqual(["Close space?"]);
-  press("s:checkout", "left"); // a delete asked after it still opens
+  press("s:checkout", "backspace"); // a delete asked after it still opens
   for (let i = 0; i < 5; i++) await settle();
   expect(opened.map((o) => o.props.title)).toEqual(["Close space?", "Delete worktree?"]);
 });
 
 test("a space whose Git hasn't answered yet closes nothing: it could still be a repo or a worktree", () => {
   delete view.git[JSON.stringify([null, "/r/notes"])];
-  press("s:notes", "left");
+  press("s:notes", "backspace");
   expect([ran, opened]).toEqual([[], []]);
 });
 
 test("a main checkout whose worktree list hasn't been read yet closes nothing: it may have worktrees to fold", () => {
   list = list.filter((s) => s.id !== "checkout");
   view.trees = {};
-  press("s:shop", "left");
+  press("s:shop", "backspace");
   expect([ran, opened]).toEqual([[], []]);
 });
 
-test("a space whose terminal moved to another folder outside Git still closes on ←: Git answered for that folder", () => {
+test("a space whose terminal moved to another folder outside Git still closes on ⌫: Git answered for that folder", () => {
   list = list.map((s) => (s.id === "notes" ? { ...s, tabs: [{ id: "tb-notes" }] } : s));
   stand.herdr.panes = () => [{ tab: "tb-notes", cwd: "/r/elsewhere" }];
   view.git = { ...view.git, [key("/r/elsewhere")]: null };
-  press("s:notes", "left");
+  press("s:notes", "backspace");
   expect(opened.map((o) => [o.props.title, o.props.name, o.props.path])).toEqual([["Close space?", "notes", "/r/notes"]]);
 });

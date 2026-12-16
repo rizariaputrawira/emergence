@@ -16,6 +16,7 @@ import { h_flex, v_flex } from "gpui-base";
 import { exec, hc, run, theme, props, nextCommand, focused, panes, agents, terminals, spaces, knownAgents, notify,
   openOverlay, closeOverlay, home, layout, shared, setShared, keys } from "herdr";
 import { glyphs } from "./glyphs.js";
+import { holdKeyboard, DIALOG, dialogButton } from "./dialog.js";
 import { toExecPath, execPath, pythonCmd } from "./exec-path.js";
 import { NAMES, harnessOf, decide, noticeFor, tabsOf, started, claim, BANNER, withoutTab, INTRO, withoutStarting, withoutStale, sideFrame, entry } from "./lib.js";
 import { slotView, show as showSlot } from "./slots.js";
@@ -71,11 +72,12 @@ const choice = (h) => decide(h, choices(), SUPPORTED);
 const tried = (id) => { if (id && !shared(`welcome.tried.${id}`)) setShared(`welcome.tried.${id}`, true); }; // a welcome card's tick (mods/emergence-welcome)
 export default class Side extends View {
   init(_props, cx) {
+    this.cx = cx;
     const p = props() ?? {};
     if (p.view === "harnesses") return this.initChooser(cx);
     if (p.panel) {
       this.kb = holder({ id: "side", panel: true, focus: enter, held: () => false, shown: onSide }); // a chat's terminal has the keyboard, never this
-      return cx.timer.every(5000, (cx) => cx.notify()); // a handed-over chat that never started drops out
+      return cx.timer.every(5000, (cx) => { if (onSide()) cx.notify(); }); // a handed-over chat that never started drops out
     }
     if (!p.resident) return;
     this.retryAt = shared("side.retry")?.at; // a retry from before this load isn't for us
@@ -189,7 +191,7 @@ export default class Side extends View {
       this.tab(slot, about);
       show(slot);
       run("layout.hide", { id: "side-slots" });
-      await exec("sleep", ["0.3"]);
+      await new Promise((resolve) => (this.cx?.timer ? this.cx.timer.after(300, resolve) : setTimeout(resolve, 300)));
       show(slot);
     }
     return true;
@@ -221,34 +223,43 @@ export default class Side extends View {
     const hint = chatKey ? glyphs(chatKey) : "Alt+/";
     const bar = h_flex().id("side-header").size_full().px(8).gap(4).items_center().bg(t.chrome).border_b_1().border_color(t.border).text_size(12);
     if (!tabs.length) {
+      const msg = `Press ${hint} on an agent or click Start to open a side chat`;
       return bar
-        .child(div().flex_1().min_w(0).px(8).text_color(t.dim).truncate().child(`Press ${hint} on an agent or click Start to open a side chat`))
+        .child(div().flex_1().min_w(0).px(8).text_color(t.dim).truncate().tooltip(msg).child(msg))
         .child(h_flex().id("side-start").h(26).px(10).flex_none().items_center().rounded(6).cursor_pointer()
           .bg(t.selected).border(1).border_color(t.border).text_color(t.foreground).hover((s) => s.border_color(t.input))
           .role("button").accessibility_label("Start side chat").tooltip(`Start side chat (${hint})`)
           .on_click(() => run("side.chat")).child("Start side chat"));
     }
-    return bar.children(tabs.map(({ slot, label }) => h_flex().id(`tab-${slot}`).h(26).pl(10).pr(4).gap(6).items_center().rounded(6)
-      .cursor_pointer().map((el) => slot === stack?.active ? el.bg(t.selected).text_color(t.foreground) : el.text_color(t.muted))
-      .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click(() => show(slot))
-      .child(div().truncate().max_w(220).child(label))
-      .child(div().id(`end-${slot}`).px(4).rounded(4).text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground))
-        .on_click((_e, cx) => { cx.stop_propagation(); this.end(slot, open); }).child("✕"))))
+    return bar
+      .child(h_flex().flex_1().min_w(0).gap(4).items_center().overflow_x_scrollbar()
+        .children(tabs.map(({ slot, label }) => h_flex().id(`tab-${slot}`).h(26).pl(10).pr(4).gap(6).flex_none().items_center().rounded(6)
+          .role("tab").aria_selected(slot === stack?.active)
+          .cursor_pointer().map((el) => slot === stack?.active ? el.bg(t.selected).text_color(t.foreground) : el.text_color(t.muted))
+          .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click(() => show(slot))
+          .child(div().truncate().max_w(180).child(label))
+          .child(div().id(`end-${slot}`).px(4).rounded(4).text_color(t.dim).role("button").accessibility_label("End side chat").tooltip("End side chat")
+            .hover((s) => s.bg(t.hover).text_color(t.foreground))
+            .on_click((_e, cx) => { cx.stop_propagation(); this.end(slot, open); }).child("✕")))))
       .child(h_flex().id("side-new").size(26).flex_none().items_center().justify_center().rounded(6).cursor_pointer()
         .text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
         .role("button").accessibility_label("New side chat").tooltip(`New side chat (${hint})`)
         .on_click(() => run("side.chat")).child("+"))
-      .child(div().flex_1().min_w(4)) // the banner, right of the tabs: it has the conversation, and can't reach the agent
-      .child(div().flex_none().max_w(320).truncate().pr(6).text_size(11.5).text_color(t.dim)
-        .child(BANNER));
+      .child(div().flex_none().max_w(260).truncate().px(4).text_size(11.5).text_color(t.dim)
+        .tooltip(BANNER).child(BANNER));
+  }
+
+  async close() {
+    this.dialog?.closed?.();
   }
 
   // ---- which harnesses (first use, or side.harnesses) ----
   initChooser(cx) {
     this.handle = cx.focus_handle();
-    this.handle.focus();
+    this.dialog = holdKeyboard(cx, () => this.handle.focus());
     this.picked = { ...(choices() ?? {}) };
     this.known = null;
+    this.chooserAt = 0;
     cx.spawn(async (cx) => {
       this.known = Object.fromEntries((await knownAgents().catch(() => [])).map((a) => [a.key, a.installed]));
       cx.notify();
@@ -261,31 +272,49 @@ export default class Side extends View {
       setShared("side.harnesses", withoutStale(this.picked, SUPPORTED)); // only what was flipped: a harness never switched stays on
       if (p.then === "chat") setShared("side.retry", { at: Date.now() });
     }
-    closeOverlay(p.overlay);
+    this.dialog.dismiss(false);
   }
 
   renderChooser(t) {
     const known = this.known;
+    const keysList = Object.keys(NAMES);
+    const curKey = keysList[this.chooserAt] ?? null;
     const row = (h) => {
       const on = !!known?.[h] && this.picked[h] !== false, can = !!known?.[h] && SUPPORTED.includes(h);
       const why = !known ? "…" : !known[h] ? "not installed" : !SUPPORTED.includes(h) ? "coming" : null;
-      return h_flex().id(`h-${h}`).h(36).px(12).gap(10).items_center().rounded(6).bg(t.surface).border_1().border_color(t.border)
+      const sel = h === curKey;
+      return h_flex().id(`h-${h}`).h(36).px(12).gap(10).items_center().rounded(6)
+        .bg(sel ? t.selected : t.surface).border_1().border_color(sel ? t.accent : t.border)
         .when(can, (el) => el.cursor_pointer().on_click((_e, cx) => { this.picked = { ...this.picked, [h]: !on }; cx.notify(); }))
         .child(div().flex_1().text_color(can ? t.foreground : t.dim).child(NAMES[h]))
         .child(why ? div().text_size(12).text_color(t.dim).child(why)
-          : div().w(30).h(18).rounded(9).p(2).bg(on ? t.solid : t.input).child(div().size(14).rounded(7).bg(on ? t.solid_foreground : t.dim)
-            .when(on, (el) => el.ml(12))));
+          : div().w(30).h(18).rounded(9).p(2).role("switch").checked(on).accessibility_label(NAMES[h])
+            .bg(on ? t.accent : t.input).child(div().size(14).rounded(7).bg(on ? t.accent_foreground : t.dim)
+              .when(on, (el) => el.ml(12))));
     };
     return v_flex().id("side-harnesses").track_focus(this.handle)
-      .on_key_down((e, cx) => { if (e.key === "enter") { this.done(true); cx.stop_propagation(); } })
-      .size_full().p(24).gap(16).rounded(10).bg(t.popover).text_size(13)
-      .child(h_flex().h(22).items_center().child(div().flex_1().text_size(15).font_semibold().text_color(t.foreground).child("Side sessions"))
-        .child(div().px(6).py(2).rounded(5).text_size(11).text_color(t.dim).child("Esc")))
+      .on_key_down((e, cx) => {
+        if (e.key === "escape") { this.done(false); cx.stop_propagation(); }
+        else if (e.key === "enter") { this.done(true); cx.stop_propagation(); }
+        else if (e.key === "up" || e.key === "down") {
+          this.chooserAt = Math.max(0, Math.min(keysList.length - 1, this.chooserAt + (e.key === "down" ? 1 : -1)));
+          cx.stop_propagation(); cx.notify();
+        } else if (e.key === "space" || e.key_char === " ") {
+          const h = keysList[this.chooserAt];
+          if (h && known?.[h] && SUPPORTED.includes(h)) {
+            const on = this.picked[h] !== false;
+            this.picked = { ...this.picked, [h]: !on };
+            cx.notify();
+          }
+          cx.stop_propagation();
+        }
+      })
+      .size_full().p(DIALOG.pad).gap(DIALOG.gap).rounded(DIALOG.radius).bg(t.popover).text_size(13)
+      .child(h_flex().h(DIALOG.title).items_center().child(div().flex_1().text_size(15).font_semibold().text_color(t.foreground).child("Side sessions"))
+        .child(this.dialog.escChip(t)))
       .child(div().text_color(t.muted).child("Open a copy of an agent's conversation beside it. Choose the harnesses it works for."))
-      .child(v_flex().gap(6).children(Object.keys(NAMES).map(row)))
-      .child(h_flex().justify_end().child(h_flex().id("side-done").h(32).px(14).gap(6).items_center().rounded(8).cursor_pointer()
-        .bg(t.solid).text_color(t.solid_foreground).text_size(12).font_medium().hover((s) => s.opacity(0.88))
-        .on_click(() => this.done(true)).child("Done").child(div().text_size(11).opacity(0.7).child("↵"))));
+      .child(v_flex().gap(6).children(keysList.map(row)))
+      .child(h_flex().justify_end().child(dialogButton(t, "side-done", "Done", true, false, () => this.done(true))));
   }
 
   render(cx) {

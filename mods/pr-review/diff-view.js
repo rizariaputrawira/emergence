@@ -2,7 +2,7 @@
 // methods of PrReview, which main.js adds.
 import { div, image } from "gpui-kit";
 import { v_flex, h_flex, Input, InputState, VirtualListScrollHandle } from "gpui-base";
-import { exec, shared, setShared, appHome } from "herdr";
+import { exec, shared, setShared, appHome, window } from "herdr";
 import { selectRange, anchorThreads, firstVisible, fileTree, shown, findAll, findTalk, gapBefore, hiddenRows, pairRows, wrapped } from "./lib.js";
 import { MONO, icon, tint, H, GUTTER, CH, WRAP_LINES, field, holds, git, SAFE, shown as named } from "./ui.js"; // named: a name written out; lib.js's shown only widens tabs
 import { SAFE_DIFF } from "./changes-lib.js";
@@ -62,7 +62,7 @@ export const diffView = {
     if (o[i] === d.fi) return;
     d.fi = o[i];
     s.scroll[s.entry] = 0;
-    this.treeScroll.scroll_to_item(fileTree(d.files).findIndex((r) => r.fi === d.fi));
+    this.treeScroll.scroll_to_item(this.cachedTree(d).findIndex((r) => r.fi === d.fi));
   },
 
   // ---- find (⌘F): in the shown file, or across every file of the entry ----
@@ -104,7 +104,7 @@ export const diffView = {
     const rank = new Map(d.order.map((fi, k) => [fi, k])), p = rank.get(d.fi);
     const j = Math.max(0, hs.findIndex((x) => rank.get(x.fi) >= p));
     const h = (this.findHit = hs[by && i >= 0 && hs[i].fi === d.fi ? (i + by + n) % n : by < 0 ? (j - 1 + n) % n : j]);
-    if (h.fi !== d.fi) { this.pickFile(s, d, h.fi); this.treeScroll.scroll_to_item(fileTree(d.files).findIndex((r) => r.fi === h.fi)); }
+    if (h.fi !== d.fi) { this.pickFile(s, d, h.fi); this.treeScroll.scroll_to_item(this.cachedTree(d).findIndex((r) => r.fi === h.fi)); }
     if (h.th) this.expanded.add(h.th); // a resolved thread opens to show it
     const L = this.layout(s, d), at = L.items.findIndex((x) => (h.th ? x.k === "thread" && x.th.id === h.th : holds(x, h.ri)));
     // Wrapped, to the line of its row that holds it (past the cut: the last); else sideways into view, a third in (render clamps).
@@ -130,7 +130,7 @@ export const diffView = {
         .when(Boolean(q), (el) => el.child(div().flex_none().text_size(11).text_color(hs.length ? t.dim : t.blocked).child(hs.length ? `${at} of ${hs.length}` : "No results"))))
       .when(d.pane !== "talk", (el) => el.child(h_flex().h(28).p(2).gap(2).flex_none().rounded(7).bg(t.raised)
         .child(scope(true, this.narrow ? "All" : "All files")).child(scope(false, this.narrow ? "File" : "This file"))))
-      .child(this.iconBtn("find-prev", "chevron-up", "Previous match  ⇧↵", () => this.jump(-1)))
+      .child(this.iconBtn("find-prev", "chevron-up", `Previous match  ${window()?.platform === "macos" ? "⇧↵" : "Shift+↵"}`, () => this.jump(-1)))
       .child(this.iconBtn("find-next", "chevron-down", "Next match  ↵", () => this.jump(1)))
       .child(this.iconBtn("find-close", "x", "Close  Esc", () => this.closeFind()));
   },
@@ -151,7 +151,7 @@ export const diffView = {
     const key = this.viewedKeyOf(s, d), all = key && this.viewedAll();
     return v_flex().id("files").h_full().py(8).overflow_y_scrollbar().track_scroll(this.treeScroll)
       .when(full, (el) => el.flex_1().min_w(0).min_h(0)).when(!full, (el) => el.w(260).flex_none().border_r(1).border_color(t.border))
-      .children(fileTree(d.files).map((r, i) => {
+      .children(this.cachedTree(d).map((r, i) => {
         const row = h_flex().id(`tree-${i}`).flex_none().mx(8).pl(8 + r.depth * 14).pr(8).gap(8).items_center().rounded(6);
         if (r.dir) return row.h(26).text_size(12).text_color(t.muted).child(icon("folder").size(13).flex_none().text_color(t.dim)).child(div().min_w(0).truncate().child(named(r.name)));
         const f = d.files[r.fi], n = d.commit ? 0 : (d.threads ?? []).filter((x) => x.path === f.path).length, on = r.fi === d.fi;
@@ -167,9 +167,18 @@ export const diffView = {
       }));
   },
 
+  cachedTree(d) {
+    if (this._treeFiles !== d.files) { this._treeFiles = d.files; this._tree = fileTree(d.files); }
+    return this._tree;
+  },
+
   // The shown file's diff items with their heights: rows, notes, thread cards; and the selected range.
   layout(s, d) {
-    const items = [], tops = [], fi = d.fi, f = d.files[fi];
+    const fi = d.fi, f = d.files[fi];
+    const lkey = `${fi}|${f?.rows?.length ?? 0}|${Boolean(d.commit)}|${s.sel?.fi === fi ? `${s.sel.anchor}:${s.sel.focus}` : ""}|${this.splitOn()}|${this.wrapCols()}|${this.diffW}|${this.narrow}|${this.expanded?.size ?? 0}|${this.heights?.size ?? 0}|${this.picsMap().size}`;
+    const c = this._layoutCache;
+    if (c && c.files === d.files && c.threads === d.threads && c.key === lkey) return c.val;
+    const items = [], tops = [];
     let y = 0;
     const push = (it) => { items.push(it); tops.push(y); y += it.h; };
     const card = (th, loose = false) => {
@@ -198,7 +207,9 @@ export const diffView = {
       (at.get(ri) ?? []).forEach((th) => card(th));
     });
     if (this.tailLeft(f)) push({ k: "tail", key: `tail-${fi}`, h: H.hunk });
-    return { items, tops, heights: items.map((x) => x.h), total: y + 24, range };
+    const val = { items, tops, heights: items.map((x) => x.h), total: y + 24, range };
+    this._layoutCache = { files: d.files, threads: d.threads, key: lkey, val };
+    return val;
   },
 
   // ---- a changed picture: its two versions side by side (diff-pictures.js) ----
@@ -372,7 +383,7 @@ export const diffView = {
       .text_color(t.muted).hover((x) => x.bg(t.hover).text_color(t.foreground)).tooltip(tip)
       .on_click((_e, cx) => { this.stepFile(s, d, by); cx.notify(); })
       .child(icon(name).size(14));
-    return h_flex().h(H.file).flex_none().pl(16).pr(12).gap(8).items_center().bg(t.surface).border_b(1).border_color(t.border)
+    return h_flex().min_h(H.file).flex_none().pl(this.narrow ? 10 : 16).pr(this.narrow ? 8 : 12).py(this.narrow ? 4 : 0).gap(this.narrow ? 6 : 8).when(this.narrow, (el) => el.flex_wrap()).items_center().bg(t.surface).border_b(1).border_color(t.border)
       .child(div().min_w(0).truncate().text_size(12).font_medium().child(named(f.path)))
       .when(f.status === "renamed", (el) => el.child(div().min_w(0).truncate().text_size(11).text_color(t.dim).child(`from ${named(f.oldPath)}`)))
       .child(div().flex_1())
@@ -432,7 +443,7 @@ export const diffView = {
 
   wrapOn() { return shared("pr-review.wrap") !== false; },
   // The code column's px: the diff less the line numbers and sign (per side when side by side; 1: the divider).
-  codeWidth() { const dw = this.diffW ?? 800; return this.splitOn() ? (dw - 1) / 2 - 76 : dw - GUTTER - 16; },
+  codeWidth() { const dw = this.diffW ?? 800, g = this.narrow ? 52 : GUTTER; return this.splitOn() ? (dw - 1) / 2 - 76 : dw - g - 16; },
   // The columns a piece has, a spare one for the width guess; 0 with wrap off.
   wrapCols() { return this.wrapOn() ? Math.max(20, Math.floor(this.codeWidth() / CH) - 1) : 0; },
 
@@ -478,7 +489,8 @@ export const diffView = {
   // item takes more than one line, so its text is in pieces (pieces()), the numbers and sign beside the first.
   line(t, s, key, fi, ri, r, on, nums, tall = false) {
     const add = r.kind === "add", del = r.kind === "del";
-    const num = (n) => div().w(44).flex_none().pr(8).text_right().text_size(11).text_color(on ? t.accent : t.dim).child(n == null ? "" : String(n));
+    const shownNums = this.narrow && nums.length === 2 ? [nums[1] ?? nums[0]] : nums;
+    const num = (n) => div().w(this.narrow ? 36 : 44).flex_none().pr(this.narrow ? 4 : 8).text_right().text_size(11).text_color(on ? t.accent : t.dim).child(n == null ? "" : String(n));
     const sign = div().w(14).flex_none().text_color(add ? t.done : del ? t.blocked : t.dim).child(add ? "+" : del ? "−" : "");
     const el = tall ? h_flex().id(key).items_start() : h_flex().id(key).items_center();
     return el.font_family(MONO).text_size(12).cursor_pointer()
@@ -499,8 +511,8 @@ export const diffView = {
         cx.notify();
       })
       .child(div().w(2).h_full().flex_none().when(on, (el) => el.bg(t.accent)))
-      .when(tall, (el) => el.child(h_flex().h(H.row).flex_none().items_center().children(nums.map(num)).child(sign)).child(this.pieces(t, r, ri)))
-      .when(!tall, (el) => el.children(nums.map(num)).child(sign)
+      .when(tall, (el) => el.child(h_flex().h(H.row).flex_none().items_center().children(shownNums.map(num)).child(sign)).child(this.pieces(t, r, ri)))
+      .when(!tall, (el) => el.children(shownNums.map(num)).child(sign)
         .child(div().flex_1().min_w(0).pr(16).whitespace_nowrap().overflow_hidden().when(Boolean(r.extra), (x) => x.text_color(t.muted))
           .child(div().relative().left(-(this.hx ?? 0)).child(this.marks?.has(ri) ? this.marked(t, shown(r.text), this.marks.get(ri)) : shown(r.text)))))
       .when(Boolean(this.readOnly), (el) => el.cursor_default());

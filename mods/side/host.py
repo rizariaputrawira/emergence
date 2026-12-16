@@ -56,8 +56,8 @@ def run(req: dict, stop_path: str, poll: float = 0.2) -> int:
     """Run the chat in this terminal until it exits, or until a stop file appears. Its intro line goes first."""
     if req.get("intro"):
         print(f"{req['intro']}\n", flush=True)
-    child = subprocess.Popen(req["argv"], cwd=req.get("cwd") or None,
-                             preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
+    kwargs = {} if os.name == "nt" else {"preexec_fn": lambda: signal.signal(signal.SIGINT, signal.SIG_DFL)}
+    child = subprocess.Popen(req["argv"], cwd=req.get("cwd") or None, **kwargs)
     while child.poll() is None:
         if os.path.exists(stop_path):
             os.remove(stop_path)
