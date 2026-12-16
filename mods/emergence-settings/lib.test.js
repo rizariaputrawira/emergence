@@ -55,7 +55,16 @@ test("side chats: a flip writes only supported harnesses, and side's decide foll
 
 test("toggles: the rows the keyboard walks, in drawn order", () => {
   const secs = sections(of({ "side.supported": OFFER }), { claude: true, opencode: true });
-  expect(toggles(secs).map((r) => r.id)).toEqual(["show.inbox", "show.ports", "show.side-chats", "tabs.names", "status.system", "status.context", "prs.split", "skills.big", "side.claude", "side.opencode", "welcome"]);
+  expect(toggles(secs).map((r) => r.id)).toEqual(["show.inbox", "show.ports", "show.side-chats", "show.quota", "tabs.names", "status.system", "status.context", "prs.split", "skills.big", "side.claude", "side.opencode", "welcome"]);
+});
+
+test("quota: a row per harness quota supports; installed or available ones switch, and empty before it loads", () => {
+  expect(sections(of({}), {}).find((s) => s.title === "Quota").empty).toBeTruthy();
+  const qOffer = { names: { omp: "OMP", antigravity: "Antigravity", claude: "Claude Code" }, supported: ["omp", "antigravity", "claude"] };
+  const secs = sections(of({ "quota.supported": qOffer, "quota.harnesses": { omp: false }, "quota.available": { antigravity: true } }), { omp: true, claude: false });
+  expect(row(secs, "quota.omp")).toMatchObject({ name: "OMP", on: false, writes: [["quota.harnesses", { omp: true }]] });
+  expect(row(secs, "quota.antigravity")).toMatchObject({ name: "Antigravity", on: true });
+  expect(row(secs, "quota.claude")).toMatchObject({ on: false, note: "not installed" });
 });
 
 test("sub-agent history: shown only once the Agents graph offers it; 1 day, 3 days or 1 week, a week unless chosen", () => {
@@ -125,12 +134,12 @@ test("sidebar sizes: on while a section has a dragged size, flipping clears them
   }
 });
 
-test("sidebar sections: Inbox, Ports and Side chats each switch, on unless switched off; a flip keeps the others", () => {
-  const ids = ["inbox", "ports", "side-chats"], at = (v) => sections(of(v), null);
-  expect(ids.map((id) => row(at({}), `show.${id}`).on)).toEqual([true, true, true]);
+test("sidebar sections: Inbox, Ports, Side chats and Quota each switch, on unless switched off; a flip keeps the others", () => {
+  const ids = ["inbox", "ports", "side-chats", "quota"], at = (v) => sections(of(v), null);
+  expect(ids.map((id) => row(at({}), `show.${id}`).on)).toEqual([true, true, true, true]);
   expect(row(at({}), "show.ports").writes).toEqual([["sidebar.off", { ports: true }]]);
   const off = at({ "sidebar.off": { inbox: true, ports: true } });
-  expect(ids.map((id) => row(off, `show.${id}`).on)).toEqual([false, false, true]);
+  expect(ids.map((id) => row(off, `show.${id}`).on)).toEqual([false, false, true, true]);
   expect(row(off, "show.inbox").writes).toEqual([["sidebar.off", { inbox: false, ports: true }]]);
 });
 

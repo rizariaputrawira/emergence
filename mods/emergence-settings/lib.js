@@ -25,6 +25,19 @@ function sideRows(get, known) {
   });
 }
 
+function quotaRows(get, known) {
+  const offer = get("quota.supported");
+  if (!offer) return [];
+  const choices = get("quota.harnesses") ?? {}, avail = get("quota.available") ?? {}, { names, supported } = offer;
+  return Object.entries(names).map(([h, name]) => {
+    const id = `quota.${h}`, has = Boolean(known?.[h] || avail?.[h]), on = has && choices[h] !== false;
+    const note = !known && !avail?.[h] ? "checking…" : !has ? "not installed" : null;
+    if (note) return { id, name, on, note };
+    const next = Object.fromEntries(Object.entries({ ...choices, [h]: !on }).filter(([k]) => supported.includes(k)));
+    return flip(id, name, null, on, [["quota.harnesses", next]]);
+  });
+}
+
 // One choice row over [value, label] pairs, writing shared `key`; a saved value it doesn't offer reads as `fallback`.
 function choice(get, key, id, name, about, pairs, fallback) {
   const v = get(key), value = pairs.some(([k]) => k === v) ? v : fallback;
@@ -62,10 +75,11 @@ function sizedRow(get) {
     : { id: "sidebar.sized", name, about, on: false, note: "none: drag a line to set one" };
 }
 
-// Which of the sidebar's sections show (shared sidebar.off, {inbox?, ports?, "side-chats"?: true}; each reads its own).
+// Which of the sidebar's sections show (shared sidebar.off, {inbox?, ports?, "side-chats"?, quota?: true}; each reads its own).
 const SHOW = [["inbox", "Inbox", "The agents waiting on you. Off: Alt+Shift+I goes straight to the first one."],
   ["ports", "Ports", "The servers on this Mac, checked every 5 seconds. Off: not checked at all."],
-  ["side-chats", "Side chats", "The open side chats. Off: only the list goes; chats keep running."]];
+  ["side-chats", "Side chats", "The open side chats. Off: only the list goes; chats keep running."],
+  ["quota", "Quota", "Live 5h and 7d plan usage bars above Settings. Off: not checked at all."]];
 function showRows(get) {
   const off = get("sidebar.off") ?? {};
   return SHOW.map(([id, name, about]) => flip(`show.${id}`, name, about, !off[id], [["sidebar.off", { ...off, [id]: !off[id] }]]));
@@ -90,6 +104,8 @@ export function sections(get, known) {
       big, [["skills.big", !big], ["skills.wsize", null]])] }, // the window's own size toggle clears it too
     { title: "Side chats", about: "The harnesses Alt+/ opens a side chat for.", rows: sideRows(get, known),
       empty: "Shows once Side chats has loaded in the emergence layout." },
+    { title: "Quota", about: "Harnesses shown in the sidebar quota bars.", rows: quotaRows(get, known),
+      empty: "Shows once Quota has loaded in the emergence layout." },
     { title: "Welcome", rows: [{ id: "welcome", name: "Welcome page", about: "What Emergence adds, what to try first, and what's left to set up.",
       open: ["mod.open", { name: "emergence-welcome" }] }] },
   ];

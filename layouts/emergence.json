@@ -94,6 +94,17 @@
           ]
         },
         {
+          "id": "quota",
+          "type": "block",
+          "size": {
+            "px": 0
+          },
+          "min": 0,
+          "content": {
+            "mod": "quota"
+          }
+        },
+        {
           "id": "sidebar-footer",
           "type": "block",
           "size": {
