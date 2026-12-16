@@ -14,6 +14,7 @@ import {
   defaultAppCommand,
   revealCommand,
 } from "./lib.js";
+import { toExecPath } from "./exec-path.js";
 
 export const PICTURES_FOLDER = "data/files-plus/pictures";
 const SVG_HEAD = 65536;
@@ -216,7 +217,7 @@ export async function inspectAndCopyImage(fullPath, kind, { exec, appHome, platf
   if (tooBigImage(kind, st.bytes, dims)) return { error: `Image dimensions too large (${dims.width} × ${dims.height})`, image: { kind, ...dims, bytes: st.bytes } };
 
   const name = copyName(fullPath, st.mtime, st.bytes, kind);
-  const homeDir = appHome();
+  const homeDir = toExecPath(appHome(), { wsl, platform });
   const dir = joinPath(homeDir, PICTURES_FOLDER);
   const dst = joinPath(dir, name);
   if (platform === "windows" && !wsl) {

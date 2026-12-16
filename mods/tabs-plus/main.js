@@ -1,6 +1,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, ScrollHandle } from "gpui-base";
-import { spaces, panes, machines, run, openOverlay, theme, window, shared, setShared, layout, nextCommand, agents, terminals, focused, exec, appHome, keys, setAgentOrder, notify } from "herdr";
+import { spaces, panes, machines, run, openOverlay, theme, window, shared, setShared, layout, nextCommand, agents, terminals, focused, exec, keys, setAgentOrder, notify } from "herdr";
+import { execPath, isNativeWindows } from "./exec-path.js";
 import { panelOnSwitch, sidebarState, openWidth, needsLabel, gitKey, fullSize } from "./lib.js";
 import { glyphs } from "./glyphs.js";
 import { subAgents, needYou, waiting, agentOrder } from "./waiting.js";
@@ -183,7 +184,7 @@ export default class Tabs extends View {
   checkUpdate(cx) {
     cx.spawn(async (cx) => {
       try {
-        const [dir, branch] = (await git(`${appHome()}/mods/tabs-plus`, "rev-parse", "--show-toplevel", "--abbrev-ref", "HEAD")).split("\n");
+        const [dir, branch] = (await git(execPath("mods/tabs-plus"), "rev-parse", "--show-toplevel", "--abbrev-ref", "HEAD")).split("\n");
         if (branch !== "main" || !ORIGIN.test(await git(dir, "remote", "get-url", "origin"))) {
           if (!this.update?.busy) this.update = null;
           return cx.notify();
@@ -397,8 +398,11 @@ export default class Tabs extends View {
     if (!this.repos.has(k)) {
       this.repos.set(k, null);
       cx.spawn(async (cx) => {
-        const r = await exec("sh", ["-c", 'git rev-parse --show-toplevel 2>/dev/null || { [ "$PWD" = "$HOME" ] && echo "~" || pwd; }'], { cwd, on: machine ?? undefined }).catch(() => null);
-        if (r?.code === 0) this.repos.set(k, r.stdout.trim().split("/").pop() || null);
+        const r = !machine && isNativeWindows()
+          ? await exec("git", ["rev-parse", "--show-toplevel"], { cwd }).catch(() => null)
+          : await exec("sh", ["-c", 'git rev-parse --show-toplevel 2>/dev/null || { [ "$PWD" = "$HOME" ] && echo "~" || pwd; }'], { cwd, on: machine ?? undefined }).catch(() => null);
+        if (r?.code === 0) this.repos.set(k, r.stdout.trim().split(/[\\/]/).pop() || null);
+        else if (!machine && isNativeWindows()) this.repos.set(k, String(cwd).replace(/[\\/]+$/, "").split(/[\\/]/).pop() || null);
         else { await cx.sleep(30000); this.repos.delete(k); } // null till then, so not a lookup a frame
         cx.notify();
       });

@@ -10,7 +10,8 @@
 
 import { div, image } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, TextView, Editor } from "gpui-base";
-import { run, exec, props, theme, setShared, home, appHome } from "herdr";
+import { run, exec, props, theme, setShared, home } from "herdr";
+import { execHome } from "./exec-path.js";
 import { subState, groupSteps, toolMix, stepStatus, RUN_BREATH, nextFailed, stepTarget, groupTarget, offset, took, tokens, costLabel, costNote, own, modelName, foldMarkdown, filePreview, historyHint } from "./lib.js";
 import { codeView } from "./code-view.js";
 import { readImage, dropPictures, pictureSize, imageFacts, BACKDROP } from "./file-image.js";
@@ -121,7 +122,7 @@ export class Detail {
     cx.spawn(async (cx) => {
       const path = id.slice(2);
       await this.dropCopies();
-      const pic = await readImage(path, exec, appHome(), PICTURES); // a picture: drawn, not read as text (null: not one)
+      const pic = await readImage(path, exec, execHome(), PICTURES); // a picture: drawn, not read as text (null: not one)
       if (pic?.image?.copy) this.copies.push(pic.image.copy);
       if (this.closed) return this.dropCopies();
       if (this.file !== file) return; // another file opened meanwhile: its copy goes with the next open or the window

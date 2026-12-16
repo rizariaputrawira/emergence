@@ -14,12 +14,8 @@
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { exec, hc, run, theme, props, nextCommand, focused, panes, agents, terminals, spaces, knownAgents, notify,
-  openOverlay, closeOverlay, appHome, settings, home, layout, shared, setShared } from "herdr";
-
-const toWsl = (p) => (settings()?.wsl && typeof p === "string"
-  ? p.replace(/^([A-Za-z]):[\\/]/, (_, d) => `/mnt/${d.toLowerCase()}/`).replace(/\\/g, "/")
-  : p);
-const execHome = () => toWsl(appHome());
+  openOverlay, closeOverlay, home, layout, shared, setShared } from "herdr";
+import { toExecPath, execPath, pythonCmd } from "./exec-path.js";
 import { NAMES, harnessOf, decide, noticeFor, tabsOf, started, claim, BANNER, withoutTab, INTRO, withoutStarting, withoutStale, sideFrame, entry } from "./lib.js";
 import { slotView, show as showSlot } from "./slots.js";
 import { holder } from "./keyboard.js";
@@ -31,8 +27,8 @@ const find = (n, id) => (n?.id === id ? n : (n?.children ?? []).map((c) => find(
 const choices = () => shared("side.harnesses") ?? null;
 const say = (n, level = "info") => n && notify({ ...n, level });
 const warn = (n) => say(n, "warning");
-const py = (file, args, timeout = 30000) => exec("python3", ["-B", `${execHome()}/mods/side/${file}`, ...args], { timeout });
-const SLOT_DIR = () => `${execHome()}/data/side/slots`;
+const py = (file, args, timeout = 30000) => exec(pythonCmd(), ["-B", execPath("mods/side", file), ...args], { timeout });
+const SLOT_DIR = () => execPath("data/side/slots");
 const layoutSlots = () => (find(layout(), "side-slots")?.children ?? []).map((c) => c.id);
 const view = () => slotView(terminals(), layoutSlots(), shared("side.tabs") ?? {}, Date.now());
 const onSide = () => !find(layout(), "panel")?.hidden && find(layout(), "panel-body")?.active === "side";
@@ -138,7 +134,7 @@ export default class Side extends View {
       const pid = terminals().find((t) => t.address === pane.terminal)?.foreground?.pid;
       const found = await helper("locate", { harness: h, pid, cwd: pane.cwd });
       if (found.error) return warn(noticeFor(found, h));
-      const made = await helper("copy", { session: found.session, pid, dataDir: `${execHome()}/data/side` });
+      const made = await helper("copy", { session: found.session, pid, dataDir: execPath("data/side") });
       if (made.error) return warn(noticeFor(made, h));
       if (!slotted) run("terminal.open", { argv: made.launch.argv, folder: made.launch.cwd, place: "right", name: `${NAMES[h]} · side` });
       else if (!(await this.start(spot, made.launch, about))) return;
@@ -162,8 +158,8 @@ export default class Side extends View {
   // as it is (if it isn't a host, host.py send fails and says so).
   async host(slot) {
     starting[slot] = Date.now();
-    const r = await hc(["run", "--bg", "--name", slot, "--cwd", toWsl(home()), "--no-parent", "--no-notify", "--",
-      "python3", "-B", `${execHome()}/mods/side/host.py`, "serve", slot, SLOT_DIR()]);
+    const r = await hc(["run", "--bg", "--name", slot, "--cwd", toExecPath(home()), "--no-parent", "--no-notify", "--",
+      pythonCmd(), "-B", execPath("mods/side/host.py"), "serve", slot, SLOT_DIR()]);
     const said = (r.stderr || r.stdout).trim().split("\n").pop();
     let kind = null;
     try { kind = JSON.parse(said).error?.kind ?? null; } catch {} // not JSON: an error said in words

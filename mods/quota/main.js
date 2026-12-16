@@ -3,7 +3,8 @@
 
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { exec, appHome, settings, theme, props, run, layout, shared, setShared, knownAgents, openOverlay } from "herdr";
+import { exec, theme, props, run, layout, shared, setShared, knownAgents, openOverlay } from "herdr";
+import { execPath, pythonCmd } from "./exec-path.js";
 import { isFolded, withFold } from "./fold.js";
 import { foldTitle } from "./fold-title.js";
 import { zoom } from "./window-fit.js";
@@ -13,10 +14,6 @@ import {
   enabledHarnesses, levelOf, mergeQuota, rowsOf, blockHeight, barFillPx,
 } from "./lib.js";
 
-const execHome = () => {
-  const h = appHome();
-  return settings()?.wsl ? h.replace(/^([A-Za-z]):[\\/]/, (_, d) => `/mnt/${d.toLowerCase()}/`).replace(/\\/g, "/") : h;
-};
 
 const find = (n, id) => (n?.id === id ? n : (n?.children ?? []).map((c) => find(c, id)).find(Boolean));
 const sidebarHidden = () => { const s = find(layout(), "sidebar"); return !s || s.hidden; };
@@ -80,7 +77,7 @@ export default class Quota extends View {
     this.publish("quota.fetching", true);
     cx.notify();
     try {
-      const r = await exec("python3", [`${execHome()}/mods/quota/quota.py`], { timeout: 20000 }).catch(() => null);
+      const r = await exec(pythonCmd(), [execPath("mods/quota/quota.py")], { timeout: 20000 }).catch(() => null);
       if (r?.code === 0 && r.stdout) {
         const parsed = JSON.parse(r.stdout);
         this.state = mergeQuota(this.state, parsed, Date.now());

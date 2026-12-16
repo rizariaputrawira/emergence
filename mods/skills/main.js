@@ -5,7 +5,8 @@ import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextView, Editor, ScrollHandle } from "gpui-base";
 import { codeView } from "./code-view.js";
 import { readImage, dropPictures, pictureSize, imageFacts, BACKDROP } from "./file-image.js";
-import { exec, home, appHome, focused, spaces, theme, props, layout, run, openOverlay, closeOverlay, readTextFile, nextCommand, shared, setShared } from "herdr";
+import { exec, home, focused, spaces, theme, props, layout, run, openOverlay, closeOverlay, readTextFile, nextCommand, shared, setShared } from "herdr";
+import { execHome } from "./exec-path.js";
 import { holder } from "./keyboard.js";
 import { parseFrontMatter, mergeSkills, pickPlugins, rankSkills, fileKind, parseListing, resolveLink, formatSize } from "./lib.js";
 import { windowSize, centerAt, zoom } from "./window-fit.js";
@@ -383,7 +384,7 @@ export default class Skills extends View {
     await this.dropCopies();
     if (!f) return void (view.note = "This file is gone.");
     if (kind === "image") {
-      const pic = await readImage(`${this.dir}/${path}`, exec, appHome(), PICTURES);
+      const pic = await readImage(`${this.dir}/${path}`, exec, execHome(), PICTURES);
       if (pic?.image?.copy) this.copies.push(pic.image.copy);
       if (this.closed) return this.dropCopies();
       if (this.view !== view) return; // another file picked meanwhile: its copy goes with the next pick or the window

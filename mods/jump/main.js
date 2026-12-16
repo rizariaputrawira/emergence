@@ -21,6 +21,7 @@ import { READ } from "./git-read.js";
 import { commitWebUrl } from "./web-url.js";
 import { DIR as drawingsDir, WANT, wantRecord } from "./handoff.js";
 import { fitWindow } from "./window-fit.js";
+import { execPath } from "./exec-path.js";
 import { parseIndex, prepDrawings, matchDrawings, pngOf, pngSize, pictureFit, toRead, drawingOf, withFolder } from "./drawings.js";
 import { LIST, listed, eachAtMost } from "./drawing-files.js";
 import { showInPanel, openWindow } from "./open.js";
@@ -219,7 +220,7 @@ export default class Jump extends View {
     if (got !== undefined) return typeof got === "object" ? { file, ...got } : null;
     this.sizes.set(file, "reading");
     cx.spawn(async (cx) => {
-      const od = await exec("od", ["-An", "-tu1", "-N24", `${appHome()}/${file}`]).catch(() => null);
+      const od = await exec("od", ["-An", "-tu1", "-N24", execPath(file)]).catch(() => null);
       this.sizes.set(file, (od?.code === 0 && pngSize(od.stdout)) || "none");
       cx.notify();
     });
