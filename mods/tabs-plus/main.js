@@ -17,14 +17,13 @@ const PANELS = [
   ["graph", "Agents", "mods/tabs-plus/graph.svg", 620],
   ["excalidraw", "Excalidraw", "mods/tabs-plus/excalidraw.svg", 760], // mods/excalidraw: a whiteboard agents draw on too (skills/herdr-excalidraw)
   ["prs", "Git", "mods/tabs-plus/git-graph.svg", 860], // mods/pr-review: tabs for Changes, Git log and Pull requests
-  ["skills", "Library", "mods/tabs-plus/skills.svg", 440],
   ["usage", "Usage", "mods/tabs-plus/usage.svg", 760],
   ["side", "Side", "mods/tabs-plus/side.svg", 620], // side chats (mods/side): a tab per copy of an agent's conversation
 ];
 const OURS = PANELS.filter(([id]) => id !== "files").map(([id]) => id);
 const WIDEN_MS = 500; // a full-size press this soon after the last one that counted is ignored (wide)
 const WIDE_PANELS = new Set(["prs", "kanban", "files"]);
-const GROUPS = [["files", "prs"], ["kanban", "graph", "side"], ["excalidraw", "skills", "usage"]]; // the buttons: code, agents, tools
+const GROUPS = [["files", "prs"], ["kanban", "graph", "side"], ["excalidraw", "usage"]]; // the buttons: code, agents, tools
 
 function find(node, id) {
   if (node?.id === id) return node;

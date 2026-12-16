@@ -22,7 +22,7 @@ git config --global user.name test; git config --global user.email test@example.
 git config --global init.defaultBranch main; git config --global advice.detachedHead false
 git config --global maintenance.auto false; git config --global gc.auto 0 # nothing runs in the background after a commit or a fetch
 git config --global "url.$t/origin.git.insteadOf" https://github.com/rizariaputrawira/emergence
-(cd "$here" && git ls-files -co --exclude-standard -z | xargs -0 tar cf - 2>/dev/null) | tar xf - -C "$t/src"
+(cd "$here" && git ls-files -co --exclude-standard -z | python3 -c 'import os,sys; ps=[p for p in sys.stdin.buffer.read().split(b"\0") if p and os.path.lexists(p)]; sys.stdout.buffer.write(b"\0".join(ps)+b"\0")' | xargs -0 tar cf - 2>/dev/null) | tar xf - -C "$t/src"
 git -C "$t/src" init -q; git -C "$t/src" add -A; git -C "$t/src" commit -qm base
 git clone -q --bare "$t/src" "$t/origin.git"
 push() { git -C "$t/src" add -A; git -C "$t/src" commit -qm "$1"; git -C "$t/src" push -q "$t/origin.git" main; }
@@ -81,7 +81,7 @@ rm "$home/themes/emergence.json"; install >/dev/null
 # 4. Their keys stay; old keys of ours move; keys.json may be a link into dotfiles.
 mkdir "$t/dotfiles"; rm "$keys"; ln -s "$t/dotfiles/keys.json" "$keys"
 cat > "$t/dotfiles/keys.json" <<'JSON'
-{ "global": { "alt-e": "app.palette", "alt-shift-y": "tab.new", "ctrl-shift-b": "layout.toggle:sidebar", "ctrl-t": "tab.new",
+{ "global": { "alt-e": "app.palette", "alt-shift-e": "tab.new", "ctrl-shift-b": "layout.toggle:sidebar", "ctrl-t": "tab.new",
               "cmd-shift-g": "tabs-plus.graph", "cmd-shift-u": "tabs-plus.prs", "cmd-shift-m": "tabs-plus.usage" },
   "layout:emergence": { "alt-shift-o": "space.next", "cmd-shift-j": "tabs-plus.attention" },
   "mod:ports": { "ctrl-k": "side-chats.up" }, "mod:side-chats": { "ctrl-k": "inbox.focus", "ctrl-j": "ports.focus" } }
@@ -89,7 +89,7 @@ JSON
 out="$(install)"
 [ -L "$keys" ] || fail "keys.json link replaced by a file"
 is "$keys" global alt-e app.palette;              is "$keys" global ctrl-t tab.new
-is "$keys" global alt-shift-y tab.new;            is "$keys" layout:emergence alt-shift-y -          # their global key wins
+is "$keys" global alt-shift-e tab.new;            is "$keys" layout:emergence alt-shift-e -          # their global key wins
 is "$keys" layout:emergence alt-shift-o space.next
 is "$keys" layout:emergence ctrl-shift-b tabs-plus.rail                                                # Herdr's default may be shadowed
 is "$keys" global cmd-shift-g -;                  is "$keys" layout:emergence alt-shift-a tabs-plus.graph
@@ -116,6 +116,14 @@ done
 is "$t/g-tabs-plus.changes/keys.json" layout:emergence cmd-shift-g -
 is "$t/g-tabs-plus.changes/keys.json" layout:emergence alt-shift-g tabs-plus.git-changes
 is "$t/g-tab.new/keys.json" layout:emergence cmd-shift-g tab.new
+
+# 4d. alt-shift-y opened the retired Library panel: it goes while it's still ours; one of their own stays.
+for action in tabs-plus.skills tab.new; do
+  mkdir "$t/y-$action"; echo "{ \"layout:emergence\": { \"alt-shift-y\": \"$action\" } }" > "$t/y-$action/keys.json"
+  HERDR_APP_HOME="$t/y-$action" bash "$clone/install.sh" >/dev/null 2>&1
+done
+is "$t/y-tabs-plus.skills/keys.json" layout:emergence alt-shift-y -
+is "$t/y-tab.new/keys.json" layout:emergence alt-shift-y tab.new
 
 # 5. A keys.json that isn't JSON stops the install with its name, untouched.
 echo '{ oops' > "$t/dotfiles/keys.json"

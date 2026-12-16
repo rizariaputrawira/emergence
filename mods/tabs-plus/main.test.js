@@ -158,7 +158,7 @@ describe("the Git panel (block prs)", () => {
     const blocks = JSON.stringify(layout), stack = (n) => n.id === "panel-body" ? n : (n.children ?? []).map(stack).find(Boolean);
     expect([keys["alt-shift-g"], keys["alt-shift-r"]]).toEqual(["tabs-plus.git-changes", "tabs-plus.prs"]);
     expect([blocks.includes('"changes"'), blocks.includes('"id":"prs","type":"block","content":{"mod":"pr-review","props":{"panel":true}}')]).toEqual([false, true]);
-    expect(stack(layout).children.map((c) => c.id)).toEqual(["kanban", "files", "graph", "excalidraw", "prs", "skills", "usage", "side"]);
+    expect(stack(layout).children.map((c) => c.id)).toEqual(["kanban", "files", "graph", "excalidraw", "prs", "usage", "side"]);
   });
 });
 

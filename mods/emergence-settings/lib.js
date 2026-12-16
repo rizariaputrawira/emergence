@@ -93,7 +93,6 @@ const TOP_PANELS = [
   ["graph", "Agents", "Agent graph, sub-agents and shells. Off: moved to the ⋯ menu (Alt+Shift+A still works)."],
   ["side", "Side chats", "Forked agent side chats. Off: moved to the ⋯ menu (Alt+Shift+S still works)."],
   ["excalidraw", "Excalidraw", "Shared whiteboard for you and agents. Off: moved to the ⋯ menu (Alt+Shift+E still works)."],
-  ["skills", "Library", "Installed skills and plugins. Off: moved to the ⋯ menu (Alt+Shift+Y still works)."],
   ["usage", "Usage", "Agent cost, output and rhythm. Off: moved to the ⋯ menu (Alt+Shift+U still works)."],
 ];
 function panelRows(get) {
@@ -103,7 +102,7 @@ function panelRows(get) {
 
 export function sections(get, known) {
   const names = get("tabs.names") === true, system = get("status.system") !== false, context = get("status.context") !== false;
-  const split = get("pr-review.split") === true, big = get("skills.big") === true;
+  const split = get("pr-review.split") === true;
   return [
     { title: "Agents & Canvas", rows: [...(get("agent-graph.historyOffered") ? [historyRow(get)] : []), patternRow(get), dotsRow(get), grainRow(get)] },
     { title: "Sidebar", rows: [...showRows(get), sizedRow(get)] },
@@ -116,9 +115,6 @@ export function sections(get, known) {
     { title: "Git", rows: [flip("prs.split", "Side by side diffs",
       "Old on the left, new on the right; in a panel, it needs about 800 px of diff.",
       split, [["pr-review.split", !split]])] },
-    { title: "Library", rows: [flip("skills.big", "Large skill window",
-      "Skills open almost screen-sized; dragging an edge keeps your size.",
-      big, [["skills.big", !big], ["skills.wsize", null]])] }, // the window's own size toggle clears it too
     { title: "Side chats", about: "The harnesses Alt+/ opens a side chat for.", rows: sideRows(get, known),
       empty: "Shows once Side chats has loaded in the emergence layout." },
     { title: "Quota", about: "Harnesses shown in the sidebar quota bars.", rows: quotaRows(get, known),

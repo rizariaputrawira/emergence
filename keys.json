@@ -10,7 +10,6 @@
     "alt-shift-g": "tabs-plus.git-changes",
     "alt-shift-s": "tabs-plus.side",
     "alt-shift-r": "tabs-plus.prs",
-    "alt-shift-y": "tabs-plus.skills",
     "alt-shift-i": "tabs-plus.attention",
     "alt-shift-m": "tabs-plus.minimize",
     "alt-shift-o": "tabs-plus.worktrees",
@@ -33,9 +32,6 @@
     "ctrl-h": "tabs-plus.back"
   },
   "mod:pr-review": {
-    "ctrl-h": "tabs-plus.back"
-  },
-  "mod:skills": {
     "ctrl-h": "tabs-plus.back"
   },
   "mod:usage": {

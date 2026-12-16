@@ -86,7 +86,7 @@ Screenshots below use made-up data from the base layout and the optional [Emerge
 
 ### Top bar & panel sizing (Alt+Shift+M)
 
-The top-right toolbar groups panels into three zones separated by hairline dividers: **Code** (`Files · Git`), **Agents** (`Kanban · Agents · Side`), and **Tools** (`Excalidraw · Library · Usage`), followed by **Keys** (`Alt+Shift+/`), **Settings** (`Alt+Shift+,`), and OS window controls.
+The top-right toolbar groups panels into three zones separated by hairline dividers: **Code** (`Files · Git`), **Agents** (`Kanban · Agents · Side`), and **Tools** (`Excalidraw · Usage`), followed by **Keys** (`Alt+Shift+/`), **Settings** (`Alt+Shift+,`), and OS window controls.
 
 - **Top bar panels & `⋯` overflow menu:** In **Settings › Top bar panels**, any panel can be unpinned into a compact `⋯` menu while keeping its `Alt+Shift+*` shortcut and per-space panel memory. Opening a hidden panel still highlights its pill in the bar while active.
 - **Unified panel sizing (`Alt+Shift+M`):** One control beside the panel buttons adapts to the active panel:
@@ -316,13 +316,6 @@ shows what they let your agents do, with a prompt to copy.
 A skill of your own with the same name is kept, and so is a skills folder inside a git repo (your dotfiles): nothing is
 added there. To leave one out for good, put its name on a line in `~/.config/herdr-app/emergence-skip`.
 
-### Library (Alt+Shift+Y)
-
-![Library panel](docs/images/library.png)
-
-Every skill in `~/.agents`, `~/.claude`, `~/.codex`, `~/.config/opencode` and the repo, plus Claude Code plugins, in
-one searchable list that shows where each lives.
-
 ### Sidebar
 
 <img src="docs/images/sidebar.png" alt="The sidebar open, and the window with it hidden: the tab bar has a button to show it, and says 1 needs you" width="650">
@@ -367,8 +360,7 @@ A focused section's heading names the keys for the selected row, such as **← d
 
 Every Emergence setting in one dialog, saved as you change it: the [welcome page](#welcome), sub-agent history, the Agents graph's background (four
 kinds of dots, graph paper, topographic lines or none), its strength and grain, which sidebar sections show and whether they keep
-dragged heights, **Top bar panels** (pinning panels or moving them to the `⋯` menu), panel button names, the status bar's stats and context, side-by-side diffs, the Library's window
-size, the harnesses a side chat opens for, and the harnesses shown in **Quota**.
+dragged heights, **Top bar panels** (pinning panels or moving them to the `⋯` menu), panel button names, the status bar's stats and context, side-by-side diffs, the harnesses a side chat opens for, and the harnesses shown in **Quota**.
 
 ### Status bar
 
@@ -407,7 +399,7 @@ lists them all.
 | Alt+E | everywhere | Jump |
 | Alt+Shift+/ | layout | every Emergence key |
 | Alt+Shift+, | layout | Emergence settings |
-| Alt+Shift+F · Alt+Shift+R · Alt+Shift+G · Alt+Shift+B · Alt+Shift+A · Alt+Shift+S · Alt+Shift+E · Alt+Shift+Y · Alt+Shift+U | layout | the side panel's tabs, open or close: Files · Git (Pull requests) · Git (Changes) · Kanban · Agents · Side · Excalidraw · Library · Usage |
+| Alt+Shift+F · Alt+Shift+R · Alt+Shift+G · Alt+Shift+B · Alt+Shift+A · Alt+Shift+S · Alt+Shift+E · Alt+Shift+U | layout | the side panel's tabs, open or close: Files · Git (Pull requests) · Git (Changes) · Kanban · Agents · Side · Excalidraw · Usage |
 | Alt+Shift+M | layout | hide or show the terminal area (full-width panel) |
 | Alt+/ | layout | start a new side chat for the focused agent |
 | Alt+Shift+I | layout | keyboard into the Inbox, shown and unfolded first if need be |
@@ -450,7 +442,6 @@ What it reads, and what it writes:
 - **Side chats** copy the conversation to Herdr's `data/side/chats/` (the last 20) for Claude Code, pi, omp, and Antigravity, and
   fork it with `opencode api` for OpenCode and `codex fork` (Codex's own copy of the session) for Codex.
 - **Excalidraw** reads and writes drawings in `~/.config/herdr-app/data/excalidraw`.
-- **Library** reads the skill folders above and `~/.claude/plugins/installed_plugins.json`.
 - **Jump**'s `c:` in a repo with more than 1,000 commits writes its whole history (IDs, authors, dates, subjects) to
   one file per repo in your temp folder's `emergence-commits-<your user id>/` (only you can open it), rewritten when
   its branches or tags move.
@@ -500,7 +491,7 @@ curl -fsSL https://raw.githubusercontent.com/shoaibkhanz/herdr-nav-plus/main/edi
 
 | Path | What |
 |---|---|
-| `mods/files-plus`, `agent-kanban`, `agent-graph`, `pr-review` (Git), `skills`, `usage`, `excalidraw` | the side panels |
+| `mods/files-plus`, `agent-kanban`, `agent-graph`, `pr-review` (Git), `usage`, `excalidraw` | the side panels |
 | `mods/side`, `side-chats` | side chats beside an agent, and their rows in the sidebar |
 | `mods/inbox`, `spaces-plus`, `ports`, `quota`, `emergence-brand` | the sidebar, its live plan-quota bars, and its top row |
 | `mods/port-card` | a port's card |

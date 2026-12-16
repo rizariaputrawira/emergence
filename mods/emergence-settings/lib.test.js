@@ -6,14 +6,13 @@ const OFFER = { names: { claude: "Claude Code", opencode: "OpenCode", codex: "Co
 const of = (store) => (k) => store[k];
 const row = (secs, id) => secs.flatMap((s) => s.rows).find((r) => r.id === id);
 
-test("Git and Library: each switch reads its shared key and writes the flip", () => {
+test("Git: each switch reads its shared key and writes the flip", () => {
   const off = sections(of({}), null);
   expect(off.find((s) => s.rows.some((r) => r.id === "prs.split")).title).toBe("Git");
   expect(row(off, "prs.split")).toMatchObject({ on: false, writes: [["pr-review.split", true]] });
-  expect(row(off, "skills.big")).toMatchObject({ on: false, writes: [["skills.big", true], ["skills.wsize", null]] });
-  const on = sections(of({ "pr-review.split": true, "skills.big": true }), null);
+  expect(row(off, "skills.big")).toBeUndefined();
+  const on = sections(of({ "pr-review.split": true }), null);
   expect(row(on, "prs.split").writes).toEqual([["pr-review.split", false]]);
-  expect(row(on, "skills.big").writes[0]).toEqual(["skills.big", false]);
 });
 
 test("the sidebar has no narrow size to choose: no sidebar.dots row, and an old saved sidebar.folded is neither read nor written", () => {
@@ -55,7 +54,7 @@ test("side chats: a flip writes only supported harnesses, and side's decide foll
 
 test("toggles: the rows the keyboard walks, in drawn order", () => {
   const secs = sections(of({ "side.supported": OFFER }), { claude: true, opencode: true });
-  expect(toggles(secs).map((r) => r.id)).toEqual(["agents.pattern", "agents.dots", "agents.grain", "show.inbox", "show.ports", "show.side-chats", "show.quota", "tabs.names", "status.system", "status.context", "panel.files", "panel.prs", "panel.kanban", "panel.graph", "panel.side", "panel.excalidraw", "panel.skills", "panel.usage", "prs.split", "skills.big", "side.claude", "side.opencode", "welcome"]);
+  expect(toggles(secs).map((r) => r.id)).toEqual(["agents.pattern", "agents.dots", "agents.grain", "show.inbox", "show.ports", "show.side-chats", "show.quota", "tabs.names", "status.system", "status.context", "panel.files", "panel.prs", "panel.kanban", "panel.graph", "panel.side", "panel.excalidraw", "panel.usage", "prs.split", "side.claude", "side.opencode", "welcome"]);
 });
 
 test("quota: a row per harness quota supports; installed or available ones switch, and empty before it loads", () => {
@@ -164,8 +163,8 @@ test("Welcome: an action row that opens the welcome page and writes nothing", ()
   expect(choose(r, 0)).toEqual([]);
 });
 
-test("top bar panels: all 8 panels default on, flipping writes tabs.off preserving other entries", () => {
-  const ids = ["files", "prs", "kanban", "graph", "side", "excalidraw", "skills", "usage"];
+test("top bar panels: all 7 panels default on, flipping writes tabs.off preserving other entries", () => {
+  const ids = ["files", "prs", "kanban", "graph", "side", "excalidraw", "usage"];
   const at = (v) => sections(of(v), null);
   expect(ids.map((id) => row(at({}), `panel.${id}`).on)).toEqual(ids.map(() => true));
   expect(row(at({}), "panel.usage").writes).toEqual([["tabs.off", { usage: true }]]);

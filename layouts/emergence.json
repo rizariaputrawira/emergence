@@ -237,16 +237,6 @@
                       }
                     },
                     {
-                      "id": "skills",
-                      "type": "block",
-                      "content": {
-                        "mod": "skills",
-                        "props": {
-                          "panel": true
-                        }
-                      }
-                    },
-                    {
                       "id": "usage",
                       "type": "block",
                       "content": {

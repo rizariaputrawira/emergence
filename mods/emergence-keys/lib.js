@@ -11,7 +11,6 @@ export const GROUPS = [
     [{ action: "tabs-plus.graph" }, "Agents: every agent, its worktree and PR"],
     [{ action: "tabs-plus.side" }, "Side: open the side chats panel (Alt+/ starts a new chat)"],
     [{ action: "tabs-plus.excalidraw" }, "Excalidraw: the whiteboard, open or closed"],
-    [{ action: "tabs-plus.skills" }, "Library: every skill and plugin"],
     [{ action: "tabs-plus.usage" }, "Usage: what your agents cost and deliver"],
     [{ action: "tabs-plus.minimize" }, "Hide or show the terminal area (full-width panel)"],
     [{ action: "side.chat" }, "New side chat: ask the focused agent something, in a copy beside it"],
