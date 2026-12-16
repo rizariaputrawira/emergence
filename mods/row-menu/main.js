@@ -46,10 +46,13 @@ export default class RowMenu extends View {
     const rowH = compact ? 26 : 31;
     const splitMy = compact ? 3 : 4;
     const textSize = compact ? 12.2 : 12.8;
+    const hasH = Number(p.height) > 0;
     if (this.at >= list.length || (this.at >= 0 && list[this.at]?.[7]?.disabled)) {
       this.at = firstEnabled(list);
     }
-    return v_flex().id("row-menu").track_focus(this.handle).size_full().min_h(0).p(5).bg(t.popover).text_size(textSize)
+    return v_flex().id("row-menu").track_focus(this.handle).w_full().min_h(0)
+      .when(hasH, (el) => el.h(p.height))
+      .p(5).bg(t.popover).text_size(textSize)
       .on_key_down((e, cx) => {
         if (e.key === "down") {
           this.at = stepEnabled(list, this.at, 1);
@@ -64,7 +67,9 @@ export default class RowMenu extends View {
         cx.notify();
       })
       .child(
-        v_flex().id("row-menu-list").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll)
+        v_flex().id("row-menu-list")
+          .when(hasH, (el) => el.flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll))
+          .when(!hasH, (el) => el.w_full().min_h(0))
           .children(list.map(([label, , , icon, hint, split, , opts], i) => {
             const disabled = Boolean(opts?.disabled);
             const danger = Boolean(opts?.danger) && !disabled;

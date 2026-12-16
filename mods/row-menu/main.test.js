@@ -87,18 +87,22 @@ describe("RowMenu", () => {
     expect(ran).toEqual([["files-plus.menu-delete", {}]]);
   });
 
-  test("renders scrollable list with id row-menu-list, flex_none rows, and supports compact mode", () => {
+  test("renders scrollable list with id row-menu-list, flex_none rows, and supports compact mode with explicit height", () => {
     items = [["Open", "files-plus.menu-open", {}, "file.svg", "↵", false, false]];
     const v = makeMenu();
     let tree = v.render();
-    const list = byId(tree, "row-menu-list");
+    let list = byId(tree, "row-menu-list");
     expect(list).toBeDefined();
-    expect(list.calls.some(([k]) => k === "overflow_y_scrollbar")).toBe(true);
+    expect(tree.calls.some(([k]) => k === "h")).toBe(false);
+    expect(list.calls.some(([k]) => k === "overflow_y_scrollbar")).toBe(false);
     expect(byId(tree, "rm-0").calls.some(([k]) => k === "flex_none")).toBe(true);
     expect(byId(tree, "rm-0").calls.some(([k, val]) => k === "h" && val === 31)).toBe(true);
 
-    stand.herdr.props = () => ({ overlay: "ov-1", items, compact: true });
+    stand.herdr.props = () => ({ overlay: "ov-1", items, compact: true, height: 300 });
     tree = v.render();
+    list = byId(tree, "row-menu-list");
+    expect(tree.calls.some(([k, val]) => k === "h" && val === 300)).toBe(true);
+    expect(list.calls.some(([k]) => k === "overflow_y_scrollbar")).toBe(true);
     expect(byId(tree, "rm-0").calls.some(([k, val]) => k === "h" && val === 26)).toBe(true);
   });
 });

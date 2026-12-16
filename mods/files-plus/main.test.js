@@ -756,8 +756,9 @@ describe("FilesPlus Zed behavior", () => {
     byId(tree, "file-a.js").calls.find(([k]) => k === "on_mouse_down")[2]({ position: { x: 100, y: 850 } }, cx);
     const ov = overlays.at(-1);
     expect(ov.props.compact).toBe(true);
+    expect(ov.props.height).toBe(ov.height);
     const splits = ov.props.items.filter((it) => it[5]).length;
-    const expectedH = 16 + ov.props.items.length * 26 + splits * 7;
+    const expectedH = 20 + ov.props.items.length * 26 + splits * 7;
     expect(ov.height).toBe(expectedH);
     expect(ov.at).toBeDefined();
     expect(ov.at.y + ov.height).toBeLessThanOrEqual(900 - 8);

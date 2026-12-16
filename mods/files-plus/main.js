@@ -855,7 +855,7 @@ export default class FilesPlus extends View {
       ];
     }
     const splits = items.filter((it) => it[5]).length;
-    const contentHeight = 16 + items.length * 26 + splits * 7;
+    const contentHeight = 20 + items.length * 26 + splits * 7;
     const winH = windowSize().height;
     const maxH = Number.isFinite(winH) ? Math.max(200, Math.floor(winH - 24)) : contentHeight;
     const height = Math.min(contentHeight, maxH);
@@ -869,7 +869,7 @@ export default class FilesPlus extends View {
       const y = Math.max(pad, Math.min(event.position.y, vp.height - height * z - pad));
       at = { x: Math.round(x), y: Math.round(y) };
     }
-    openOverlay({ mod: "row-menu", kind: "popup", width, height, ...(at ? { at } : {}), props: { items, compact: true } });
+    openOverlay({ mod: "row-menu", kind: "popup", width, height, ...(at ? { at } : {}), props: { items, compact: true, height } });
   }
 
   startInlineEdit(mode, target, cx) {
