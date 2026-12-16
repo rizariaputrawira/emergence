@@ -118,3 +118,58 @@ test("the bar's items show no hover text", () => {
   drawn(ANSWER);
   expect(stand.tips).toEqual([]);
 });
+
+test("Bar.fast and Bar.slow use sysstats.py with python3 on WSL and python on native Windows", async () => {
+  for (const [mode, wsl, app, homeDir, wantCmd, wantScript, wantSlowArg] of [
+    ["WSL", "Ubuntu", "C:\\Users\\Me\\.config\\herdr-app", "/home/me", "python3", "/mnt/c/Users/Me/.config/herdr-app/mods/status-plus/sysstats.py", "/home/me"],
+    ["Windows", undefined, "C:\\Users\\Me\\.config\\herdr-app", "C:\\Users\\Me", "python", "C:\\Users\\Me\\.config\\herdr-app\\mods\\status-plus\\sysstats.py", "C:\\Users\\Me"],
+  ]) {
+    const calls = [];
+    let procCpu = 1.0;
+    stand.herdr = {
+      theme: () => colors,
+      shared: () => undefined,
+      focused: () => null,
+      spaces: () => [],
+      agents: () => [],
+      keys: () => [],
+      window: () => ({ platform: "windows" }),
+      settings: () => (wsl ? { wsl } : {}),
+      appHome: () => app,
+      home: () => homeDir,
+      nextCommand: () => new Promise(() => {}),
+      exec: async (cmd, args) => {
+        calls.push([cmd, args]);
+        if (args[2] === "fast") {
+          procCpu += 1.0;
+          return {
+            code: 0,
+            stdout: JSON.stringify({
+              cores: 8,
+              mem: { used: 4000, total: 16000, pressure: "normal", swap: 0 },
+              procs: [[100, 1, 2048, procCpu, "claude"]],
+            }),
+          };
+        }
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            disk: { size: 500000, free: 250000 },
+            battery: { onBattery: true, percent: 80 },
+          }),
+        };
+      },
+    };
+    const cx = { timer: { every() {}, after() {} }, notify() {}, spawn() {} };
+    const bar = new Bar(cx);
+    await new Promise((r) => setTimeout(r, 10));
+    bar.sample = { at: Date.now() - 1000, procs: new Map([[100, { pid: 100, ppid: 1, rss: 2048, cpu: 1.0, comm: "claude" }]]) };
+    await bar.fast(cx);
+    expect([mode, calls[0][0], calls[0][1][1]]).toEqual([mode, wantCmd, wantScript]);
+    expect(calls.some(([, a]) => a[2] === "slow" && a[3] === wantSlowArg)).toBe(true);
+    expect(bar.mem).toEqual({ used: 4000, total: 16000, pressure: "normal" });
+    expect(bar.cpus.length).toBeGreaterThan(0);
+    expect(bar.disk).toEqual({ size: 500000, free: 250000 });
+    expect(bar.battery).toEqual({ onBattery: true, percent: 80 });
+  }
+});

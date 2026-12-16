@@ -7,8 +7,8 @@
 import { div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { spaces, agents, theme, run, window as herdrWindow, keys, exec, home, openOverlay, shared, focused, terminals, nextCommand } from "herdr";
-import { execPath, pythonCmd } from "./exec-path.js";
-import { parseVmStat, memUsed, parseSysctl, parseDf, parseBattery, parseProcs, cpuSample, barSegments, ctxHarness, CTX_DOTS } from "./lib.js";
+import { execPath, pythonCmd, toExecPath } from "./exec-path.js";
+import { parseVmStat, memUsed, parseSysctl, parseDf, parseBattery, parseProcs, procsFromRows, cpuSample, barSegments, ctxHarness, CTX_DOTS } from "./lib.js";
 import { ctxDots } from "./ctx-dots.js";
 import { windowSize, zoom } from "./window-fit.js";
 
@@ -27,6 +27,14 @@ export const levelInk = (t) => ({ ok: t.muted, warn: t.working, near: t.accent, 
 async function run_(cmd, args) {
   const r = await exec(cmd, args, EXEC).catch(() => null);
   return r?.code === 0 ? r.stdout : null;
+}
+
+const isMac = () => herdrWindow()?.platform === "macos";
+
+async function sysstats(args, opts = EXEC) {
+  const r = await exec(pythonCmd(), ["-B", execPath("mods/status-plus/sysstats.py"), ...args], opts).catch(() => null);
+  if (r?.code !== 0 || !r.stdout) return null;
+  try { return JSON.parse(r.stdout); } catch { return null; }
 }
 
 const isOn = () => shared("status.system") !== false; // Emergence settings: off, nothing is shown or polled
@@ -97,18 +105,29 @@ export class Bar {
     if (this.busy || !isOn()) return;
     this.busy = true;
     try {
-      const [ps, vm, sys] = await Promise.all([
-        run_("ps", ["-axo", "pid=,ppid=,rss=,time=,comm="]),
-        run_("vm_stat", []),
-        run_("sysctl", ["-n", "hw.memsize", "hw.ncpu", "kern.memorystatus_vm_pressure_level"]),
-      ]);
-      const s = sys && parseSysctl(sys), v = vm && parseVmStat(vm);
-      this.mem = s && v ? { used: memUsed(v), total: s.total, pressure: s.pressure } : null;
-      if (ps && s) {
-        const next = { at: Date.now(), procs: parseProcs(ps) };
-        const c = cpuSample(this.sample, next, s.cores);
-        this.sample = next;
-        if (c) this.cpus = [...this.cpus, c.total].slice(-CPU_SAMPLES);
+      if (isMac()) {
+        const [ps, vm, sys] = await Promise.all([
+          run_("ps", ["-axo", "pid=,ppid=,rss=,time=,comm="]),
+          run_("vm_stat", []),
+          run_("sysctl", ["-n", "hw.memsize", "hw.ncpu", "kern.memorystatus_vm_pressure_level"]),
+        ]);
+        const s = sys && parseSysctl(sys), v = vm && parseVmStat(vm);
+        this.mem = s && v ? { used: memUsed(v), total: s.total, pressure: s.pressure } : null;
+        if (ps && s) {
+          const next = { at: Date.now(), procs: parseProcs(ps) };
+          const c = cpuSample(this.sample, next, s.cores);
+          this.sample = next;
+          if (c) this.cpus = [...this.cpus, c.total].slice(-CPU_SAMPLES);
+        }
+      } else {
+        const d = await sysstats(["fast"]);
+        this.mem = d?.mem ? { used: d.mem.used, total: d.mem.total, pressure: d.mem.pressure } : null;
+        if (d?.procs && d?.cores) {
+          const next = { at: Date.now(), procs: procsFromRows(d.procs) };
+          const c = cpuSample(this.sample, next, d.cores);
+          this.sample = next;
+          if (c) this.cpus = [...this.cpus, c.total].slice(-CPU_SAMPLES);
+        }
       }
       this.changed(cx);
     } finally {
@@ -118,9 +137,16 @@ export class Bar {
 
   async slow(cx) {
     if (!isOn()) return;
-    const [df, batt] = await Promise.all([run_("df", ["-k", home()]), run_("pmset", ["-g", "batt"])]);
-    this.disk = df && parseDf(df);
-    this.battery = batt && parseBattery(batt);
+    if (isMac()) {
+      const [df, batt] = await Promise.all([run_("df", ["-k", home()]), run_("pmset", ["-g", "batt"])]);
+      this.disk = df && parseDf(df);
+      this.battery = batt && parseBattery(batt);
+    } else {
+      const target = toExecPath(home());
+      const d = await sysstats(target ? ["slow", target] : ["slow"]);
+      this.disk = d?.disk ?? null;
+      this.battery = d?.battery ?? null;
+    }
     this.changed(cx);
   }
 
@@ -180,7 +206,7 @@ export class Bar {
       .child(h_flex().gap(6).items_center().child(div().size(6).rounded(3).bg(t.dim)).child(`${list.length} agents`)
         .when(needs > 0, (el) => el.child(div().text_color(t.blocked).child(`· ${needs} needs you`))))
       .child(div().flex_1())
-      .when(Boolean(space?.machine), (el) => el.child(div().text_color(t.dim).child("This Mac")))
+      .when(Boolean(space?.machine), (el) => el.child(div().text_color(t.dim).child(isMac() ? "This Mac" : "This PC")))
       .child(h_flex().gap(4).items_center().children(segs.map(seg)))
       .child(div().id("palette").text_color(t.dim).on_click(() => run("app.palette")).child(this.hint()));
   }

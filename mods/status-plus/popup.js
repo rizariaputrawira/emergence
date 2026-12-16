@@ -6,10 +6,11 @@
 
 import { div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { exec, home, props, theme, terminals, panes, agents, run, shared, setShared } from "herdr";
+import { exec, home, props, theme, terminals, panes, agents, run, shared, setShared, window as herdrWindow } from "herdr";
+import { execPath, pythonCmd, toExecPath } from "./exec-path.js";
 import { holdKeyboard } from "./dialog.js";
-import { parseVmStat, memUsed, parseSysctl, parseSwap, parseDf, parseProcs, cpuSample, localTerminals, chainOwner, byAgent,
-  topProcs, level, fmtBytes, worktreePaths, parseDu, portsByPid, splitAgents, chipPort } from "./lib.js";
+import { parseVmStat, memUsed, parseSysctl, parseSwap, parseDf, parseProcs, procsFromRows, cpuSample, localTerminals, chainOwner, byAgent,
+  topProcs, level, fmtBytes, worktreePaths, parseDu, portsByPid, portsFromPairs, splitAgents, chipPort } from "./lib.js";
 
 const FIRST_MS = 1000; // the second sample comes quickly, so CPU shows within a second
 const FAST_MS = 5000;
@@ -29,8 +30,22 @@ async function out(cmd, args, opts = EXEC) {
   return r?.code === 0 ? r.stdout : null;
 }
 
-const basename = (p) => (p ?? "").split("/").filter(Boolean).pop() ?? "";
-const tilde = (p) => (p && home() && p.startsWith(home()) ? `~${p.slice(home().length)}` : p ?? "");
+const isMac = () => herdrWindow()?.platform === "macos";
+
+async function sysstats(args, opts = EXEC) {
+  const r = await exec(pythonCmd(), ["-B", execPath("mods/status-plus/sysstats.py"), ...args], opts).catch(() => null);
+  if (r?.code !== 0 || !r.stdout) return null;
+  try { return JSON.parse(r.stdout); } catch { return null; }
+}
+
+const basename = (p) => (p ?? "").split(/[\\/]/).filter(Boolean).pop() ?? "";
+const tilde = (p) => {
+  if (!p) return "";
+  for (const h of [home(), toExecPath(home())].filter(Boolean)) {
+    if (p.startsWith(h)) return `~${p.slice(h.length)}`;
+  }
+  return p;
+};
 const pct = (v) => (v >= 10 ? `${Math.round(v)}%` : `${v.toFixed(1)}%`);
 
 export class Popup {
@@ -44,8 +59,14 @@ export class Popup {
     this.poll(cx);
     cx.timer.after(FIRST_MS, (cx) => this.poll(cx));
     cx.timer.every(FAST_MS, (cx) => this.poll(cx));
-    out("lsof", ["-nP", "-iTCP", "-sTCP:LISTEN", "-Fpn"]).then((t) => { this.ports = portsByPid(t); cx.notify(); });
-    out("df", ["-k", home()]).then((t) => { this.disk = t && parseDf(t); cx.notify(); });
+    if (isMac()) {
+      out("lsof", ["-nP", "-iTCP", "-sTCP:LISTEN", "-Fpn"]).then((t) => { this.ports = portsByPid(t); cx.notify(); });
+      out("df", ["-k", home()]).then((t) => { this.disk = t && parseDf(t); cx.notify(); });
+    } else {
+      sysstats(["ports"]).then((p) => { this.ports = portsFromPairs(p); cx.notify(); });
+      const target = toExecPath(home());
+      sysstats(target ? ["slow", target] : ["slow"]).then((d) => { this.disk = d?.disk ?? null; cx.notify(); });
+    }
     if (this.tab === "disk") this.measure(cx);
   }
 
@@ -53,17 +74,28 @@ export class Popup {
     if (this.busy) return;
     this.busy = true;
     try {
-      const [ps, vm, sys, swap] = await Promise.all([
-        out("ps", ["-axo", "pid=,ppid=,rss=,time=,comm="]), out("vm_stat", []),
-        out("sysctl", ["-n", "hw.memsize", "hw.ncpu", "kern.memorystatus_vm_pressure_level"]), out("sysctl", ["-n", "vm.swapusage"]),
-      ]);
-      this.sys = sys && parseSysctl(sys);
-      const v = vm && parseVmStat(vm);
-      this.mem = this.sys && v ? { used: memUsed(v), total: this.sys.total, pressure: this.sys.pressure, swap: swap && parseSwap(swap) } : null;
-      if (ps && this.sys) {
-        const next = { at: Date.now(), procs: parseProcs(ps) };
-        this.cpu = cpuSample(this.sample, next, this.sys.cores) ?? this.cpu;
-        this.sample = next;
+      if (isMac()) {
+        const [ps, vm, sys, swap] = await Promise.all([
+          out("ps", ["-axo", "pid=,ppid=,rss=,time=,comm="]), out("vm_stat", []),
+          out("sysctl", ["-n", "hw.memsize", "hw.ncpu", "kern.memorystatus_vm_pressure_level"]), out("sysctl", ["-n", "vm.swapusage"]),
+        ]);
+        this.sys = sys && parseSysctl(sys);
+        const v = vm && parseVmStat(vm);
+        this.mem = this.sys && v ? { used: memUsed(v), total: this.sys.total, pressure: this.sys.pressure, swap: swap && parseSwap(swap) } : null;
+        if (ps && this.sys) {
+          const next = { at: Date.now(), procs: parseProcs(ps) };
+          this.cpu = cpuSample(this.sample, next, this.sys.cores) ?? this.cpu;
+          this.sample = next;
+        }
+      } else {
+        const d = await sysstats(["fast"]);
+        this.sys = d?.cores && d?.mem ? { total: d.mem.total, cores: d.cores, pressure: d.mem.pressure } : null;
+        this.mem = d?.mem ? { used: d.mem.used, total: d.mem.total, pressure: d.mem.pressure, swap: d.mem.swap ?? null } : null;
+        if (d?.procs && d?.cores) {
+          const next = { at: Date.now(), procs: procsFromRows(d.procs) };
+          this.cpu = cpuSample(this.sample, next, d.cores) ?? this.cpu;
+          this.sample = next;
+        }
       }
       cx.notify();
     } finally {
@@ -77,13 +109,15 @@ export class Popup {
     this.measuring = true;
     this.sizes = {};
     const dirs = [...new Set(terminals().filter((t) => t.state === "live" && t.machine == null && !String(t.address).includes("/"))
-      .map((t) => t.foreground?.cwd ?? t.cwd).filter(Boolean))];
+      .map((t) => toExecPath(t.foreground?.cwd ?? t.cwd)).filter(Boolean))];
     const lists = await Promise.all(dirs.map((d) => out("git", ["-C", d, "worktree", "list", "--porcelain"])));
     const paths = [...new Set(lists.flatMap((l) => worktreePaths(l)))];
     this.paths = paths;
     cx.notify();
     for (const p of paths) {
-      const kb = parseDu(await out("du", ["-sk", p], { timeout: DU_TIMEOUT_MS }));
+      const kb = isMac()
+        ? parseDu(await out("du", ["-sk", p], { timeout: DU_TIMEOUT_MS }))
+        : (await sysstats(["du", toExecPath(p)], { timeout: DU_TIMEOUT_MS }))?.kb ?? null;
       this.sizes = { ...this.sizes, [p]: kb ?? "big" };
       cx.notify();
     }

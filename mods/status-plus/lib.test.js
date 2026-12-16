@@ -1,7 +1,7 @@
 import { test, expect } from "bun:test";
-import { parseVmStat, memUsed, parseSysctl, parseSwap, parseDf, parseBattery, parseProcs, cpuSample,
+import { parseVmStat, memUsed, parseSysctl, parseSwap, parseDf, parseBattery, parseProcs, procsFromRows, cpuSample,
   localTerminals, chainOwner, byAgent, visibleAgents, topProcs, level, segments, fmtBytes,
-  worktreePaths, parseDu, portsByPid, splitAgents, chipPort, ctxHarness, ctxSegment, barSegments, ctxDetail, ctxLegend, ctxGrid, CTX_GRID } from "./lib.js";
+  worktreePaths, parseDu, portsByPid, portsFromPairs, splitAgents, chipPort, ctxHarness, ctxSegment, barSegments, ctxDetail, ctxLegend, ctxGrid, CTX_GRID } from "./lib.js";
 import { VM_STAT, SYSCTL, SWAP, DF, BATT_ON, BATT_AC, PS } from "./fixtures.js";
 
 test("parseVmStat + memUsed: (active + wired + compressor) pages at the stated page size", () => {
@@ -298,5 +298,12 @@ test("ctxGrid: the popup's 4 rows of dots cut at the point; no point: used of th
   // cols dots, a gap after each (the line adds one) and the line with its margins, inside the popup: an overfull row
   // would shrink the line away
   expect(CTX_GRID.cols * (CTX_GRID.size + CTX_GRID.gap) + 5).toBeLessThanOrEqual(560 - 48 - 10);
+});
+
+test("procsFromRows and portsFromPairs: convert sysstats.py JSON arrays into Map shapes", () => {
+  const m = procsFromRows([[10, 1, 2048, 1.5, "claude"], [0, 0, 0, 0, "bad"]]);
+  expect([...m.entries()]).toEqual([[10, { pid: 10, ppid: 1, rss: 2048, cpu: 1.5, comm: "claude" }]]);
+  const p = portsFromPairs([[10, 8080], [10, 3000], [10, 8080], [20, 5173]]);
+  expect([...p.entries()]).toEqual([[10, [3000, 8080]], [20, [5173]]]);
 });
 

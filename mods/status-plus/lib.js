@@ -264,3 +264,25 @@ export function portsByPid(text) {
   }
   return out;
 }
+
+// sysstats.py rows [[pid, ppid, rss, cpu, comm], ...] -> Map pid -> { pid, ppid, rss, cpu, comm }.
+export function procsFromRows(rows) {
+  const out = new Map();
+  for (const r of rows ?? []) {
+    if (!Array.isArray(r) || r.length < 5) continue;
+    const pid = Number(r[0]);
+    if (pid > 0) out.set(pid, { pid, ppid: Number(r[1]), rss: Number(r[2]), cpu: Number(r[3]), comm: String(r[4]) });
+  }
+  return out;
+}
+
+// sysstats.py pairs [[pid, port], ...] -> Map pid -> sorted unique ports[].
+export function portsFromPairs(pairs) {
+  const out = new Map();
+  for (const pair of pairs ?? []) {
+    if (!Array.isArray(pair) || pair.length < 2) continue;
+    const pid = Number(pair[0]), port = Number(pair[1]);
+    if (pid > 0 && port > 0) out.set(pid, [...new Set([...(out.get(pid) ?? []), port])].sort((a, b) => a - b));
+  }
+  return out;
+}
