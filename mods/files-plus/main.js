@@ -76,6 +76,9 @@ import {
 
 const ICON = (name) => `mods/files-plus/${name}.svg`;
 const SESSIONS_KEY = "files-plus.sessions";
+const FONT_SCALE_KEY = "files-plus.font-scale";
+const MIN_SCALE = 70;
+const MAX_SCALE = 200;
 const PER_FOLDER = 500;
 const TOTAL = 5000;
 const NARROW_PANEL_PX = 560;
@@ -138,6 +141,13 @@ export default class FilesPlus extends View {
     this.mutating = false;
 
     this.sessions = this.loadSessions();
+    this.fontScale = 100;
+    try {
+      const percent = JSON.parse(localStorage.getItem(FONT_SCALE_KEY) ?? "100");
+      if (Number.isInteger(percent) && percent % 10 === 0 && percent >= MIN_SCALE && percent <= MAX_SCALE) {
+        this.fontScale = percent;
+      }
+    } catch {}
     this.tabState = { tabs: [], active: null };
     this.tabData = new Map();
     this.drafts = new Map();
@@ -313,6 +323,16 @@ export default class FilesPlus extends View {
       const obj = Object.fromEntries([...this.sessions.entries()].slice(-24));
       localStorage.setItem(SESSIONS_KEY, JSON.stringify(obj));
     } catch {}
+  }
+
+  setFontScale(percent, cx) {
+    const next = Math.max(MIN_SCALE, Math.min(MAX_SCALE, percent));
+    if (next === this.fontScale) return;
+    this.fontScale = next;
+    try {
+      localStorage.setItem(FONT_SCALE_KEY, JSON.stringify(this.fontScale));
+    } catch {}
+    cx.notify();
   }
 
   locKey() {
@@ -1809,17 +1829,42 @@ export default class FilesPlus extends View {
         .child(svg(ICON(iconName)).size(12))
         .child(label);
 
+    const sizeBtn = (id, label, tip, percent) => {
+      const enabled = percent >= MIN_SCALE && percent <= MAX_SCALE;
+      return h_flex()
+        .id(id)
+        .h(22)
+        .px(7)
+        .items_center()
+        .rounded(4)
+        .text_size(11)
+        .text_color(t.muted)
+        .tooltip(tip)
+        .when(!enabled, (el) => el.opacity(0.5))
+        .when(enabled, (el) =>
+          el.cursor_pointer()
+            .hover((s) => s.bg(t.hover).text_color(t.foreground))
+            .on_click((e, cx) => {
+              stop(e, cx);
+              this.setFontScale(percent, cx);
+            })
+        )
+        .child(label);
+    };
+
     const viewerWidth = this.panelWidth - (this.treeOpen && this.panelWidth >= NARROW_PANEL_PX ? TREE_W : 0);
     const canSplit = viewerWidth >= NARROW_SPLIT_PX;
-    const tightBar = viewerWidth < 420;
+    const showFontControls = !data?.loading && data?.editor != null &&
+      (data.kind === "text" || data.kind === "md" || (data.kind === "svg" && tab.svgMode === "source"));
+    const wrapBar = showFontControls || viewerWidth < 420;
     return h_flex()
       .id("files-subbar")
       .min_h(30)
       .flex_none()
       .px(12)
-      .py(tightBar ? 4 : 0)
+      .py(wrapBar ? 4 : 0)
       .gap(6)
-      .when(tightBar, (el) => el.flex_wrap())
+      .when(wrapBar, (el) => el.flex_wrap())
       .items_center()
       .border_b(1)
       .border_color(t.border)
@@ -1832,6 +1877,7 @@ export default class FilesPlus extends View {
         el.child(
           h_flex()
             .id("file-save")
+            .flex_none()
             .h(22)
             .px(8)
             .gap(4)
@@ -1846,9 +1892,24 @@ export default class FilesPlus extends View {
             .child("Save")
         )
       )
+      .when(showFontControls, (el) =>
+        el.child(
+          h_flex()
+            .flex_none()
+            .h(24)
+            .p(1)
+            .gap(2)
+            .rounded(6)
+            .bg(t.raised)
+            .child(sizeBtn("file-font-down", "A−", "Decrease font size", this.fontScale - 10))
+            .child(sizeBtn("file-font-reset", `${this.fontScale}%`, "Reset font size", 100))
+            .child(sizeBtn("file-font-up", "A+", "Increase font size", this.fontScale + 10))
+        )
+      )
       .when(data?.kind === "md", (el) =>
         el.child(
           h_flex()
+            .flex_none()
             .h(24)
             .p(1)
             .gap(2)
@@ -1862,6 +1923,7 @@ export default class FilesPlus extends View {
       .when(data?.kind === "svg" && data?.editor != null, (el) =>
         el.child(
           h_flex()
+            .flex_none()
             .h(24)
             .p(1)
             .gap(2)
@@ -1875,6 +1937,7 @@ export default class FilesPlus extends View {
         el.child(
           h_flex()
             .id("file-open-default")
+            .flex_none()
             .h(22)
             .px(7)
             .gap(4)
@@ -1998,10 +2061,11 @@ export default class FilesPlus extends View {
     }
 
     const s = settings();
+    const scale = this.fontScale / 100;
     const editorEl = () =>
       Editor.new(data.editor)
         .font_family(s?.font_family ?? "Geist Mono")
-        .text_size(s?.font_size ?? 12)
+        .text_size((s?.font_size ?? 12) * scale)
         .flex_1()
         .min_w(0)
         .min_h(0);
@@ -2016,7 +2080,7 @@ export default class FilesPlus extends View {
         .overflow_y_scrollbar()
         .px(20)
         .py(16)
-        .text_size(13)
+        .text_size(13 * scale)
         .text_color(t.foreground)
         .child(
           TextView.markdown(`md-${tab.path}-${data.rev ?? 0}`, mdText)

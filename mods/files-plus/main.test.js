@@ -1,6 +1,6 @@
 import { describe, test, expect, beforeEach, afterEach } from "bun:test";
 import { stand, initCx, colors } from "../stand-ins.js";
-import { byId, inside, words, tick } from "../sidebar-setup.js";
+import { all, byId, inside, val, words, tick } from "../sidebar-setup.js";
 
 const { default: FilesPlus } = await import("./main.js");
 
@@ -16,6 +16,10 @@ function makeView() {
   v.init({}, cx);
   return v;
 }
+
+const editorSize = (tree) => val(all(tree).find((node) => node?.calls?.[0]?.[0] === "Editor"), "text_size");
+const previewSize = (tree) => val(byId(tree, "md-preview-README.md"), "text_size");
+const fontLabel = (tree) => words(byId(tree, "file-font-reset"))[0];
 
 function allIds(node) {
   const out = [];
@@ -274,30 +278,130 @@ describe("FilesPlus Zed behavior", () => {
     expect(overlays[0].mod).toBe("confirm-safe");
   });
 
-  test("Markdown file opens in Source, cycles Source/Split/Preview, and updates preview live", async () => {
+  test("Markdown font size follows Source, Split and Preview without losing the draft", async () => {
     view = makeView();
     await flush();
-    view.render(cx);
+    expect(byId(view.render(cx), "file-font-up")).toBeUndefined();
     stand.clicks["file-README.md"]({ click_count: 2 }, cx);
     await flush();
 
     let tree = view.render(cx);
+    const editor = view.tabData.get("README.md").editor;
     expect(view.tabState.tabs[0].mdMode).toBe("source");
-    expect(byId(tree, "md-mode-split")).toBeDefined();
+    expect(editorSize(tree)).toBeCloseTo(12);
+    stand.clicks["file-font-up"]({}, cx);
+    tree = view.render(cx);
+    expect(editorSize(tree)).toBeCloseTo(13.2);
 
-    // Switch to Split
     stand.clicks["md-mode-split"]({}, cx);
     tree = view.render(cx);
+    expect(editorSize(tree)).toBeCloseTo(13.2);
+    expect(previewSize(tree)).toBeCloseTo(14.3);
     expect(stand.texts.at(-1)).toBe("# Hello\n\nWorld");
 
-    // Edit markdown -> live preview updates
-    view.tabData.get("README.md").editor.type("# Updated\n\nLive", cx);
+    editor.type("# Updated\n\nLive", cx);
+    view.panelWidth = 360;
     view.render(cx);
+    stand.clicks["file-README.md"]({ click_count: 1 }, cx);
+    tree = view.render(cx);
+    expect(editorSize(tree)).toBeUndefined();
+    expect(previewSize(tree)).toBeCloseTo(14.3);
     expect(stand.texts.at(-1)).toBe("# Updated\n\nLive");
+    for (const id of ["file-save", "file-font-down", "md-mode-source", "md-mode-preview", "file-open-default"]) {
+      expect(byId(tree, id)).toBeDefined();
+    }
 
-    // Switch to Preview
+    view.panelWidth = 860;
+    view.render(cx);
     stand.clicks["md-mode-preview"]({}, cx);
+    view.render(cx);
+    stand.clicks["file-font-down"]({}, cx);
+    tree = view.render(cx);
     expect(view.tabState.tabs[0].mdMode).toBe("preview");
+    expect(previewSize(tree)).toBeCloseTo(13);
+    stand.clicks["file-font-down"]({}, cx);
+    tree = view.render(cx);
+    expect(previewSize(tree)).toBeCloseTo(11.7);
+
+    stand.clicks["md-mode-source"]({}, cx);
+    tree = view.render(cx);
+    expect(editorSize(tree)).toBeCloseTo(10.8);
+    expect(view.tabData.get("README.md")).toMatchObject({ draft: "# Updated\n\nLive" });
+    expect(view.tabData.get("README.md").editor).toBe(editor);
+    expect(view.tabState.tabs[0].dirty).toBe(true);
+    expect(filesOnDisk["README.md"]).toBe("# Hello\n\nWorld");
+
+    stand.clicks["file-a.js"]({ click_count: 2 }, cx);
+    await flush();
+    tree = view.render(cx);
+    expect(fontLabel(tree)).toBe("90%");
+    expect(editorSize(tree)).toBeCloseTo(10.8);
+
+    view = makeView();
+    await flush();
+    tree = view.render(cx);
+    expect(fontLabel(tree)).toBe("90%");
+    expect(editorSize(tree)).toBeCloseTo(10.8);
+    stand.clicks["tab-README.md"]({ click_count: 1 }, cx);
+    view.render(cx);
+    stand.clicks["md-mode-split"]({}, cx);
+    view.render(cx);
+    stand.clicks["file-font-reset"]({}, cx);
+    tree = view.render(cx);
+    expect(fontLabel(tree)).toBe("100%");
+    expect(editorSize(tree)).toBeCloseTo(12);
+    expect(previewSize(tree)).toBeCloseTo(13);
+
+    stand.herdr.settings = () => ({ zoom: 1, font_family: "Geist Mono", font_size: 16 });
+    stand.clicks["file-font-up"]({}, cx);
+    expect(editorSize(view.render(cx))).toBeCloseTo(17.6);
+  });
+
+  test("font size buttons stop at 70% and 200% even when storage throws", async () => {
+    globalThis.localStorage.setItem("files-plus.font-scale", "{");
+    view = makeView();
+    await flush();
+    view.render(cx);
+    stand.clicks["file-a.js"]({ click_count: 2 }, cx);
+    await flush();
+    let tree = view.render(cx);
+    expect(fontLabel(tree)).toBe("100%");
+
+    const { getItem } = globalThis.localStorage;
+    try {
+      globalThis.localStorage.getItem = () => { throw new Error("storage unavailable"); };
+      view = makeView();
+    } finally {
+      globalThis.localStorage.getItem = getItem;
+    }
+    await flush();
+    view.render(cx);
+    stand.clicks["file-a.js"]({ click_count: 2 }, cx);
+    await flush();
+    tree = view.render(cx);
+    expect(fontLabel(tree)).toBe("100%");
+
+    const { setItem } = globalThis.localStorage;
+    try {
+      globalThis.localStorage.setItem = () => { throw new Error("storage unavailable"); };
+      for (let i = 0; i < 3; i++) {
+        stand.clicks["file-font-down"]({}, cx);
+        tree = view.render(cx);
+      }
+      expect(fontLabel(tree)).toBe("70%");
+      expect(editorSize(tree)).toBeCloseTo(8.4);
+      expect(val(byId(tree, "file-font-down"), "on_click")).toBeUndefined();
+
+      for (let i = 0; i < 13; i++) {
+        stand.clicks["file-font-up"]({}, cx);
+        tree = view.render(cx);
+      }
+      expect(fontLabel(tree)).toBe("200%");
+      expect(editorSize(tree)).toBeCloseTo(24);
+      expect(val(byId(tree, "file-font-up"), "on_click")).toBeUndefined();
+    } finally {
+      globalThis.localStorage.setItem = setItem;
+    }
   });
 
   test("binary/incompatible file shows Open in Default App fallback card and invokes OS open", async () => {
@@ -310,6 +414,7 @@ describe("FilesPlus Zed behavior", () => {
     const tree = view.render(cx);
     const card = byId(tree, "fallback-doc.pdf");
     expect(card).toBeDefined();
+    expect(byId(tree, "file-font-up")).toBeUndefined();
     expect(words(card)).toContain("Open in Default App");
 
     stand.clicks["fallback-open-default"]({}, cx);
@@ -442,9 +547,11 @@ describe("FilesPlus Zed behavior", () => {
 
     let tree = view.render(cx);
     expect(byId(tree, "pic-logo.svg")).toBeDefined();
+    expect(byId(tree, "file-font-up")).toBeUndefined();
     stand.clicks["svg-mode-source"]({}, cx);
     tree = view.render(cx);
     expect(byId(tree, "pic-logo.svg")).toBeUndefined();
+    expect(byId(tree, "file-font-up")).toBeDefined();
     expect(view.tabState.tabs[0].svgMode).toBe("source");
   });
 
