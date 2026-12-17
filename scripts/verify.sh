@@ -29,6 +29,7 @@ step "side helper tests" python3 mods/side/test_side.py
 step "context reader tests" python3 mods/status-plus/test_context.py
 step "sysstats reader tests" python3 mods/status-plus/test_sysstats.py
 step "quota reader tests" python3 mods/quota/test_quota.py
+step "ports probe tests" python3 mods/ports/test_ports_probe.py
 step "sub-agent reader tests" python3 mods/agent-graph/test_subagents.py
 step "excalidraw converter tests" python3 skills/herdr-excalidraw/test_dot2excalidraw.py
 step "installer tests" bash install.test.sh

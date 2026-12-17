@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { parseLsof, parseCwds, parsePs, parseEtime, slug, scratchSlug, ownerContext, owner,
+import { parseLsof, parseCwds, parsePs, parseEtime, procsFromRows, cwdsFromObj, basename, slug, scratchSlug, ownerContext, owner,
   urlFor, isWeb, servers, sortServers, ago, blockHeight, subAgents, cardHeight, isLocal, rootOf, kindOf, startedBy, byLine, ownerLines, stopFact, folderLabel } from "./lib.js";
 import { LSOF, CWDS, PS, SCRATCH } from "./fixtures.js";
 
@@ -364,4 +364,37 @@ test("ownerLines: an ended session outside a worktree still says where (the fold
   const by = startedBy(8035, procs([8035, 1, "python"]), "/private/tmp/claude-501/-Users-shoaib-code-herdr-mods/abc/scratchpad/spike");
   expect(by.place).toBe(null);
   expect(ownerLines({ kind: "orphan", by, folderText: "Claude scratchpad/spike" }).line2).toBe("in Claude scratchpad/spike");
+});
+
+test("procsFromRows & cwdsFromObj: convert probe JSON payloads to Maps", () => {
+  const p = procsFromRows([[100, 1, 45, "node.exe"], [0, 0, 0, "bad"]]);
+  expect(p.size).toBe(1);
+  expect(p.get(100)).toEqual({ pid: 100, ppid: 1, age: 45, comm: "node.exe" });
+  const c = cwdsFromObj({ "100": "/home/aria/app", bad: "/nope" });
+  expect(c.size).toBe(1);
+  expect(c.get(100)).toBe("/home/aria/app");
+});
+
+test("AGENT_BINS & Windows paths: agy/antigravity orphans are hidden and backslashes work", () => {
+  expect(basename("C:\\Users\\aria\\app\\node.exe")).toBe("node.exe");
+  const out = servers({
+    listeners: [
+      { pid: 50, command: "agy", host: "127.0.0.1", port: 41591 },
+      { pid: 51, command: "antigravity.exe", host: "127.0.0.1", port: 41592 },
+      { pid: 52, command: "node.exe", host: "127.0.0.1", port: 5173 },
+    ],
+    procs: procsFromRows([[50, 1, 10, "agy"], [51, 1, 10, "antigravity.exe"], [52, 1, 10, "node.exe"]]),
+    cwds: cwdsFromObj({ "50": "/home/aria/proj", "51": "C:\\Users\\aria\\proj", "52": "C:\\Users\\aria\\proj" }),
+    ctx: ownerContext({ terminals: [], roots: new Map(), home: "C:\\Users\\aria" }),
+    home: "/home/aria",
+  });
+  expect(out).toEqual([]);
+  const winOut = servers({
+    listeners: [{ pid: 52, command: "node.exe", host: "127.0.0.1", port: 5173 }],
+    procs: procsFromRows([[52, 1, 10, "node.exe"]]),
+    cwds: cwdsFromObj({ "52": "C:\\Users\\aria\\proj" }),
+    ctx: ownerContext({ terminals: [], roots: new Map(), home: "C:\\Users\\aria" }),
+    home: "C:\\Users\\aria",
+  });
+  expect(winOut.map((r) => [r.port, r.command])).toEqual([[5173, "node.exe"]]);
 });

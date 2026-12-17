@@ -7,19 +7,21 @@
 
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, Scrollbar } from "gpui-base";
-import { exec, home, agents, terminals, panes, spaces, layout, run, theme, shared, setShared, nextCommand, focused, openOverlay } from "herdr";
+import { exec, home, agents, terminals, panes, spaces, layout, run, theme, shared, setShared, nextCommand, focused, openOverlay, window as herdrWindow } from "herdr";
+import { execPath, pythonCmd, toExecPath } from "./exec-path.js";
 import { holder, listKey, sidebarHidden } from "./keyboard.js";
 import { isFolded, withFold } from "./fold.js";
 import { foldTitle } from "./fold-title.js";
 import { cleanTitle, taskOf } from "./task.js"; // shared/task.js
-import { parseLsof, parseCwds, parsePs, ownerContext, servers, sortServers, ago, basename, byLine, ownerLines, stopFact, folderLabel, blockHeight, subAgents, cardHeight, isLocal, rootOf, CARD, ROW_H, HEADER_H, EMPTY_H, FOOT_H } from "./lib.js";
+import { parseLsof, parseCwds, parsePs, procsFromRows, cwdsFromObj, ownerContext, servers, sortServers, ago, basename, byLine, ownerLines, stopFact, folderLabel, blockHeight, subAgents, cardHeight, isLocal, rootOf, CARD, ROW_H, HEADER_H, EMPTY_H, FOOT_H } from "./lib.js";
 import { zoom } from "./window-fit.js";
 
 const POLL_MS = 5000;
 const FOCUS_CHECK_MS = 250;
 const OPEN_AFTER_MS = 150; // after the System popup has closed
 const FORGOTTEN_S = 3600; // an orphan older than this reads as forgotten (amber age)
-const EXEC = { timeout: 4000 };
+const EXEC = { timeout: 10000 };
+const isMac = () => (herdrWindow()?.platform ?? "macos") === "macos";
 const ICON = (name) => `mods/ports/${name}.svg`;
 // A row leads with what the server is (lib's kindOf); who started it sits on the right, by its branch.
 const KIND = { web: ["app-window", "Web server"], db: ["database", "Database"], debug: ["bug", "Debugger"],
@@ -48,6 +50,8 @@ export default class Ports extends View {
   init(_props, cx) {
     this.rows = [];
     this.roots = new Map(); // agent folder -> git top-level (null: not a repo), asked once per folder
+    this.failures = 0;
+    this.home = null;
     this.fh = cx.focus_handle();
     this.kb = holder({ id: "ports", panel: false, focus: () => this.takeKeys(), held: () => this.fh.is_focused() }); // dialogs give the keyboard back (shared/keyboard.js)
     this.list = ScrollHandle.new();
@@ -92,26 +96,44 @@ export default class Ports extends View {
     if (this.busy || sidebarHidden() || isOff()) return;
     this.busy = true;
     try {
-      const [ls, ps] = await Promise.all([
-        exec("lsof", ["-nP", "-iTCP", "-sTCP:LISTEN", "-Fpcn"], EXEC),
-        exec("ps", ["-axo", "pid=,ppid=,etime=,comm="], EXEC),
-      ]);
-      if (ls.code === 127) throw new Error("lsof not found"); // lsof exits 1 when nothing listens: that's no rows
-      const listeners = parseLsof(ls.stdout);
-      const pids = [...new Set(listeners.map((l) => l.pid))];
-      const cw = pids.length ? await exec("lsof", ["-a", "-p", pids.join(","), "-d", "cwd", "-Fpn"], EXEC) : { stdout: "" };
+      let listeners, procs, cwds, effectiveHome;
+      if (isMac()) {
+        const [ls, ps] = await Promise.all([
+          exec("lsof", ["-nP", "-iTCP", "-sTCP:LISTEN", "-Fpcn"], EXEC),
+          exec("ps", ["-axo", "pid=,ppid=,etime=,comm="], EXEC),
+        ]);
+        if (ls.code === 127) throw new Error("lsof not found"); // lsof exits 1 when nothing listens: that's no rows
+        listeners = parseLsof(ls.stdout);
+        const pids = [...new Set(listeners.map((l) => l.pid))];
+        const cw = pids.length ? await exec("lsof", ["-a", "-p", pids.join(","), "-d", "cwd", "-Fpn"], EXEC) : { stdout: "" };
+        procs = parsePs(ps.stdout);
+        cwds = parseCwds(cw.stdout);
+        effectiveHome = home();
+      } else {
+        const res = await exec(pythonCmd(), ["-B", execPath("mods/ports/ports_probe.py"), "poll"], EXEC);
+        if (res?.code !== 0 || !res.stdout) throw new Error(res?.stderr || "ports_probe failed");
+        const data = JSON.parse(res.stdout);
+        listeners = data.listeners ?? [];
+        procs = procsFromRows(data.procs);
+        cwds = cwdsFromObj(data.cwds);
+        effectiveHome = data.home || toExecPath(home()) || home();
+      }
       const terms = terminals();
       await this.resolveRoots(terms);
-      const ctx = ownerContext({ terminals: terms, roots: this.roots, home: home() });
-      const rows = sortServers(servers({ listeners, procs: parsePs(ps.stdout), cwds: parseCwds(cw.stdout), ctx, home: home() }));
+      const ctx = ownerContext({ terminals: terms, roots: this.roots, home: effectiveHome });
+      const rows = sortServers(servers({ listeners, procs, cwds, ctx, home: effectiveHome }));
       const sig = JSON.stringify([rows.map((r) => [r.key, r.owner, r.by, r.web, r.network, r.ports, r.owner.kind === "orphan" && ago(r.age)])]);
       if (isOff()) return; // switched off while this looked
+      this.failures = 0;
+      this.home = effectiveHome;
       this.rows = rows;
       this.publishKeys(rows);
       if (sig !== this.sig || this.error) { this.sig = sig; this.error = null; cx.notify(); }
     } catch (e) {
-      const error = String(e?.message ?? e).includes("not found") ? "lsof not found" : "Couldn't read ports";
-      if (error !== this.error) { this.error = error; cx.notify(); }
+      const msg = String(e?.message ?? e);
+      this.failures = (this.failures ?? 0) + 1;
+      const error = msg.includes("not found") ? "lsof not found" : (this.failures >= 2 ? "Couldn't read ports" : null);
+      if (error && error !== this.error) { this.error = error; cx.notify(); }
     } finally {
       this.busy = false;
     }
@@ -122,7 +144,7 @@ export default class Ports extends View {
     const dirs = [...new Set(terms.filter(isLocal)
       .map((t) => t.foreground?.cwd ?? t.cwd).filter((d) => d && !this.roots.has(d)))];
     await Promise.all(dirs.map(async (d) => {
-      const root = rootOf(await exec("git", ["-C", d, "rev-parse", "--show-toplevel"], EXEC).catch(() => null));
+      const root = rootOf(await exec("git", ["-C", toExecPath(d), "rev-parse", "--show-toplevel"], EXEC).catch(() => null));
       if (root !== undefined) this.roots.set(d, root); // a failure isn't "not a repo": asked again next poll
     }));
   }
@@ -151,9 +173,10 @@ export default class Ports extends View {
 
   // How a row names its owner, from Herdr's live model (re-read every render: branches and states move).
   who(s, model) {
-    const o = s.owner, folderText = folderLabel(s.cwd, home());
+    const homeDir = this.home ?? home();
+    const o = s.owner, folderText = folderLabel(s.cwd, homeDir);
     // The card's words are decided in lib (ownerLines, stopFact); the card only draws them.
-    const words = (w) => { const named = { ...w, program: w.program?.name, by: s.by, home: home(), folderText };
+    const words = (w) => { const named = { ...w, program: w.program?.name, by: s.by, home: homeDir, folderText };
       return { ...w, folderText, ...ownerLines(named), fact: stopFact(named) }; };
     if (o.kind === "docker") return words({ ...NOBODY, label: "docker", kind: o.kind });
     if (o.kind === "orphan") return words({ ...NOBODY, label: byLine(s.by), kind: o.kind }); // who started it, never "no agent"

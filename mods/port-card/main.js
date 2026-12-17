@@ -6,7 +6,8 @@
 
 import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { exec, run, props, theme, notify } from "herdr";
+import { exec, run, props, theme, notify, window as herdrWindow } from "herdr";
+import { execPath, isNativeWindows, pythonCmd } from "./exec-path.js";
 import { holdKeyboard, dialogButton } from "./dialog.js";
 import { agePrecise, portList, formatMem, shortArgs, canStop, statOutcome, heldOutcome } from "./lib.js";
 
@@ -19,7 +20,8 @@ const COPIED_MS = 1500;
 const LABEL_W = 72;
 // The same measures as mods/ports/lib.js CARD, which sizes this dialog from them (keep the two in step).
 const M = { pad: 24, gap: 16, header: 22, owner: 40, box: 52, line: 20, fieldGap: 10, buttons: 32 };
-const EXEC = { timeout: 4000 };
+const EXEC = { timeout: 10000 };
+const isMac = () => (herdrWindow()?.platform ?? "macos") === "macos";
 const ICON = (name) => `mods/port-card/${name}.svg`;
 const KIND = { web: "app-window", db: "database", debug: "bug", docker: "container", other: "plug" }; // as the Ports row
 const STATUS = { working: "working", blocked: "needs you", done: "finished", idle: "idle" };
@@ -38,13 +40,31 @@ export default class PortCard extends View {
     if (!s) return; // herdr-app check: no props
     this.refresh(cx);
     cx.timer.every(REFRESH_MS, (cx) => this.refresh(cx));
-    exec("ps", ["-p", String(s.pid), "-o", "args="], EXEC).then((r) => { this.args = r.stdout.trim(); cx.notify(); }).catch(() => {});
+    if (isMac()) {
+      exec("ps", ["-p", String(s.pid), "-o", "args="], EXEC).then((r) => { this.args = r.stdout.trim(); cx.notify(); }).catch(() => {});
+    } else {
+      exec(pythonCmd(), ["-B", execPath("mods/ports/ports_probe.py"), "args", String(s.pid)], EXEC)
+        .then((r) => { if (r?.code === 0 && r.stdout) { this.args = JSON.parse(r.stdout).args ?? ""; cx.notify(); } })
+        .catch(() => {});
+    }
   }
 
   async refresh(cx) {
     if (this.state !== "live") return;
     const s = props().server;
-    const stat = statOutcome(await exec("ps", ["-p", String(s.pid), "-o", "etime=,rss=,%cpu="], EXEC).catch(() => null));
+    let stat;
+    if (isMac()) {
+      stat = statOutcome(await exec("ps", ["-p", String(s.pid), "-o", "etime=,rss=,%cpu="], EXEC).catch(() => null));
+    } else {
+      const r = await exec(pythonCmd(), ["-B", execPath("mods/ports/ports_probe.py"), "stat", String(s.pid)], EXEC).catch(() => null);
+      if (r?.code !== 0 || !r.stdout) stat = "error";
+      else {
+        try {
+          const d = JSON.parse(r.stdout);
+          stat = d.gone ? "gone" : { age: d.age ?? 0, rss: d.rss ?? 0, cpu: d.cpu ?? 0 };
+        } catch { stat = "error"; }
+      }
+    }
     if (stat === "error") return; // a timeout or failed exec: keep what's shown, try again next time
     if (stat === "gone") { this.state = "stopped"; cx.notify(); return; }
     this.stat = stat;
@@ -71,8 +91,13 @@ export default class PortCard extends View {
   // null when lsof itself failed.
   async held() {
     const { pid, port } = props().server;
-    const r = await exec("lsof", ["-nP", "-a", "-p", String(pid), `-iTCP:${port}`, "-sTCP:LISTEN", "-Fpcn"], EXEC).catch(() => null);
-    return heldOutcome(r, pid, port);
+    if (isMac()) {
+      const r = await exec("lsof", ["-nP", "-a", "-p", String(pid), `-iTCP:${port}`, "-sTCP:LISTEN", "-Fpcn"], EXEC).catch(() => null);
+      return heldOutcome(r, pid, port);
+    }
+    const r = await exec(pythonCmd(), ["-B", execPath("mods/ports/ports_probe.py"), "held", String(pid), String(port)], EXEC).catch(() => null);
+    if (r?.code !== 0 || !r.stdout) return null;
+    try { return Boolean(JSON.parse(r.stdout).held); } catch { return null; }
   }
 
   async stop(cx, force = false) {
@@ -91,7 +116,9 @@ export default class PortCard extends View {
       cx.notify();
       return;
     }
-    const k = await exec("kill", force ? ["-9", String(pid)] : [String(pid)], EXEC).catch((e) => ({ code: 1, stderr: String(e?.message ?? e) }));
+    const k = isNativeWindows()
+      ? await exec("taskkill", force ? ["/F", "/PID", String(pid)] : ["/PID", String(pid)], EXEC).catch((e) => ({ code: 1, stderr: String(e?.message ?? e) }))
+      : await exec("kill", force ? ["-9", String(pid)] : [String(pid)], EXEC).catch((e) => ({ code: 1, stderr: String(e?.message ?? e) }));
     if (k.code !== 0) {
       notify({ title: `Couldn't stop :${port}`, body: (k.stderr ?? "").trim(), level: "error" });
       cx.notify();

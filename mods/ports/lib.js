@@ -31,14 +31,39 @@ export function parsePs(text) {
   return out;
 }
 
+export function procsFromRows(rows) {
+  const out = new Map();
+  for (const row of rows ?? []) {
+    if (!Array.isArray(row) || row.length < 4) continue;
+    const pid = Number(row[0]);
+    if (!pid) continue;
+    out.set(pid, { pid, ppid: Number(row[1]), age: Number(row[2]) || 0, comm: String(row[3] ?? "").trim() });
+  }
+  return out;
+}
+
+export function cwdsFromObj(obj) {
+  const out = new Map();
+  for (const [k, v] of Object.entries(obj ?? {})) {
+    const pid = Number(k);
+    if (pid && typeof v === "string" && v) out.set(pid, v);
+  }
+  return out;
+}
+
 // ---- Ownership ----
 
-const DOCKER = /^(com\.docker\.|vpnkit|OrbStack)/; // Docker Desktop / OrbStack: they publish containers' ports
+const DOCKER = /^(com\.docker\.|vpnkit|OrbStack|docker-proxy)/; // Docker Desktop / OrbStack / Linux docker-proxy: they publish containers' ports
 const TEMP_ROOTS = ["/tmp/", "/private/tmp/", "/var/folders/", "/private/var/folders/"];
 const MAX_HOPS = 64;
 
-export const basename = (path) => (path ?? "").split("/").filter(Boolean).pop() ?? "";
-const inside = (path, root) => path === root || path.startsWith(root.endsWith("/") ? root : `${root}/`);
+export const basename = (path) => (path ?? "").split(/[\\/]/).filter(Boolean).pop() ?? "";
+const stripExe = (name) => (name ?? "").replace(/\.exe$/i, "");
+const normSlash = (p) => (p ?? "").replace(/\\/g, "/");
+const inside = (path, root) => {
+  const p = normSlash(path), r = normSlash(root);
+  return p === r || p.startsWith(r.endsWith("/") ? r : `${r}/`);
+};
 
 // Claude Code names a project's folders by its path with every non-alphanumeric character as "-".
 export const slug = (path) => (path ?? "").replace(/[^A-Za-z0-9]/g, "-");
@@ -124,7 +149,7 @@ export function startedBy(pid, procs, cwd) {
   for (let p = procs.get(pid)?.ppid, hops = 0; p > 1 && hops < MAX_HOPS && !seen.has(p) && !app; hops++) {
     seen.add(p);
     const comm = procs.get(p)?.comm ?? "";
-    agent ??= AGENT_NAMES[basename(comm).replace(/^-/, "")] ?? null;
+    agent ??= AGENT_NAMES[stripExe(basename(comm)).replace(/^-/, "")] ?? null;
     const name = APP.exec(comm)?.[1];
     if (name && !name.startsWith("Herdr")) app = name;
     p = procs.get(p)?.ppid;
@@ -186,7 +211,7 @@ export function folderLabel(cwd, home) {
 
 // ---- Servers (the rows) ----
 
-const AGENT_BINS = ["claude", "codex", "omp", "pi", "opencode"];
+const AGENT_BINS = ["claude", "codex", "omp", "pi", "opencode", "agy", "antigravity"];
 // ponytail: a table of well-known non-web ports and programs, never a request to the port (a one-shot login
 // callback would take a probe as its answer). Upgrade: probe on the person's own click.
 const DB_PORTS = [5432, 3306, 6379, 27017, 11211];
@@ -206,7 +231,7 @@ export function urlFor(hosts, port) {
 // What a server is, for its icon: "docker", "db", "debug", "other" (not web), else "web".
 export function kindOf({ port, command, owner }) {
   if (owner?.kind === "docker") return "docker";
-  if (DB_PORTS.includes(port) || DB_NAMES.includes(basename(command))) return "db";
+  if (DB_PORTS.includes(port) || DB_NAMES.includes(stripExe(basename(command)))) return "db";
   if (DEBUG_PORTS.includes(port)) return "debug";
   return OTHER_PORTS.includes(port) ? "other" : "web";
 }
@@ -232,7 +257,7 @@ function heldAbove(pid, port, procs, holders) {
 // ponytail: an orphan is shown when it runs from home or a temp folder and isn't an agent binary; that drops system
 // services. A service started from ~ would show; a name list is the upgrade.
 const worthShowing = (o, cwd, comm, home) =>
-  o.kind !== "orphan" || (!!cwd && (inside(cwd, home) || TEMP_ROOTS.some((r) => cwd.startsWith(r))) && !AGENT_BINS.includes(basename(comm)));
+  o.kind !== "orphan" || (!!cwd && (inside(cwd, home) || TEMP_ROOTS.some((r) => cwd.startsWith(r))) && !AGENT_BINS.includes(stripExe(basename(comm))));
 
 // Every listening server worth a row: one per pid+port (hosts merged), workers folded into their supervisor, the
 // agents' own ports and system services left out.
