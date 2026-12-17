@@ -878,4 +878,88 @@ describe("FilesPlus Zed behavior", () => {
     expect(ovShort.height).toBe(376);
     expect(ovShort.at.y + ovShort.height).toBeLessThanOrEqual(400 - 8);
   });
+
+  test("font reset button is inactive at 100%, highlights and resets when scaled, and TextView scales", async () => {
+    view = makeView();
+    await flush();
+    view.render(cx);
+    stand.clicks["file-README.md"]({ click_count: 2 }, cx);
+    await flush();
+    view.render(cx);
+    stand.clicks["md-mode-preview"]({}, cx);
+    let tree = view.render(cx);
+
+    const resetAtDefault = byId(tree, "file-font-reset");
+    expect(val(resetAtDefault, "on_click")).toBeUndefined();
+    expect(resetAtDefault.calls.some(([k]) => k === "font_medium")).toBe(false);
+    const mdNodeAt100 = all(tree).find((n) => n?.calls?.[0]?.[0] === "markdown");
+    expect(val(mdNodeAt100, "text_size")).toBeCloseTo(13);
+
+    stand.clicks["file-font-up"]({}, cx);
+    tree = view.render(cx);
+    const resetScaled = byId(tree, "file-font-reset");
+    expect(val(resetScaled, "on_click")).toBeDefined();
+    expect(resetScaled.calls.some(([k]) => k === "font_medium")).toBe(true);
+    const mdNodeAt110 = all(tree).find((n) => n?.calls?.[0]?.[0] === "markdown");
+    expect(val(mdNodeAt110, "text_size")).toBeCloseTo(14.3);
+
+    stand.clicks["file-font-reset"]({}, cx);
+    tree = view.render(cx);
+    expect(fontLabel(tree)).toBe("100%");
+    expect(val(byId(tree, "file-font-reset"), "on_click")).toBeUndefined();
+  });
+
+  test("keyboard shortcuts adjust and reset font scale only on scalable tabs", async () => {
+    view = makeView();
+    await flush();
+    view.render(cx);
+
+    stand.clicks["file-a.js"]({ click_count: 2 }, cx);
+    await flush();
+    view.handleKey({ keystroke: "ctrl-=", key: "=", modifiers: {} }, cx);
+    expect(view.fontScale).toBe(110);
+    view.handleKey({ keystroke: "ctrl--", key: "-", modifiers: {} }, cx);
+    expect(view.fontScale).toBe(100);
+    view.handleKey({ keystroke: "cmd-+", key: "+", modifiers: {} }, cx);
+    expect(view.fontScale).toBe(110);
+    view.handleKey({ keystroke: "ctrl-0", key: "0", modifiers: {} }, cx);
+    expect(view.fontScale).toBe(100);
+
+    // Binary/PDF ignores font scale shortcuts
+    stand.clicks["file-doc.pdf"]({ click_count: 1 }, cx);
+    await flush();
+    view.handleKey({ keystroke: "ctrl-=", key: "=", modifiers: {} }, cx);
+    expect(view.fontScale).toBe(100);
+
+    // SVG preview ignores, SVG source accepts
+    stand.clicks["file-logo.svg"]({ click_count: 2 }, cx);
+    await flush();
+    view.render(cx);
+    view.handleKey({ keystroke: "ctrl-=", key: "=", modifiers: {} }, cx);
+    expect(view.fontScale).toBe(100);
+    stand.clicks["svg-mode-source"]({}, cx);
+    view.handleKey({ keystroke: "ctrl-=", key: "=", modifiers: {} }, cx);
+    expect(view.fontScale).toBe(110);
+  });
+
+  test("narrow dirty Markdown toolbar compacts Open in App and exposes accessible roles and active tab accent", async () => {
+    view = makeView();
+    await flush();
+    view.panelWidth = 360;
+    view.render(cx);
+    stand.clicks["file-README.md"]({ click_count: 2 }, cx);
+    await flush();
+    view.tabData.get("README.md").editor.type("dirty edit", cx);
+    const tree = view.render(cx);
+
+    for (const id of ["file-save", "file-font-down", "file-font-reset", "file-font-up", "md-mode-source", "md-mode-preview", "file-open-default", "files-back"]) {
+      const el = byId(tree, id);
+      expect(el).toBeDefined();
+      expect(val(el, "role")).toBe("button");
+      expect(val(el, "accessibility_label")).toBeDefined();
+    }
+    expect(words(byId(tree, "file-open-default"))).toEqual([]);
+    const activeTab = byId(tree, "tab-README.md");
+    expect(val(activeTab, "border_b")).toBe(2);
+  });
 });

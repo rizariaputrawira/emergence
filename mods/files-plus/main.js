@@ -325,6 +325,15 @@ export default class FilesPlus extends View {
     } catch {}
   }
 
+  canScaleFont(tab, data) {
+    return Boolean(
+      tab &&
+      !data?.loading &&
+      data?.editor != null &&
+      (data.kind === "text" || data.kind === "md" || (data.kind === "svg" && tab.svgMode === "source"))
+    );
+  }
+
   setFontScale(percent, cx) {
     const next = Math.max(MIN_SCALE, Math.min(MAX_SCALE, percent));
     if (next === this.fontScale) return;
@@ -1385,6 +1394,30 @@ export default class FilesPlus extends View {
       }
       return;
     }
+    if (k === "cmd-=" || k === "ctrl-=" || k === "cmd-+" || k === "ctrl-+" || k === "cmd-shift-=" || k === "ctrl-shift-=") {
+      const active = this.tabState.tabs.find((t) => t.path === this.tabState.active);
+      if (this.canScaleFont(active, active ? this.tabData.get(active.path) : null)) {
+        this.setFontScale(this.fontScale + 10, cx);
+        cx.stop_propagation();
+      }
+      return;
+    }
+    if (k === "cmd--" || k === "ctrl--") {
+      const active = this.tabState.tabs.find((t) => t.path === this.tabState.active);
+      if (this.canScaleFont(active, active ? this.tabData.get(active.path) : null)) {
+        this.setFontScale(this.fontScale - 10, cx);
+        cx.stop_propagation();
+      }
+      return;
+    }
+    if (k === "cmd-0" || k === "ctrl-0") {
+      const active = this.tabState.tabs.find((t) => t.path === this.tabState.active);
+      if (this.canScaleFont(active, active ? this.tabData.get(active.path) : null)) {
+        this.setFontScale(100, cx);
+        cx.stop_propagation();
+      }
+      return;
+    }
     if (k === "escape") {
       if (this.filterOpen) {
         this.filterOpen = false;
@@ -1548,14 +1581,20 @@ export default class FilesPlus extends View {
       .border_color(t.border)
       .when(showBack, (el) =>
         el.child(
-          div()
+          h_flex()
             .id("files-back")
+            .h(24)
             .px(6)
-            .py(2)
+            .items_center()
+            .justify_center()
             .rounded(6)
             .cursor_pointer()
             .text_color(t.muted)
             .hover((s) => s.bg(t.hover).text_color(t.foreground))
+            .role("button")
+            .accessibility_label("Back to file tree")
+            .tooltip("Back to file tree")
+            .on_mouse_down("left", stop)
             .on_click((_e, cx) => {
               this.narrowView = "tree";
               cx.notify();
@@ -1766,7 +1805,7 @@ export default class FilesPlus extends View {
             .border_color(t.border)
             .cursor_pointer()
             .tooltip(tab.path)
-            .when(on, (el) => el.bg(t.background).text_color(t.foreground))
+            .when(on, (el) => el.bg(t.raised).text_color(t.foreground).border_b(2).border_color(t.accent))
             .when(!on, (el) => el.text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)))
             .on_mouse_down("middle", (e, cx) => {
               cx.stop_propagation();
@@ -1801,6 +1840,9 @@ export default class FilesPlus extends View {
                 .rounded(4)
                 .text_color(t.dim)
                 .hover((s) => s.bg(t.hover).text_color(t.foreground))
+                .role("button")
+                .accessibility_label("Close tab")
+                .tooltip("Close tab")
                 .on_mouse_down("left", stop)
                 .on_click((_e, cx) => {
                   cx.stop_propagation();
@@ -1812,8 +1854,9 @@ export default class FilesPlus extends View {
       );
   }
 
-  renderToolbar(t, tab, data) {
-    const segBtn = (id, label, iconName, active, onClick) =>
+  renderToolbar(t, tab, data, viewerWidth) {
+    const modKey = this.platformOpts().platform === "macos" ? "Cmd" : "Ctrl";
+    const segBtn = (id, label, iconName, active, tip, onClick) =>
       h_flex()
         .id(id)
         .h(22)
@@ -1823,27 +1866,36 @@ export default class FilesPlus extends View {
         .rounded(4)
         .text_size(11)
         .cursor_pointer()
+        .role("button")
+        .accessibility_label(tip)
+        .tooltip(tip)
+        .on_mouse_down("left", stop)
         .when(active, (el) => el.bg(t.background).text_color(t.foreground).font_medium())
-        .when(!active, (el) => el.text_color(t.muted).hover((s) => s.text_color(t.foreground)))
+        .when(!active, (el) => el.text_color(t.muted).hover((s) => s.bg(t.selected).text_color(t.foreground)))
         .on_click(onClick)
         .child(svg(ICON(iconName)).size(12))
         .child(label);
 
-    const sizeBtn = (id, label, tip, percent) => {
-      const enabled = percent >= MIN_SCALE && percent <= MAX_SCALE;
+    const sizeBtn = (id, label, tip, percent, { enabled = true, active = false, minW = 24 } = {}) => {
       return h_flex()
         .id(id)
         .h(22)
-        .px(7)
+        .min_w(minW)
+        .px(6)
         .items_center()
+        .justify_center()
         .rounded(4)
         .text_size(11)
-        .text_color(t.muted)
+        .role("button")
+        .accessibility_label(tip)
         .tooltip(tip)
-        .when(!enabled, (el) => el.opacity(0.5))
+        .on_mouse_down("left", stop)
+        .when(active, (el) => el.bg(t.background).text_color(t.foreground).font_medium())
+        .when(!active && enabled, (el) => el.text_color(t.muted))
+        .when(!active && !enabled, (el) => el.text_color(t.dim).when(id !== "file-font-reset", (x) => x.opacity(0.45)))
         .when(enabled, (el) =>
           el.cursor_pointer()
-            .hover((s) => s.bg(t.hover).text_color(t.foreground))
+            .hover((s) => s.bg(t.selected).text_color(t.foreground))
             .on_click((e, cx) => {
               stop(e, cx);
               this.setFontScale(percent, cx);
@@ -1852,24 +1904,23 @@ export default class FilesPlus extends View {
         .child(label);
     };
 
-    const viewerWidth = this.panelWidth - (this.treeOpen && this.panelWidth >= NARROW_PANEL_PX ? TREE_W : 0);
     const canSplit = viewerWidth >= NARROW_SPLIT_PX;
-    const showFontControls = !data?.loading && data?.editor != null &&
-      (data.kind === "text" || data.kind === "md" || (data.kind === "svg" && tab.svgMode === "source"));
-    const wrapBar = showFontControls || viewerWidth < 420;
+    const showFontControls = this.canScaleFont(tab, data);
+    const compactOpenApp = viewerWidth < 480;
+    const isScaled = this.fontScale !== 100;
     return h_flex()
       .id("files-subbar")
       .min_h(30)
       .flex_none()
       .px(12)
-      .py(wrapBar ? 4 : 0)
+      .py(4)
       .gap(6)
-      .when(wrapBar, (el) => el.flex_wrap())
+      .flex_wrap()
       .items_center()
       .border_b(1)
       .border_color(t.border)
       .bg(t.background)
-      .child(div().flex_1().min_w(60).truncate().text_size(11.5).text_color(t.dim).child(tab.path))
+      .child(div().flex_1().min_w(60).truncate().text_size(11.5).text_color(t.dim).tooltip(tab.path).child(tab.path))
       .when(Boolean(data?.bytes), (el) =>
         el.child(div().flex_none().text_size(11).text_color(t.dim).child(formatBytes(data.bytes)))
       )
@@ -1887,6 +1938,11 @@ export default class FilesPlus extends View {
             .text_color(t.solid_foreground)
             .text_size(11)
             .cursor_pointer()
+            .role("button")
+            .accessibility_label("Save file")
+            .tooltip(`Save file (${modKey}+S)`)
+            .hover((s) => s.opacity(0.9))
+            .on_mouse_down("left", stop)
             .on_click((_e, cx) => cx.spawn((cx2) => this.saveTab(tab.path, cx2)))
             .child(svg(ICON("save")).size(12))
             .child("Save")
@@ -1901,9 +1957,11 @@ export default class FilesPlus extends View {
             .gap(2)
             .rounded(6)
             .bg(t.raised)
-            .child(sizeBtn("file-font-down", "A−", "Decrease font size", this.fontScale - 10))
-            .child(sizeBtn("file-font-reset", `${this.fontScale}%`, "Reset font size", 100))
-            .child(sizeBtn("file-font-up", "A+", "Increase font size", this.fontScale + 10))
+            .border_1()
+            .border_color(t.border)
+            .child(sizeBtn("file-font-down", "A−", this.fontScale > MIN_SCALE ? `Decrease font size (${modKey}+-)` : `Minimum font size (${MIN_SCALE}%)`, this.fontScale - 10, { enabled: this.fontScale > MIN_SCALE }))
+            .child(sizeBtn("file-font-reset", `${this.fontScale}%`, isScaled ? `Reset font size to 100% (${modKey}+0)` : "Font size: 100% (default)", 100, { enabled: isScaled, active: isScaled, minW: 42 }))
+            .child(sizeBtn("file-font-up", "A+", this.fontScale < MAX_SCALE ? `Increase font size (${modKey}+=)` : `Maximum font size (${MAX_SCALE}%)`, this.fontScale + 10, { enabled: this.fontScale < MAX_SCALE }))
         )
       )
       .when(data?.kind === "md", (el) =>
@@ -1915,9 +1973,11 @@ export default class FilesPlus extends View {
             .gap(2)
             .rounded(6)
             .bg(t.raised)
-            .child(segBtn("md-mode-source", "Source", "code", tab.mdMode === "source", (_e, cx) => this.setMdMode(tab.path, "source", cx)))
-            .when(canSplit, (el) => el.child(segBtn("md-mode-split", "Split", "columns", tab.mdMode === "split", (_e, cx) => this.setMdMode(tab.path, "split", cx))))
-            .child(segBtn("md-mode-preview", "Preview", "eye", tab.mdMode === "preview", (_e, cx) => this.setMdMode(tab.path, "preview", cx)))
+            .border_1()
+            .border_color(t.border)
+            .child(segBtn("md-mode-source", "Source", "code", tab.mdMode === "source", "Markdown source", (_e, cx) => this.setMdMode(tab.path, "source", cx)))
+            .when(canSplit, (el) => el.child(segBtn("md-mode-split", "Split", "columns", tab.mdMode === "split", "Split source and preview", (_e, cx) => this.setMdMode(tab.path, "split", cx))))
+            .child(segBtn("md-mode-preview", "Preview", "eye", tab.mdMode === "preview", "Markdown preview", (_e, cx) => this.setMdMode(tab.path, "preview", cx)))
         )
       )
       .when(data?.kind === "svg" && data?.editor != null, (el) =>
@@ -1929,8 +1989,10 @@ export default class FilesPlus extends View {
             .gap(2)
             .rounded(6)
             .bg(t.raised)
-            .child(segBtn("svg-mode-preview", "Preview", "eye", tab.svgMode !== "source", (_e, cx) => this.setSvgMode(tab.path, "preview", cx)))
-            .child(segBtn("svg-mode-source", "Source", "code", tab.svgMode === "source", (_e, cx) => this.setSvgMode(tab.path, "source", cx)))
+            .border_1()
+            .border_color(t.border)
+            .child(segBtn("svg-mode-preview", "Preview", "eye", tab.svgMode !== "source", "SVG preview", (_e, cx) => this.setSvgMode(tab.path, "preview", cx)))
+            .child(segBtn("svg-mode-source", "Source", "code", tab.svgMode === "source", "SVG source", (_e, cx) => this.setSvgMode(tab.path, "source", cx)))
         )
       )
       .when(!this.on, (el) =>
@@ -1939,8 +2001,8 @@ export default class FilesPlus extends View {
             .id("file-open-default")
             .flex_none()
             .h(22)
-            .px(7)
-            .gap(4)
+            .when(compactOpenApp, (x) => x.w(24).justify_center())
+            .when(!compactOpenApp, (x) => x.px(7).gap(4))
             .items_center()
             .rounded(5)
             .border_1()
@@ -1948,11 +2010,14 @@ export default class FilesPlus extends View {
             .text_size(11)
             .text_color(t.muted)
             .cursor_pointer()
+            .role("button")
+            .accessibility_label("Open in Default App")
             .hover((s) => s.bg(t.hover).text_color(t.foreground))
             .tooltip("Open in Default App")
+            .on_mouse_down("left", stop)
             .on_click((_e, cx) => this.openExternal(tab.path, cx))
             .child(svg(ICON("external-link")).size(12))
-            .child("Open in App")
+            .when(!compactOpenApp, (x) => x.child("Open in App"))
         )
       );
   }
@@ -1997,6 +2062,8 @@ export default class FilesPlus extends View {
             h_flex()
               .pt(6)
               .gap(8)
+              .flex_wrap()
+              .justify_center()
               .child(
                 h_flex()
                   .id("fallback-open-default")
@@ -2009,6 +2076,10 @@ export default class FilesPlus extends View {
                   .text_color(t.solid_foreground)
                   .text_size(12)
                   .cursor_pointer()
+                  .role("button")
+                  .accessibility_label("Open in Default App")
+                  .hover((s) => s.opacity(0.9))
+                  .on_mouse_down("left", stop)
                   .on_click((_e, cx) => this.openExternal(tab.path, cx))
                   .child(svg(ICON("external-link")).size(13))
                   .child("Open in Default App")
@@ -2026,7 +2097,10 @@ export default class FilesPlus extends View {
                   .text_color(t.muted)
                   .text_size(12)
                   .cursor_pointer()
+                  .role("button")
+                  .accessibility_label("Reveal in File Manager")
                   .hover((s) => s.bg(t.hover).text_color(t.foreground))
+                  .on_mouse_down("left", stop)
                   .on_click((_e, cx) => this.revealTarget(tab.path, false, cx))
                   .child("Reveal in File Manager")
               )
@@ -2083,7 +2157,10 @@ export default class FilesPlus extends View {
         .text_size(13 * scale)
         .text_color(t.foreground)
         .child(
-          TextView.markdown(`md-${tab.path}-${data.rev ?? 0}`, mdText)
+          TextView.markdown(`md-${tab.path}-${data.rev ?? 0}-${this.fontScale}`, mdText)
+            .w_full()
+            .text_size(13 * scale)
+            .text_color(t.foreground)
             .raw_html(false)
             .selectable(true)
             .on_link_click((url, cx) => {
@@ -2168,15 +2245,17 @@ export default class FilesPlus extends View {
                 .min_w(0)
                 .min_h(0)
                 .when(this.tabState.tabs.length > 0, (v) => v.child(this.renderTabs(t)))
-                .when(Boolean(activeTab), (v) => v.child(this.renderToolbar(t, activeTab, activeData)))
+                .when(Boolean(activeTab), (v) => v.child(this.renderToolbar(t, activeTab, activeData, viewerWidth)))
                 .when(Boolean(activeData?.conflict || activeData?.diskChanged), (v) =>
                   v.child(
                     h_flex()
                       .id("files-conflict-banner")
-                      .h(30)
+                      .min_h(30)
                       .flex_none()
                       .px(12)
+                      .py(4)
                       .gap(8)
+                      .flex_wrap()
                       .items_center()
                       .bg(t.raised)
                       .border_b(1)
@@ -2197,6 +2276,10 @@ export default class FilesPlus extends View {
                           .border_1()
                           .border_color(t.border)
                           .cursor_pointer()
+                          .role("button")
+                          .accessibility_label("Reload file from disk")
+                          .hover((s) => s.bg(t.hover).text_color(t.foreground))
+                          .on_mouse_down("left", stop)
                           .on_click((_e, cx2) => this.reloadTab(activeTab.path, cx2))
                           .child("Reload")
                       )
@@ -2210,6 +2293,10 @@ export default class FilesPlus extends View {
                             .bg(t.blocked)
                             .text_color(t.solid_foreground)
                             .cursor_pointer()
+                            .role("button")
+                            .accessibility_label("Overwrite file on disk")
+                            .hover((s) => s.opacity(0.9))
+                            .on_mouse_down("left", stop)
                             .on_click((_e, cx2) => cx2.spawn((cx3) => this.saveTab(activeTab.path, cx3, { overwrite: true })))
                             .child("Overwrite")
                         )
