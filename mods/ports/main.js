@@ -3,7 +3,7 @@
 // Its foot is the sidebar's last row, "Working N" (moved here from the inbox so it stays last), opening the graph.
 // Polls every 5 s (lsof, ps, and git rev-parse once per agent folder) while the sidebar is open, and re-renders when
 // the rows change. The one motion: Working's spinner turns (natively) while an agent works. The inbox sizes this block
-// (rows right under its cards, the slack below them, Working last); this mod publishes what it needs as shared "ports.want".
+// (Working last); this mod publishes what it needs as shared "ports.want".
 
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, Scrollbar } from "gpui-base";
@@ -77,18 +77,36 @@ export default class Ports extends View {
   }
 
   // Folded to its heading (and Working), if it has one: with no rows or an error, the saved fold (shared sidebar.folds) waits.
-  sectionFolded() { return this.rows.length > 0 && !this.error && isFolded(shared("sidebar.folds"), "ports"); }
+  sectionFolded(saved = shared("sidebar.folds")) { return this.rows.length > 0 && !this.error && isFolded(saved, "ports"); }
+
+  // Shared reads can lag a write. Wait for it to land before persisting a newer intent, using the fresh folds so
+  // we keep changes from other sections. The latest intent, not the stale chevron, determines the next click.
+  flushFold(saved) {
+    if (this.foldIntent === undefined) return;
+    const folded = isFolded(saved, "ports");
+    if (this.foldSent !== undefined && this.foldSent !== folded) return;
+    this.foldSent = undefined;
+    if (this.foldIntent === folded) { this.foldIntent = undefined; return; }
+    this.foldSent = this.foldIntent;
+    setShared("sidebar.folds", withFold(saved, "ports", this.foldSent));
+  }
 
   // Its heading was clicked. Folding gives back a keyboard that was here.
   toggleSection() {
-    const fold = !this.sectionFolded();
-    setShared("sidebar.folds", withFold(shared("sidebar.folds"), "ports", fold));
+    const saved = shared("sidebar.folds");
+    const fold = !(this.foldIntent ?? isFolded(saved, "ports"));
+    this.foldIntent = fold;
+    this.flushFold(saved);
     if (fold && this.fh.is_focused()) back();
   }
 
   // Every way we take the keyboard here: folded, it opens first.
   takeKeys() {
-    if (this.sectionFolded()) setShared("sidebar.folds", withFold(shared("sidebar.folds"), "ports", false));
+    const saved = shared("sidebar.folds");
+    if (this.foldIntent ?? this.sectionFolded(saved)) {
+      this.foldIntent = false;
+      this.flushFold(saved);
+    }
     this.fh.focus();
   }
 
@@ -298,7 +316,9 @@ export default class Ports extends View {
     if (isOff() && !this.off) { this.rows = []; this.error = null; this.sig = null; this.publishKeys([]); }
     else if (!isOff() && this.off) cx.timer.after(0, (cx) => this.poll(cx));
     this.off = isOff();
-    const t = theme(), hidden = sidebarHidden(), rows = this.rows, folded = this.sectionFolded();
+    const saved = shared("sidebar.folds");
+    this.flushFold(saved);
+    const t = theme(), hidden = sidebarHidden(), rows = this.rows, folded = this.sectionFolded(saved);
     this.want(blockHeight(rows.length, hidden, Boolean(this.error), folded));
     // The cursor stays on its row; when that row goes, it takes the row now in its place.
     let i = rows.findIndex((r) => r.key === this.cur);

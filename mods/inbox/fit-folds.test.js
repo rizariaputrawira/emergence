@@ -39,9 +39,9 @@ function sidebar({ zoom = 1, height = snap(700 * zoom), cards = 5, folded = [], 
       sized: s.saved["sidebar.sized"], folds });
     return { ...fit, "side-chats": side, portsMin: min("ports") };
   };
-  // The sections at a wrong size: a folded one not exactly at its fit (Ports only at its minimum), or any more than a pixel off.
+  // The sections at a wrong size: a folded one not exactly at its fit, or any more than a pixel off.
   s.wrong = () => {
-    const fit = s.fit(), exact = (id) => s.saved["sidebar.folds"][id] && (id !== "ports" || fit.ports === fit.portsMin);
+    const fit = s.fit(), exact = (id) => s.saved["sidebar.folds"][id];
     return IDS.filter((id) => Math.abs(s.sizes[id] - fit[id]) > (exact(id) ? 0 : 1)).map((id) => [id, s.sizes[id], fit[id]]);
   };
   stand.herdr = {
@@ -93,8 +93,8 @@ describe("a folded section a pixel off goes back to exactly its height, asked fo
   }
 });
 
-// The spare room with 2 cards, from 2 px under Ports' minimum to 3 over it, then other cards and back.
-describe("a folded Ports is exactly its minimum, or within a pixel of more room, as cards come and go:", () => {
+// More or less spare room as Inbox cards come and go must not change the folded height.
+describe("a folded Ports stays exactly at its minimum as cards come and go:", () => {
   for (const zoom of ZOOMS) for (const min of [73, 90]) test(`zoom ${zoom}, minimum ${min}`, () => {
     for (let over = -2; over <= 3; over += 0.5) {
       const height = snap((min + over + WANT.spaces[1] + WANT["side-chats"][1] + inboxHeight({ cards: 2 })) * zoom);
@@ -104,7 +104,7 @@ describe("a folded Ports is exactly its minimum, or within a pixel of more room,
         for (const off of [0, 1, -1, 2, -2]) { // put there from elsewhere
           s.move("ports", s.sizes.ports + off);
           expect({ over, cards, off, rests: s.rests(), wrong: s.wrong() }).toEqual({ over, cards, off, rests: true, wrong: [] });
-          expect(s.sizes.ports).toBeGreaterThanOrEqual(min);
+          expect(s.sizes.ports).toBe(min);
         }
       }
       expect([Math.min(...s.asks("ports")) >= min, s.saved["sidebar.sized"]]).toEqual([true, undefined]);
@@ -112,20 +112,20 @@ describe("a folded Ports is exactly its minimum, or within a pixel of more room,
   });
 });
 
-// Ports starts at 71, 2 px under its minimum of 73. If a size of 74 were exact too (portsMin + 1), it would never rest.
+// Ports starts at 71, 2 px under its minimum of 73.
 test("a folded Ports 2 px under its minimum, with spare room under a pixel, comes to rest", () => {
   const s = sidebar({ zoom: 0.9, height: 436, cards: 0, folded: ["ports"], mins: { ports: 73 }, sizes: { ports: 71 } });
   expect([s.rests(), s.wrong(), s.sizes.ports >= 73, s.saved["sidebar.sized"]]).toEqual([true, [], true, undefined]);
 });
 
-test("a folded Ports with more room is also asked for once, however often it's drawn", () => {
+test("a folded Ports with spare room stays compact and asks for its height only once", () => {
   const s = sidebar({ cards: 0, folded: ["ports"] });
   s.rests();
   const { ports } = s.sizes;
   s.log = [];
   s.move("ports", ports + 5);
   for (let i = 0; i < 5; i++) s.draw(); // on its way
-  expect([ports > 73, s.asks("ports")]).toEqual([true, [ports]]);
+  expect([ports, s.asks("ports")]).toEqual([73, [73]]);
 });
 
 for (const zoom of ZOOMS) test(`Ports folded and unfolded next to each other fold, at zoom ${zoom}: the right sizes, then no more asks, and nothing saved`, () => {
@@ -173,11 +173,11 @@ describe("a slow drag with another section folded is never pulled back 2 px, and
     }
   };
   for (const zoom of ZOOMS) for (const id of ["spaces", "side-chats"]) for (const way of [1, -1]) {
-    test(`${id} at zoom ${zoom}, ${way > 0 ? "taller" : "shorter"}, with a folded Ports filling spare room`, () => {
+    test(`${id} at zoom ${zoom}, ${way > 0 ? "taller" : "shorter"}, with compact folded Ports`, () => {
       for (const cards of [0, 2]) for (const extra of [0, 0.5, 1, 1.5, 2, 2.5]) {
         const s = sidebar({ zoom, height: snap(800 * zoom) + extra, cards, folded: ["ports"], saved: { "sidebar.sized": { ports: 120 } } });
         s.rests();
-        expect(s.sizes.ports).toBeGreaterThan(100);
+        expect(s.sizes.ports).toBe(73);
         drag(s, id, way);
         expect([s.rests(), s.wrong().filter(([other]) => other === "ports").length, s.saved["sidebar.sized"].ports]).toEqual([true, 0, 120]);
       }
@@ -229,12 +229,12 @@ describe("a size that's skipped leaves no trace:", () => {
     s.move("spaces", 240); s.frame();
     expect(s.saved["sidebar.sized"]).toEqual({ spaces: 240 });
   });
-  test("folded before its new want comes, it's still asked for its exact size, with another resize on its way", () => {
+  test("folding asks for the compact height before the new want comes, even with another resize on its way", () => {
     const s = sidebar({ sizes: { ports: 104 } });
     for (const want of [110, 103]) { s.saved = { ...s.saved, "ports.want": want }; s.draw(); }
     expect(s.asks("ports")).toEqual([110]); // 103 was skipped
     s.fold("ports"); s.draw();
-    expect(s.asks("ports")).toEqual([110, 103]);
+    expect(s.asks("ports")).toEqual([110, 73]);
   });
 });
 

@@ -79,16 +79,16 @@ switched off. The others share the height they want and the height they were las
   slowest of 102 resizes, in two runs, took 37 ms. A resize asked for just before the window is covered hasn't been measured.
 - **Heights that wait.** A folded section's dragged height isn't used or changed until the section opens. Ports'
   also waits while the Inbox is folded: with Ports dragged, a folded Inbox used to keep more than its heading. Now its
-  space goes to Ports. A switched-off Inbox's fold doesn't count.
+  space goes to Ports if Ports is open. When both are folded, the Inbox keeps the spare room. A switched-off Inbox's
+  fold doesn't count.
 - **`min`.** Herdr may refuse to make a section smaller than its block's `min`, and someone's own layout can have a
   higher one than ours. For a folded section, the Inbox asks for its heading's height (Ports': and Working's) or that
-  `min`, whichever is more. Ports also fills any spare room above that. `min` counts only if it's a number. Our
+  `min`, whichever is more. `min` counts only if it's a number. Our
   layout's `min` for Spaces is 31, its heading's height.
 - **A pixel off.** At some zooms, no whole size gives the Inbox exactly what it needs. Ports kept moving between the two
-  sizes either side, which made the sidebar flicker. An open section, or a folded Ports that's filling spare room, isn't
-  sent a size one pixel from the one it has (`resizeTo`), unless that size is 0, so it can stay a pixel off. Other
-  folded sections are exact, except a folded Inbox. It takes what's left over, so it can be a pixel off its heading's
-  height. When the column is too short for a folded Side chats (how short depends on the other sections, such as a Ports
+  sizes either side, which made the sidebar flicker. An open section isn't sent a size one pixel from the one it has
+  (`resizeTo`), except to reach zero or give Ports its first full row. Folded sections are exact, except a folded Inbox.
+  It takes what's left over. When the column is too short for a folded Side chats (how short depends on the other sections, such as a Ports
   that's been dragged taller), Side chats gets a measured size, so it can still flicker by a pixel.
 - **A known limit.** If an open section starts a pixel off (after a restart, for example), dragging it slowly further
   off can make it jump back 2 px. Ports filling spare room can also jump from rest, and more than once if it's dragged

@@ -2,8 +2,8 @@ import { isFolded } from "./fold.js";
 
 // The sidebar column shared by Spaces, the inbox and Ports (H, measured). Spaces gets the height its rows want while
 // the inbox's content still fits, but never under half of what the two share, never under 60px and never leaving the
-// inbox under 90px; Ports gets at least what its rows need (portsMin, from mods/ports), plus the slack under the
-// inbox's cards, so it sits right below them. Before the first measure (H 0): Spaces at
+// inbox under 90px; expanded Ports gets what its rows need (portsMin, from mods/ports), plus the slack under the
+// inbox's cards. Folded Ports leaves the slack to the Inbox. Before the first measure (H 0): Spaces at
 // most 285px.
 // Side chats (mods/side-chats, the last section, after Ports) is taken out first, all of what it wants (sideWant); a long
 // inbox never squeezes it (the cards scroll). A column that can't hold Spaces' 60, the inbox's 90 and Ports' minimum
@@ -11,7 +11,7 @@ import { isFolded } from "./fold.js";
 export const INBOX_MIN = 90, SPACES_MIN = 60, SPACES_FIRST = 285, SPACES_FOLDED = 31; // Spaces' heading is shorter than HEADER_H
 // A section the person dragged (sized: shared sidebar.sized, {spaces?, ports?, "side-chats"?: px}) keeps that size in
 // place of its want, as far as the column holds it with Spaces' 60 and the inbox's 90 (the saved size stays, so room
-// coming back restores it); a dragged Ports or Side chats keeps one line.
+// coming back restores it); a dragged Ports keeps its header, footer and one row when space allows.
 // inboxOff: switched off in Emergence settings, it needs no room (it still sizes the rest).
 // folds: the sections folded to their headings (foldsShown). Their dragged sizes wait until they open (heightWaits). A
 // folded Spaces is exactly spacesFolded, and a folded inbox keeps inboxFolded instead of 90 (foldedPx: a heading, or
@@ -19,21 +19,23 @@ export const INBOX_MIN = 90, SPACES_MIN = 60, SPACES_FIRST = 285, SPACES_FOLDED 
 export function splitColumn({ H, spacesWant, need, portsMin, sideWant = 0, sized = {}, inboxOff = false,
   folds = {}, spacesFolded = SPACES_FOLDED, inboxFolded = HEADER_H }) {
   const foldedSpaces = isFolded(folds, "spaces"), spacesMin = foldedSpaces ? spacesFolded : SPACES_MIN;
+  const foldedPorts = isFolded(folds, "ports");
   const inboxMin = inboxOff ? 0 : isFolded(folds, "inbox") ? inboxFolded : INBOX_MIN;
   if (inboxOff) need = 0;
   sized = Object.fromEntries(Object.entries(sized).filter(([id]) => !heightWaits(id, folds, inboxOff)));
-  // A dragged Ports or Side chats keeps one line (EMPTY_H), so neither is dragged out of sight for good. With nothing
-  // to show (Ports: Working alone, FOOT_H) its dragged size waits until it has rows again.
+  // With only Working, Ports ignores its saved height. An error needs no list viewport.
   const { ports: draggedPorts, "side-chats": draggedSide, ...others } = sized;
   sized = { ...others, ...(portsMin > FOOT_H && draggedPorts != null && { ports: draggedPorts }), ...(sideWant && draggedSide != null && { "side-chats": draggedSide }) };
-  sized = { ...sized, ...Object.fromEntries(["ports", "side-chats"].filter((k) => sized[k] != null).map((k) => [k, Math.max(EMPTY_H, sized[k])])) };
+  if (sized.ports != null) sized.ports = Math.max(portsMin >= HEADER_H + FOOT_H ? HEADER_H + FOOT_H + ROW_H : EMPTY_H, sized.ports);
+  if (sized["side-chats"] != null) sized["side-chats"] = Math.max(EMPTY_H, sized["side-chats"]);
   const min = sized.ports ?? portsMin, sideAsk = sized["side-chats"] ?? sideWant;
   const side = !sideAsk ? 0
     : H ? Math.max(0, Math.min(sideAsk, H - spacesMin - inboxMin - min)) : sideAsk;
   const rest = H ? H - side : 0, pool = rest - min;
   const spaces = foldedSpaces ? spacesFolded : Math.round(sized.spaces != null ? (rest ? Math.max(SPACES_MIN, Math.min(sized.spaces, pool - inboxMin)) : sized.spaces)
     : rest ? Math.max(SPACES_MIN, Math.min(spacesWant, pool - inboxMin, Math.max(pool - need, pool / 2))) : Math.min(spacesWant, SPACES_FIRST));
-  const ports = sized.ports != null ? (rest ? Math.max(0, Math.min(sized.ports, rest - spaces - inboxMin)) : sized.ports)
+  const ports = foldedPorts ? portsMin
+    : sized.ports != null ? (rest ? Math.max(0, Math.min(sized.ports, rest - spaces - inboxMin)) : sized.ports)
     : rest ? Math.max(min, Math.round(rest - spaces - Math.max(need, inboxMin))) : min;
   return { spaces, side, ports };
 }
@@ -46,7 +48,7 @@ export function foldsShown(saved, { portsWant, sideWant, inboxOff }) {
 }
 
 // Whether a section's dragged size waits, unused and unchanged: while it's folded and, for Ports, while the inbox is
-// too, so Ports takes the room that frees (not with the inbox switched off: its fold doesn't count then).
+// too, so expanded Ports can use the room that frees (an Inbox switched off doesn't count as folded).
 export const heightWaits = (id, folds, inboxOff) => isFolded(folds, id) || (id === "ports" && !inboxOff && isFolded(folds, "inbox"));
 
 // The height to ask for a folded section: px, or its layout node's `min` if that's more, as Herdr may refuse to go
@@ -97,8 +99,7 @@ export const endTurn = (turn, now) => (turn.at !== null && Math.abs(now - turn.a
 // needs. Each of the two nearest sizes asked for the other, so Ports flicked between them many times a second. A
 // pixel either way is zoom's rounding (as columnHeight and dragsOf read it), never worth a resize, so a one-pixel loop
 // can't start. A size of 0 always goes. A folded section goes to its exact size instead (main.js): it comes from a
-// heading or a min, not a measurement (while the column holds it), so it can't loop. A folded Ports asked for more
-// than its minimum fills measured spare room, so it gets the pixel too.
+// heading or a min, not a measurement (while the column holds it), so it can't loop.
 export function resizeTo(px, current) {
   if (current == null || px === 0) return px === current ? null : px;
   return Math.abs(px - current) > 1 ? px : null;

@@ -135,8 +135,8 @@ describe("folded sections", () => {
       const before = { ...sizes };
       expect(before).toEqual({ spaces: 300, "side-chats": 71, ports: 339 }); // and the empty Inbox's 90
       for (const [ids, want] of [[["spaces"], { spaces: 31, "side-chats": 71, ports: 608 }], [["side-chats"], { spaces: 300, "side-chats": 41, ports: 369 }],
-        [["inbox"], { spaces: 300, "side-chats": 71, ports: 388 }], [["ports"], before],
-        [["spaces", "inbox", "ports", "side-chats"], { spaces: 31, "side-chats": 41, ports: 687 }]]) {
+        [["inbox"], { spaces: 300, "side-chats": 71, ports: 388 }], [["ports"], { ...before, ports: 73 }],
+        [["spaces", "inbox", "ports", "side-chats"], { spaces: 31, "side-chats": 41, ports: 73 }]]) {
         folds(...ids); publish();
         expect(settle()).toEqual(want);
         folds(); publish();
@@ -155,10 +155,21 @@ describe("folded sections", () => {
       saved["sidebar.sized"] = { ...sized };
       expect(settle()).toEqual(sized);
       folds("spaces", "ports", "side-chats"); publish();
-      expect(settle()).toEqual({ spaces: 31, "side-chats": 41, ports: 638 });
+      expect(settle()).toEqual({ spaces: 31, "side-chats": 41, ports: 73 });
       folds(); publish();
       expect(settle()).toEqual(sized);
       expect(dragged()).toEqual(sized);
+    });
+    test("Ports reopens to at least one full row even if its saved height is below its header and footer", () => {
+      saved["sidebar.sized"] = { ports: 69 };
+      saved["ports.want"] = 223;
+      expect(settle().ports).toBe(103);
+      folds("ports"); // even before Ports publishes its shorter height
+      expect(settle().ports).toBe(73);
+      folds(); publish();
+      saved["ports.want"] = 223;
+      expect(settle().ports).toBe(103);
+      expect(dragged()).toEqual({ ports: 69 });
     });
     test("Ports with only an error has no heading: a saved fold changes nothing, its dragged height and its drags included", () => {
       saved["sidebar.sized"] = { ports: 150 };
@@ -364,7 +375,7 @@ describe("folded sections", () => {
       lands({ "side-chats": 110 }); draw();
       expect(dragged()).toEqual({ "side-chats": 110 });
       drawn();
-      expect(settle()).toEqual({ spaces: 31, "side-chats": 110, ports: 569 });
+      expect(settle()).toEqual({ spaces: 31, "side-chats": 110, ports: 73 });
     });
     test("in a turn (just after a fold or unfold), no section's drag is saved, and it's put back; after it, they all are", () => {
       for (const [before, after] of [[[], ["spaces"]], [["spaces"], []], [["inbox"], []], [[], ["ports"]]]) for (const id of ["spaces", "ports", "side-chats"]) {
@@ -521,7 +532,7 @@ describe("folded sections", () => {
       draws(3);
       expect(dragged()).toEqual({ spaces: 250, ports: 200 });
       lands(); drawn();
-      expect(settle()).toEqual({ spaces: 31, "side-chats": 71, ports: 608 });
+      expect(settle()).toEqual({ spaces: 31, "side-chats": 71, ports: 73 });
       expect(dragged()).toEqual({ spaces: 250, ports: 200 });
       lands({ "side-chats": 120 }); draw();
       expect(dragged()).toEqual({ spaces: 250, ports: 200, "side-chats": 120 });
@@ -541,14 +552,14 @@ describe("folded sections", () => {
       folds(); publish();
       expect([settle(), dragged()]).toEqual([open, { ports: 200 }]);
     });
-    test("Spaces' and Side chats' dragged heights are still used; with Ports folded too, or with no rows or an error, the Inbox is 41", () => {
+    test("Spaces' and Side chats' dragged heights are still used; only an unfolded Ports takes the Inbox's spare room", () => {
       const sized = { spaces: 250, ports: 200, "side-chats": 120 };
       saved["sidebar.sized"] = { ...sized };
       settle();
       folds("inbox"); publish();
       expect([settle(), inboxPx()]).toEqual([{ spaces: 250, ports: 389, "side-chats": 120 }, 41]);
       folds("inbox", "ports"); publish();
-      expect([settle(), inboxPx()]).toEqual([{ spaces: 250, ports: 389, "side-chats": 120 }, 41]);
+      expect([settle(), inboxPx()]).toEqual([{ spaces: 250, ports: 73, "side-chats": 120 }, 357]);
       for (const want of [32, 32 + 32]) for (const ids of [["inbox"], ["inbox", "ports"]]) {
         folds(...ids); publish();
         saved["ports.want"] = want;

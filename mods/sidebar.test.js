@@ -384,6 +384,19 @@ describe("folded Inbox", () => {
 });
 
 describe("folded Ports", () => {
+  test("two rapid clicks reopen Ports even if the first save is not visible yet", async () => {
+    const s = await live("ports");
+    const root = s.draw(), snapshot = { ...s.state };
+    stand.herdr.shared = (k) => snapshot[k];
+    s.click(root);
+    s.click(root);
+    expect(s.folds()).toEqual([{ ports: true }]);
+    stand.herdr.shared = (k) => s.state[k];
+    s.state["sidebar.folds"] = { ports: true, inbox: true };
+    s.draw();
+    expect(s.folds()).toEqual([{ ports: true }, { inbox: true }]);
+    expect(byId(s.draw(), "ports-list")).toBeDefined();
+  });
   const folded = { "sidebar.folds": { ports: true } }, rows = SECTIONS.ports.has.rows;
   test("Working stays last, with the spare height above it", async () => {
     const root = (await live("ports", { saved: folded })).draw(), [head, spare, working, ...more] = inside(root);

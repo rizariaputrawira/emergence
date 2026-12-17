@@ -56,7 +56,7 @@ sets no theme. In the sidebar:
     `sidebar.folds`, `{spaces?, inbox?, ports?, "side-chats"?: true}`, only through `shared/fold.js`, never the old
     `sidebar.folded`. A folded section stays loaded, and draws and asks for its header alone (Spaces 31px, the others
     41; Ports also keeps Working), or its block's `min` if that's more. Its dragged size (shared `sidebar.sized`) waits,
-    as Ports' does while the Inbox is folded, so folding the Inbox always frees its space. With no header (no ports or
+    as Ports' does while the Inbox is folded and Ports is open. With no header (no ports or
     an error, no side chats, the Inbox off), the saved fold waits. Folding gives back a keyboard that was there. Every
     way a section takes the keyboard opens it first (`takeKeys`); folded with the keyboard, a row key only opens it.
     Just after folds change, no size is saved as a drag, and a refused ask isn't repeated: [why](docs/implementation-notes.md#sidebar-sizes-and-folds).
@@ -69,7 +69,9 @@ sets no theme. In the sidebar:
   - **Ports** (`ports`), right under the inbox's cards: "Ports N" header (41px, as the inbox's) and its rows (30px),
     or only Working when there are none (an error takes one 32px line); the slack below; then "Working N ›" (32px, spinner glyph, still), the sidebar's last
     row. The inbox sizes the block (`splitColumn`, with Spaces): what Ports publishes in `shared("ports.want")` (header,
-    up to 5 rows, Working; never from a measured size) plus the room under the inbox's cards. Sidebar hidden: no polling.
+    up to 5 rows, Working; never from a measured size) plus the room under the inbox's cards. A saved height cannot
+    hide all rows when there is room for one. Folded Ports keeps only its header and Working; the Inbox takes the spare
+    room. Sidebar hidden: no polling.
     - A row: what it is (a 14px `muted` Lucide icon from `kindOf`: app-window web, database, bug debugger, container
       Docker, plug other), `:port` in 13px, the process name (12px `muted`), and on the right a `dim`
       globe when your network can reach it, then who: the owner's program mark (12px; half strength when only

@@ -109,16 +109,15 @@ export default class Inbox extends View {
 
   // The column is shared by Spaces, this inbox, Side chats and Ports (lib.js splitColumn): Side chats exactly what its
   // rows need (side-chats.want); Spaces the height its rows ask for (spaces.want) while the inbox's content still fits;
-  // Ports what its rows need (ports.want) plus the slack under the inbox's cards, so Working stays last.
-  // A folded section is asked for its want (the inbox's need) or its layout node's min, if that's more. A folded Ports
-  // also fills spare room, and a folded inbox gets what's left.
+  // Expanded Ports gets what its rows need (ports.want) plus spare room unless dragged.
+  // Folded Ports gets its header and Working, or the layout minimum; the Inbox gets what's left.
   fitSpaces(cx, need) {
     const ms = machines().length, sp = find(layout(), "spaces"), po = find(layout(), "ports"), sc = find(layout(), "side-chats");
     if (!sp || sp.hidden) return;
     const spacesWant = shared("spaces.want") ?? 45 + (Math.max(spaces().length, 1) + (ms > 1 ? ms : 0)) * 28;
     const portsWant = po ? shared("ports.want") ?? PORTS_FALLBACK : 0, sideAsks = sc ? shared("side-chats.want") ?? 0 : 0;
     const inboxOff = isOff(), folds = foldsShown(shared("sidebar.folds"), { portsWant, sideWant: sideAsks, inboxOff });
-    const portsMin = folds.ports ? foldedPx(po, portsWant) : portsWant, sideWant = folds["side-chats"] ? foldedPx(sc, sideAsks) : sideAsks;
+    const portsMin = folds.ports ? foldedPx(po, HEADER_H + FOOT_H) : portsWant, sideWant = folds["side-chats"] ? foldedPx(sc, sideAsks) : sideAsks;
     // What they share: this block's height plus Spaces', Side chats' and Ports' as drawn (lib columnHeight); none while one
     // of them hasn't drawn its new size yet: the next pass fits. The same mismatch MISMATCH_MS on isn't on its way (the
     // column can't hold what was asked): it's taken as drawn. A look is booked then, as nothing else may redraw.
@@ -150,7 +149,8 @@ export default class Inbox extends View {
     // doesn't show), and asking on every draw could redraw forever. One that landed (applied) asks again: it has moved.
     const tried = {};
     const resize = (n, id, to) => {
-      const exact = folds[id] && !(id === "ports" && to > portsMin); // above portsMin, Ports fills measured spare room
+      const onePortRow = HEADER_H + FOOT_H + ROW_H;
+      const exact = folds[id] || (id === "ports" && portsWant >= HEADER_H + FOOT_H && to === onePortRow && n?.size?.px < onePortRow);
       if (!n || (exact ? to === n.size?.px : resizeTo(to, n.size?.px) === null)) return;
       if (folds[id]) {
         tried[id] = JSON.stringify([to, n.size?.px, n.min, H]);
