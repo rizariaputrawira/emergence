@@ -1,8 +1,14 @@
 # Emergence
 
-A cross-platform (macOS, Linux, Windows/WSL) fork (`rizariaputrawira/emergence`, forked from `shoaibkhanz/emergence`) for running many coding agents at once. The tab bar gains seven side panels: Zed-style **Files**, **Git** (Changes, Git log, Pull requests), **Kanban**, **Agents** (repo → worktree with PR → agent → sub-agents), **Side chats**, **Excalidraw**, and **Usage** analytics across omp, Claude Code, Codex, OpenCode, pi, and Antigravity. In the sidebar, an **Inbox** holds cards for agents waiting on you, and **Quota** shows live 5h/7d plan bars. For herdr-app 0.1.15+.
+A Herdr layout based on 0.1.15 for macOS, Linux, WSL and native Windows. This fork (`rizariaputrawira/emergence`, from
+`shoaibkhanz/emergence`) has seven panels: **Files**, **Git** (Changes, Git log, Pull requests), **Kanban**,
+**Agents**, **Side**, **Excalidraw**, and **Usage**. Inbox and Quota live in the sidebar.
 
-Add it with this repo's `install.sh`, not by copying (a copy never updates): it links mods to a git clone (or copies them on Windows/WSL), which the tab bar's Update chip keeps current.
+Use this fork's `install.sh`: bootstrap clones or fast-forwards the tracked upstream; running the script from a
+checkout installs its current contents. POSIX/WSL Linux homes normally get links; native Windows, WSL Windows-drive
+homes and `HERDR_COPY_MODE=1` get copies. Merge defaults and offer the theme and skill links without taking over
+user bindings, themes or skills. See [installation details](docs/user-guide.md#installation-details) for discovery
+and overrides. For ordinary copied mods, rerun bootstrap with the same overrides to update.
 
 ## What you see
 
@@ -51,7 +57,8 @@ sets no theme. In the sidebar:
     settings hide Inbox, Ports, Side chats, and Quota (shared `sidebar.off`): Ports and Quota then stop polling, and the Inbox draws nothing but still sizes the column
     (`inboxOff`, its block's `min` is 0). Spaces' ctrl-j and Ports' ctrl-k both ask for `inbox.focus`, so each section
     writes `sidebar.keys` when it has the keyboard, and a hidden Inbox passes it on the way it was going (`pastInbox`);
-    Alt+Shift+I then goes to the next agent. Empty Ports and Side chats take no room, and keep a dragged size for when they have rows. Quota (`mods/quota`) sits above Settings, showing grouped 5h/7d plan bars for OMP, Antigravity, Claude Code, and Codex.
+    Alt+Shift+I then goes to the next agent. Empty Ports and Side chats keep dragged sizes but take no room. Quota
+    (`mods/quota`) sits above Settings for omp, Antigravity, Claude Code and Codex.
   - **Folds.** Clicking a section's name (`shared/fold-title.js`) folds it to its header, or opens it: shared
     `sidebar.folds`, `{spaces?, inbox?, ports?, "side-chats"?: true}`, only through `shared/fold.js`, never the old
     `sidebar.folded`. A folded section stays loaded, and draws and asks for its header alone (Spaces 31px, the others
@@ -61,7 +68,7 @@ sets no theme. In the sidebar:
     way a section takes the keyboard opens it first (`takeKeys`); folded with the keyboard, a row key only opens it.
     Just after folds change, no size is saved as a drag, and a refused ask isn't repeated: [why](docs/implementation-notes.md#sidebar-sizes-and-folds).
   - **Inbox** (`inbox`), the rest of the height. Its header is "Inbox N" (12px, `dim`), "N need you" (`blocked`) when any do (`shared/waiting.js` `needYou`, as the tab bar does), and on the right, as plain text,
-    the binding of `tabs-plus.attention` (⌘⇧I).
+    the binding of `tabs-plus.attention` (`Alt+Shift+I` by default).
     - Each row is 2 lines on an 8px-radius row: the program mark (14px), the branch (else the folder) in 13px
       `foreground`, and the age or "Needs you" (`blocked`); under it the task (12px `muted`), indented to the text.
     - At the foot, once anything is settled, a "Settled N" shelf.
@@ -90,14 +97,14 @@ sets no theme. In the sidebar:
   the key) and, when any agent is blocked, a `blocked` dot and "1 needs you" / "2 need you" (runs
   `tabs-plus.attention`); the space's tabs (settled ones hidden unless shown), `+`, then grouped panel buttons
   **Code** (`Files · Git`), **Agents** (`Kanban · Agents · Side`), **Tools** (`Excalidraw · Usage`), `⋯` overflow
-  (for panels unpinned in Settings › Top bar panels), unified panel sizing / terminal hide-show (`Alt+Shift+M`), Keys,
-  Settings, and OS window controls. When the clone is behind `rizariaputrawira/emergence` `main`, an **Update** chip
-  follows; clicking it pulls and reruns `install.sh`.
+  (unpinned panels and automatic narrow-width overflow; the active button stays visible), panel sizing and terminal
+  hide/show (`Alt+Shift+M`), Keys, Settings, and OS window controls. The **Update** chip is for eligible checkouts
+  behind the fork's `main` with no ahead commits.
 - **Main**: the active tab's panes (can be hidden for full-width panels via `Alt+Shift+M` and auto-restored).
 - **Side panel** (368px, 280–4000, hidden until opened; each panel keeps its width: Files 860, Git 860, Kanban 860,
   Agents 620, Side 620, Excalidraw 760, Usage 760): a stack of `files-plus`, `pr-review`, `agent-kanban`,
   `agent-graph`, `side`, `excalidraw`, `usage`.
-- **Status bar** (28px, `status-plus`, Herdr's `workspace-status` plus this Mac's numbers): left as Herdr's; on the
+- **Status bar** (28px, `status-plus`, Herdr's `workspace-status` plus local system stats): left as Herdr's; on the
   right, before the commands hint, CPU (`–` until two samples, then the mean of the last two, 10 s), memory used/total
   (GB), disk free (home volume) and battery (only on battery), each a 13px Lucide icon and 11.8px text, `muted`,
   `working` or `blocked` by level (CPU ≥ 80%; memory pressure warn / critical; disk free < 10% / 5%; battery < 20% /
@@ -160,7 +167,7 @@ handle, a click dismisses) and `dialogButton` (filled, destructive, plain), sync
     "Needs you" card that peeks at it (`terminal.peek`); working ones count in "Working N".
   - "Working N" (drawn by `ports`, so it stays the last row) is always there (N may be 0) and opens the Agents panel.
     The panel's header has an Active | All switch with each view's count (Active: all but the idle; All: every
-    agent), ← / → while it has the keyboard. However it's opened (Working N, ⌘⇧A, the tab bar) it opens on Active when
+    agent), ← / → while it has the keyboard. However it's opened (Working N, `Alt+Shift+A`, the tab bar) it opens on Active when
     an agent works or needs you, else on All (`agent-graph/lib.js` `openOnActive`), and nothing is remembered. On All, a
     6px dot by the Active count, with the count, takes `t.blocked` when an agent needs you, else `t.working` while one
     works (`activeNudge`); not once you've switched while agents were active, until all is quiet. The graph draws working agents in `t.working` (border and tint)
@@ -175,8 +182,9 @@ handle, a click dismisses) and `dialogButton` (filled, destructive, plain), sync
     list; Spaces: header 31, row 28); `mods/sidebar.test.js` fails when the copies disagree. Inbox's height is `inbox/lib.js` `inboxHeight`.
   - The inbox order drives ⌘] / ⌘[ (`setAgentOrder`).
 - **Ports.**
-  - Every 5 s: `lsof -nP -iTCP -sTCP:LISTEN -Fpcn`, `ps -axo pid=,ppid=,etime=,comm=`, the listeners' folders
-    (`lsof -a -d cwd`), and once per agent folder its git top-level. `lib.js` decides the rest (`lib.test.js`).
+  - Every 5 s when visible: macOS uses `lsof` for listeners and cwd, and `ps` for processes. Non-Mac hosts use
+    `mods/ports/ports_probe.py`: Linux/WSL uses `ss` or `lsof` and `/proc`; native Windows uses `netstat` and Win32
+    process data. Resolve Git top-level once per agent folder; `lib.js` matches servers and owners.
   - Owner: the first of this computer's terminals on the process's parent chain (shell or agent pid from
     `terminals()`); else, for a process whose parent is gone, the agent whose worktree holds its folder (deepest
     root, then the most recent) or whose Claude Code scratchpad it runs in: "probable". A root of `~` or `/` claims
@@ -187,13 +195,14 @@ handle, a click dismisses) and `dialogButton` (filled, destructive, plain), sync
   - The address is where it listens (`localhost` for every interface or both loopbacks, else `127.0.0.1`, `[::1]` or
     the IP). Ports never sends a request to a port (a login callback could take it as its answer): a table of
     database and debugger ports and names decides there's no Open.
-  - Stop lives in the card (a mod command carries no arguments): Cancel selected, then `lsof -a -p <pid> -iTCP:<port>`
-    must still show the port (else "already stopped", nothing killed), then `kill`, then a check each second for 10 s:
-    "Stopped" (it closes), or "Still running" and a notice.
+  - Stop lives in the card: Cancel selected, then recheck that the PID still holds the port (`lsof` or `ports_probe.py`).
+    Refuse on probe failure; report already stopped if the listener is gone. Use `kill` on POSIX/WSL or `taskkill`
+    on native Windows, then recheck each second for 10 s. If still running, show Retry and Force stop, both with
+    the same ownership check. No Stop for Docker.
   - Keyboard: ctrl-j from the inbox (`ports.down`; on to Side chats when there are no ports), ↑ ↓, ↵ the card, ⌫ the card
     asking Stop, ctrl-k to the inbox, ctrl-l / Esc back. The card returns the keyboard here on Esc (`emergence.over`).
 - **The sidebar, open or hidden (`tabs-plus`, in this layout only)** ([why](docs/implementation-notes.md#showing-and-hiding-the-sidebar)).
-  - ⌘B (`tabs-plus.rail`, as the top row's and tab bar's buttons) hides or shows it in one press, wherever the keyboard
+  - `Ctrl+Shift+B` (`tabs-plus.rail`, as the top row's and tab bar's buttons) hides or shows it in one press, wherever the keyboard
     is, and never changes a fold. Hiding saves an open width (shared `sidebar.width`), clears `spaces.cursor` and
     `inbox.cursor`, and runs `layout.hide` on the whole `sidebar` column, never `pane.focus`: Herdr gives a section's
     keyboard to the terminal. Showing writes shared `sidebar.shown` (the time), then `emergence.opened` (Spaces, or
@@ -204,7 +213,10 @@ handle, a click dismisses) and `dialogButton` (filled, destructive, plain), sync
   - Hidden, its sections still run but aren't drawn and get no commands: their 250ms checks don't keep asking for redraws
     (`shared/keyboard.js` `sidebarHidden`), Ports stops polling, and `tabs-plus` sets the ⌘] / ⌘[ order when it changes.
     A list drawn after a new `sidebar.shown` forgets what it missed (`decide`).
-  - `tabs-plus.hide` and `tabs-plus.show` each do one half, and never ask to move the keyboard. `tabs-plus.wide`: Git's full size.
+  - `tabs-plus.hide` and `tabs-plus.show` each do one half without asking to move focus. **Split** keeps normal
+    sidebar and terminal placement. **Wide** (`tabs-plus.wide`) hides the sidebar for Files, Git, or Kanban but keeps
+    the terminal. **Full width** hides the terminal; `Alt+Shift+M` and **Show terminal** restore it, as do tab or
+    space selection and agent jumps.
 - **Sidebar keyboard** (`"focusable": true` in both mod.json files, so `pane.go` reaches them too).
   - Spaces: ↑/↓ move an `accent` 1px ring (it stops at both ends; it stays on its row across refreshes, or moves to
     the nearest row above when its row goes), → unfolds and ← folds the repo under it, ↵ selects the space or opens
@@ -248,7 +260,8 @@ handle, a click dismisses) and `dialogButton` (filled, destructive, plain), sync
     a binding runs before `on_key_down`, so a global ctrl-j/k/l (`pane.go:*`) would otherwise take them.
   - The ring clears when the keyboard leaves: a 250ms timer compares `is_focused()` with what was drawn.
 - **Keys** (`layout:emergence`: only the emergence layout shows tabs-plus; `Alt+E` is global). `Ctrl+Shift+B` as above.
-  - `Alt+Shift+F` (Files), `Alt+Shift+R`/`G` (Git: Pull requests / Changes), `Alt+Shift+B` (Kanban), `Alt+Shift+A` (Agents), `Alt+Shift+S` (Side), `Alt+Shift+E` (Excalidraw), `Alt+Shift+U` (Usage), `Alt+Shift+M` (minimize/restore terminal) toggle the panels.
+  - Use the layout bindings in `keys.json` for panel toggles and terminal hide/show; Git has separate bindings for
+    Pull requests and Changes.
   - `Alt+Shift+/` (`mod.open:emergence-keys`, also a keyboard button after the panel buttons) lists every Emergence key: bound
     ones read live from `keys()`, the ones mods handle themselves as written (`emergence-keys/lib.js`). install.sh's
     SHADOWS lets it replace Herdr's global `Alt+Shift+/` (`app.help`, still on `/`).
@@ -266,7 +279,6 @@ handle, a click dismisses) and `dialogButton` (filled, destructive, plain), sync
     waiting (`inbox.next`; hidden, `tabs-plus` does it itself with `shared/waiting.js`, and the sidebar stays hidden). ↵ there runs
     `agent.focus` then `pane.focus` on that agent's terminal (pane.focus releases the Inbox's keyboard).
   - `Alt+Shift+O` opens Herdr's Open worktree dialog for the focused pane's repo.
-  - `Alt+E` opens Jump.
   - Opening a panel (its `Alt+Shift+*` key or the tab bar) gives it the keyboard: tabs-plus sets `shared("emergence.opened")` and
     the panel focuses itself (clicking one does too). Side's keyboard is its chat's terminal. `Alt+Shift+S` and the Side
     button focus an existing chat without auto-starting one; `Alt+/` (`side.chat`) or the `+`/Start button explicitly
@@ -286,9 +298,9 @@ handle, a click dismisses) and `dialogButton` (filled, destructive, plain), sync
 - **Tab names.** tabs-plus renames an unnamed tab after its first terminal's branch, or its repo (else folder, `~` at
   home) when the branch is main, master, trunk or develop. Names it gave, kept in `shared("tabs.auto")`, follow
   the branch; one you give (`tab.rename`) stays yours.
-- **Jump (`mods/jump`, ⌘E, an 880×580 dialog; notes: "Jump").**
+- **Jump (`mods/jump`, `Alt+E`, an 880×580 dialog).**
   - Rows (`lib.js` `jumpRows`, tested), 28px. Untyped, "Recent": the last 3 tabs shown (`jump.recent`, set by
-    tabs-plus, 100 kept), not where you are; the first is picked, so ⌘E ↵ goes back. Then "Spaces", nested as the
+    tabs-plus, 100 kept), not where you are; the first is picked, so `Alt+E` then Enter goes back. Then "Spaces", nested as the
     sidebar has them (`spaces()` order): a repo's main checkout, its worktree spaces, then checkouts no
     space has open (`git worktree list` per repo, newest commit first; past 2, "N worktrees not open",
     ↵ shows them; archived ones only while typing). A repo no space is in heads its own worktrees.
@@ -311,17 +323,18 @@ handle, a click dismisses) and `dialogButton` (filled, destructive, plain), sync
   - Click an agent to jump to it, a PR chip to open it in Pull requests, a repo to list its worktrees.
   - Drag a card to move it, empty space to pan; R resets the layout.
   - The wheel zooms, a trackpad scroll pans, ⌘-scroll zooms. The − / % / + control sits bottom-right, and the % fits.
-  - A narrow panel shows the same tree as a list (indented rows, the same numbers, ▸/▾ to fold). Claude Code and omp rows
-    add the bar's meter (2 × 8 dots), share of the point and levels: `context.py --sessions`
+  - A narrow panel shows the same tree as a list (indented rows, the same numbers, ▸/▾ to fold). Claude Code, Codex,
+    pi and omp rows can add the context meter (2 × 8 dots), share of the point and levels: `context.py --sessions`
     on the sessions `subagents.py` found, at most every 10 s while the list shows.
   - Keys: ↑/↓ select a card (worktrees and history cards too), ←/→ fold / open the selected one, A switches Active |
     All, ↵ focuses an agent (on a worktree or history card: folds it), F fits, R resets.
-  - In-process sub-agents (Claude Code's Task/Agent, omp's `task`; Herdr sees only terminals, so these come from their
+  - In-process sub-agents (Claude Code, Codex, pi and omp; Herdr sees only terminals, so these come from local
     logs through `subagents.py`) are cards under their agent, beside `hc run` ones, in both views (Active never drops
     one by itself, and a finished one never keeps its agent there). Running ones stand alone; the
     session's finished ones sit under one history card per agent, "12 earlier sub-agents" with their calls and
-    cost, folded by default; opened, their cards newest first. A Claude agent's open background shells: a dashed
-    "N shells" card (`shellItems`); one opens `shell-detail.js` (`subagents.py --shell`: command, output's end). Only those finished within Emergence settings' Sub-agent
+    cost, folded by default; opened, their cards newest first. Claude Code, Codex and omp can show background shells
+    in a dashed "N shells" card (`shellItems`); pi has none. Select one for `shell-detail.js` (`subagents.py --shell`:
+    command and available output). Only sub-agents finished within Emergence settings' Sub-agent
     history (1 day, 3 days or 1 week, the default and most; `lib.js`
     `historySince`); the panel says it reads that (shared `agent-graph.historyOffered`), which shows the row. The card: the task's title; its state line
     "Working · <what it's doing now>" (a Bash call's description, omp's intent, else "Edit <file>") or "Finished 4m";
@@ -331,10 +344,9 @@ handle, a click dismisses) and `dialogButton` (filled, destructive, plain), sync
     call, failures in red) and Files (edited and read, the picked one beside the list): [what each shows](docs/implementation-notes.md#a-sub-agents-details).
     ↑/↓ move, Space opens, f the next failed step, ↵ "Go to agent", Esc closes. `subagents.py --detail` (via `subagents.js`) reads the transcript when it opens and every 5 s
     while it runs, `--step` one call when opened; nothing is cached, and a transcript past Claude Code's ~30 days says
-    so. Claude Code and omp alike (an adapter per harness, the same events); one on another machine focuses its agent.
-    The large popup closes first. Read each refresh and every 5 s while anything works and the graph shows, in the
-    refresh's task (no timer of its own); redrawn only on a change.
-    This computer only; not pi, Codex or OpenCode yet.
+    so. Transcript detail is local-only and uses the same four adapters; remote cards focus the agent instead.
+    OpenCode and Antigravity can appear through live Herdr status without transcript details or context.
+    Read each refresh and every 5 s while anything works and the graph shows, in the refresh's task; redraw only on change.
   - Tool calls and cost: every agent and sub-agent card ends its state line with its own "⚒ 66 · ≈ $1.20" (`lib.js`
     `metricLine`); an agent's hover adds "with sub-agents: …". A worktree's chip row shows everything under it,
     cost first ("≈ $14 · ⚒ 900"). "$" is exact: omp's recorded cost, or Claude billed to an API key; "≈" is Claude
@@ -350,7 +362,7 @@ handle, a click dismisses) and `dialogButton` (filled, destructive, plain), sync
     (Settings → Grain, Off to 25%), fixed to the viewport); working and blocked cards are an opaque blend (`lib.js`
     `mix`). Header icon buttons have no box, as in every panel.
 - **Git panel** (`pr-review`): tabs Changes, Git log and Pull requests, on Pull requests at first, then the last one
-  (`git.last`). ⌘⇧R and ⌘⇧G (tabs-plus `gitKey`) open it on Pull requests or Changes, switch to it, or close it if that shows.
+  (`git.last`). `Alt+Shift+R` and `Alt+Shift+G` (tabs-plus `gitKey`) open Pull requests or Changes, switch to it, or close it if that shows.
   - Changes, read-only, no forge: the focused pane's worktree or one from its picker, its changed files, and
     the pick's diff with find. Reads and limits: [notes](docs/implementation-notes.md#the-git-panels-changes).
   - Git log, read-only, no key or forge: Changes' worktree's repo, the newest 1,000 commits of every ref and
@@ -403,11 +415,9 @@ handle, a click dismisses) and `dialogButton` (filled, destructive, plain), sync
     on All changes (their lines are the whole PR's); a refresh goes back there.
   - Hidden lines: "N lines", "Rest of the file" and the unfold button show them, as rows that can't be commented on
     (the same notes).
-  - Room: the panel-left button by the PR title hides or brings back the PR list; the header's « goes full
-    size (`tabs-plus.wide`): an open sidebar hides, the terminal keeps the sidebar's width on the left and the panel
-    takes the rest; » puts the panel's width back, and the sidebar only if « hid it and it's still hidden; showing
-    the sidebar ends full size. A press within 500 ms of the last counted is ignored (`layout()` lags `run()`). ⤢ opens
-    the same PR in a window.
+  - Room: the panel-left button toggles the PR list; ⤢ opens the review in a window. Wide leaves the terminal
+    the former sidebar width, restores the sidebar only if Wide hid it, and exits if the sidebar is shown.
+    Debounce toggles for 500 ms while `layout()` catches up with `run()`.
   - The window opens unkeyed, centred, 94% × 90% of the screen each time, resizes from its right and bottom edges
     (min 640×420) and closes on Esc: [how](docs/implementation-notes.md#the-pr-window).
 - **Excalidraw panel.**
@@ -434,9 +444,17 @@ handle, a click dismisses) and `dialogButton` (filled, destructive, plain), sync
   - Agents: skill `herdr-excalidraw` (`dot2excalidraw.py`: DOT laid out by Graphviz, every box sized by the panel's text
     metric and fixed, arrows bound, clusters as frames; `--into` adds beside what's drawn, `--open` shows it).
 - **Files panel (`mods/files-plus`).**
-  - Zed-style tree & editor: preview/pinned tabs, dirty draft preservation across workspace switches, Markdown Source/Split/Preview, inline image/SVG preview, right-click context menu, Cut/Copy/Paste clipboard, undoable Trash & Undo/Redo history, and Open in Default App / Reveal in File Manager.
+  - Tree and editor: preview and pinned tabs, dirty drafts across space switches (not restart), conflict-aware saves,
+    Markdown Source/Split/Preview, local image/SVG preview, clipboard actions, undoable trash with Undo/Redo vs
+    permanent delete, and OS open/reveal. SSH workspaces are read-only.
 - **Kanban panel (`mods/agent-kanban`).**
-  - Five columns (**Needs you**, **Working**, **Waiting**, **Done**, **Idle**), space filter, search, column toggles, Full/Summary cards, pinning, and terminal jump.
+  - Live status, not tasks: **Needs you** includes errors, **Working** is active, **Waiting** is a done/idle parent
+    with a working/blocked live child terminal, then **Done** and **Idle**. Space filter, search, column toggles,
+    Full/Summary cards, pinning, and terminal jump.
+- **Quota sidebar.** Rows summarize 5h/7d where provided; the detail popup shows provider-specific windows and reset
+  times. Poll every three minutes when shown and expanded; pause periodic polling when the sidebar is hidden or Quota
+  is folded or disabled. Mark stale results and show unavailable sources. Claude uses local credentials on Anthropic's
+  OAuth usage endpoint; Codex reads session limits; omp uses `omp usage --json --redact`; Antigravity uses `agy usage --json`.
 - **Usage panel.**
   - Range: 7d, 30d, 90d, 1y, or Custom: two typed `YYYY-MM-DD` dates, or two calendar clicks, both days
     included.
@@ -479,25 +497,25 @@ handle, a click dismisses) and `dialogButton` (filled, destructive, plain), sync
     `inbox` weight 1, `ports` px 32 and `side-chats` px 0, all min 0; `quota` px 0; `sidebar-footer` workspace-chrome `{footer: true}`)
   - `work` column (`tabs` tabs-plus 42px; `work-body` row of `main` and a `panel` column → `panel-body` stack of
     `kanban`, `files`, `graph`, `excalidraw`, `prs`, `usage`, `side`; `status` status-plus; `nav-keys` 0px `{resident: true}`; `side-keys` 0px `{resident: true}`).
-- **`mods/tabs-plus`** (clone of `tabs`):
-  - PANELS `[id, label, icon, width]`; remembers each panel's width and per-space choice; hides settled tabs; groups Code/Agents/Tools + `⋯` overflow + unified sizing (`Alt+Shift+M`).
-  - `nextCommand` handles `files`, `git-changes`, `kanban`, `graph`, `prs`, `side`, `excalidraw`, `usage`, `minimize`, `attention`, `rail`, `hide`, `show`, `back`, `worktrees` and `update`.
+- **`mods/tabs-plus`** (clone of `tabs`): `PANELS` defines `[id, label, icon, width]`; `nextCommand` routes panel,
+  sizing, sidebar, focus, worktree and update commands.
   - Tab names (`autoName`, one `git rev-parse --show-toplevel` per folder, again after 30 s if it couldn't run; a rename
     not landed in 10 s is sent again) and `jump.recent`, both from `render`.
-  - Updates: only a clone on `main` of `rizariaputrawira/emergence`; an hourly `git fetch`; the chip's click fetches again, then runs
-    `git merge --ff-only`, `install.sh` and, when needed, a layout reload: [notes](docs/implementation-notes.md#updates).
+  - Updates: Git discovery from the installed `tabs-plus` path, on `main` with the fork or legacy `herdr_mods` origin.
+    Fetch at startup and hourly; behind and not ahead shows the chip. Clicking fetches again, then fast-forwards,
+    installs and reloads as needed. No `.emergence-source` fallback for copies: [notes](docs/implementation-notes.md#updates).
 - **`mods/inbox`**: `agents()`, `terminals()` (parent), `panes()` (cwd, branch), `spaces()` (tabs, settled,
   changed_at), `keys()`, `focused()`, `shared("spaces.want" | "ports.want" | "side-chats.want")`, `setAgentOrder`,
   `run("agent.focus" | "tab.settle" | "tab.select" | "terminal.peek" | "spaces-plus.focus" | "ports.down" |
   "pane.focus")`, and `layout.resize` for the other three sections. Commands `focus`, `next`, `back`.
-- **`mods/ports`**: `exec` (`lsof`, `ps`, `git`), `terminals()` (pid, foreground, machine, parent), `agents()`,
+- **`mods/ports`**: `exec` (`git`, macOS `lsof`/`ps` or non-Mac `ports_probe.py`), `terminals()` (pid, foreground, machine, parent), `agents()`,
   `panes()`, `spaces()`, `openOverlay` (`port-card`), `shared("ports.open")`, `setShared("ports.want")`,
   `run("tabs-plus.graph" | "inbox.focus" | "side-chats.down" | "pane.focus")`. Commands
   `focus`, `down`, `up`, `back`. `lib.js` (`parseLsof`, `owner`, `servers`,
   `urlFor`, …) is pure and tested.
 - **`mods/status-plus`**: the bar (bar.js), the System popup (popup.js) and the Context popup (context-popup.js),
   picked in main.js. `exec` (`sysstats.py` across Linux/WSL `/proc` & `ss`/`lsof`, native Windows Win32 `ctypes` & `netstat`, and macOS tools; `context.py`). `lib.js` is pure and tested.
-- **`mods/port-card`**: props `{ server, who, ask }` from ports; `exec` (`ps`, `lsof`, `kill`), `open_url`,
+- **`mods/port-card`**: props `{ server, who, ask }` from ports; platform probes and `kill` or `taskkill`, `open_url`,
   `write_to_clipboard`, `run("agent.focus" | "pane.focus" | "tab.select" | "terminal.peek")`, `notify`,
   `setShared("emergence.over")`. `lib.js` copies ports' `parseLsof` / `holds`.
 - **`mods/emergence-brand`**: the sidebar's top row, from Herdr's `workspace-chrome`. `run("mod.open" | "tabs-plus.rail")`.
@@ -515,7 +533,7 @@ handle, a click dismisses) and `dialogButton` (filled, destructive, plain), sync
   in `main.js` marked `// herdr-mods:`.
 - **`mods/agent-graph`**: `lib.js` builds the tree and lays it out. It runs `git rev-parse` per folder (30s cache) and
   `gh pr list` per repo (60s), and draws edges with `PathBuilder` + `window.paint_path`. `subagents.py` (python3
-  stdlib, tested by `test_subagents.py`; runs `ps` and `git status`) takes the local claude and omp agents
+  stdlib, tested by `test_subagents.py`; runs process and Git probes) takes local Claude Code, Codex, pi and omp agents
   (`{address, pid, harness, top}`) and prints their sub-agents and recent edits, with calls, tokens and cost. Where
   each log is, reading, counting, pricing and adding a harness: [notes](docs/implementation-notes.md#the-sub-agent-reader).
 - **`mods/pr-review`**: `main.js` (the panel; Pull requests) draws with `rail-view.js`, `pr-view.js`,
@@ -523,7 +541,7 @@ handle, a click dismisses) and `dialogButton` (filled, destructive, plain), sync
   and `changes-lib.js` (pure); the Git log is `log-*.js`; `github.js` (gh api) and `gitlab.js` (glab api), the same functions and shapes, found by
   `find-forge.js`; `gitlab-map.js` maps GitLab's JSON to them (pure, tested); `lib.js` parses diffs, builds the file
   tree and handles tag bodies.
-- **`mods/quota`**: live 5h & 7d plan-quota bars (`quota.py`, `lib.js`, `popup.js`) with multi-model grouping for OMP, Antigravity, Claude Code, and Codex.
+- **`mods/quota`**: adapter data (`quota.py`), grouped model/window rows (`lib.js`) and detail display (`popup.js`).
 - **`mods/usage`**:
   - `scan.py` (+ `commits.py`, `pin.py`, `repos.py`; python3 stdlib, `git`, optional `zstd`) caches a record per session (including Antigravity);
     `output.py` (`git`, and `gh` or `glab`) adds your commits, line counts, PRs or MRs, worktrees. Every copy
@@ -531,8 +549,11 @@ handle, a click dismisses) and `dialogButton` (filled, destructive, plain), sync
   - `lib.js` does the maths: Wilson intervals, quartile levels, cost anatomy, rhythm.
   - `main.js` draws with divs only.
 - **`programs.json`**: gives omp its icon (`mods/inbox/omp.svg`, omp's MIT favicon).
-- **`keys.json`**: `layout:emergence` `Alt+Shift+A/B/E/F/G/I/M/O/R/S/U`, `Alt+Shift+/`, `Alt+Shift+,`, `Alt+/`, `Ctrl+Shift+B`; `global` `Alt+E` (`mod.open:jump`); `mod:jump` `ctrl-j`/`ctrl-k`; `mod:spaces-plus`/`inbox`/`ports`/`side-chats`/`quota` navigation; `mod:files-plus`/`agent-kanban`/`agent-graph`/`excalidraw`/`pr-review`/`usage` `ctrl-h` (`tabs-plus.back`).
-- **Windows & WSL**: `shared/exec-path.js` (`settings().wsl`) converts Windows/WSL paths and picks `python`/`python3`; `install.sh` uses copy mode with `.emergence-source` markers and `HerdrManual` discovery; `scripts/sync-windows.sh` syncs changed mods to Windows Herdr.
+- **`keys.json`**: global Jump, layout bindings and mod-local focus bindings as described above; see
+  [shortcut defaults](docs/user-guide.md#shortcuts).
+- **Windows & WSL**: `shared/exec-path.js` follows `settings().wsl` for paths and native `python` vs POSIX/WSL
+  `python3`. `install.sh` discovers `HerdrManual` and reconciles `.emergence-source` copies; `scripts/sync-windows.sh`
+  is for development copies.
 
 ## Watch out
 
@@ -542,16 +563,14 @@ handle, a click dismisses) and `dialogButton` (filled, destructive, plain), sync
   `mods/agent-graph/branch.svg` and reads tabs-plus's `jump.recent`. Several mods, `keys.json` and Inbox's key label use `tabs-plus.*` names.
   Renaming a mod over a clash means renaming these too.
 - **Programs and files outside each mod's folder.**
-  - `agent-graph`, `pr-review`: run `git` and `gh`, and post to GitHub on comment actions. `agent-graph` also runs
-    `python3` on its `subagents.py`, which reads `~/.claude` and `~/.omp` session logs and `~/.claude.json`, and runs
-    `ps` and `git status`; only file paths, short labels (a Bash call's description, omp's intent) and counts and
-    costs come out, never commands or prompts. It reads a Claude agent's environment (`ps eww`) only to tell whether
-    an approved API key bills it: just yes / no leaves, never any part of the key.
-  - `usage`: runs its `python3` scripts, which read `~/.omp`, `~/.claude`, `~/.codex`, `~/.local/share/opencode`,
-    `~/.pi`, and Antigravity logs and run `git`, `gh` and `glab`. They read counts, models, times and `git commit` and `gh pr
-    create` calls with their output, never prompts.
-- **Focus rule: closing something gives the keyboard back to where it was.** Herdr does this only for a keyboard
-  `pane.go` gave; one a mod took itself (⌘B, ⌘⇧I, a panel's key) goes to the terminal when a dialog closes. So:
+  - Graph scans emit metadata, not prompts; detail reads are on demand. The Claude billing probe reports whether an
+    approved API key is present, not the key. Usage scans local harness logs for metrics and `git commit`/`gh pr create`
+    calls and their output, not prompts. Forge reads and posted comments use `gh`/`glab`.
+  - Side copies or forks local sessions only, but can send context to a model provider and incur charges. pi/OpenCode
+    can guess the newest session in the folder. Restrictions vary by adapter. Hiding does not end a chat.
+    See [data and permissions](docs/user-guide.md#data-and-permissions).
+- **Focus rule: closing something gives the keyboard back to where it was.** After a mod takes focus itself
+  (`Ctrl+Shift+B`, `Alt+Shift+I`, a panel's key), Herdr returns focus to the terminal, not the mod:
   - The **keyboard handoff**: every **Dialog** of ours (each dialog, menu and palette: Jump, the keys, settings,
     `confirm-safe`, `row-menu`, the port card, Delete worktrees, System, a sub-agent's details) holds the keyboard
     through `shared/dialog.js`: `holdKeyboard(cx, focus)` in `init` writes shared `emergence.over` `{at, open: true}`
@@ -570,7 +589,7 @@ handle, a click dismisses) and `dialogButton` (filled, destructive, plain), sync
 - **Gotchas that bit the first build.**
   - `on_size_change` reports zoomed px: divide by `settings().zoom`.
   - A hidden or collapsed column isn't shown, so `<mod>.<command>` fails there (hidden, its mods still run).
-    So `nav-keys` lives in the work column, ⌘B in tabs-plus, and showing the sidebar uses shared values.
+    So `nav-keys` lives in the work column, `Ctrl+Shift+B` in tabs-plus, and showing the sidebar uses shared values.
   - An invisible window takes every click: host resident mods in a 0px block.
   - `hc keys` presses keys only after ~3 s without a person's keypress (bound keys count), so nav-keys gives Neovim
     its ctrl-h/j/k/l over its socket (`nvim --server … --remote-send`) and keeps `hc keys` for vim.
@@ -586,7 +605,13 @@ handle, a click dismisses) and `dialogButton` (filled, destructive, plain), sync
 
 - `herdr-app check` passes for every mod.
 - `herdr-app do layout.switch --name emergence` shows Spaces and an Inbox in the sidebar.
-- `herdr-app do tabs-plus.files`, `.prs`, `.kanban`, `.graph`, and `.usage`, each open their panel. `bun test mods shared`, `python3 mods/usage/test_scan.py`, `python3 mods/side/test_side.py`, `python3 mods/status-plus/test_context.py`, `python3 mods/status-plus/test_sysstats.py`, `python3 mods/quota/test_quota.py`, `python3 mods/agent-graph/test_subagents.py`, `bash install.test.sh`, and `bash scripts/sync-windows.test.sh` pass.
+- `herdr-app do tabs-plus.files`, `.git-changes`, `.prs`, `.kanban`, `.graph`, `.side`, `.excalidraw` and `.usage`
+  open their views. In a repo without an agent or forge account, Files previews a file and Changes displays local diffs.
+  Side doesn't launch a chat until requested; narrow-window overflow retains access to the other panels.
+- `bun test mods shared`, `python3 mods/ports/test_ports_probe.py`, and the remaining Python reader, installer and
+  sync checks pass (see [Development checks](docs/development.md#checks)).
+- A linked fork checkout behind `main` can show Update; a copied install outside Git uses bootstrap. A Stop attempt
+  with unverifiable ownership sends no kill, and periodic Quota polling pauses when hidden, folded or disabled.
 - A terminal printing `\033]7501;state=blocked:app=claude\033\\` shows a "Needs you" row. `tabs-plus.rail` then
   hides the sidebar, and the tab bar starts with a button to show it and "1 needs you"; again, and the sidebar is back
   at its width, with the keyboard in Spaces.

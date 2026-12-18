@@ -11,7 +11,7 @@ over 64 KB. The recipe says what each part does; some details of what it shows, 
 - **A show leaves a message.** A hidden section hears no commands, so `tabs-plus` writes shared values before its first
   `layout.show`: `sidebar.shown` (the time), then `emergence.opened` (`{id, at}`, as for the panels), if a section is
   to take the keyboard. The section reads them when it's drawn (`shared/keyboard-lib.js` `decide`). It takes the
-  keyboard 50 ms later if the message is under 3 s old and none of our dialogs is open by then. Without that check, ⌘B took the keyboard from the shortcuts list.
+  keyboard 50 ms later if the message is under 3 s old and none of our dialogs is open by then. Without that check, the sidebar toggle took the keyboard from the shortcuts list.
 - **`sidebar.shown` makes a list forget what it missed.** A list isn't drawn while it's hidden, so it misses dialogs
   that open and close. When it was drawn again, an old change could look new, and it could take the keyboard back for
   no reason. On its first draw after a new `sidebar.shown`, it starts again from what's true now. It keeps only which
@@ -322,13 +322,17 @@ empty; Save runs `space.rename {id, name}`), in the same kind of overlay.
 
 ## Updates
 
-- Updates: finds the clone with `git -C <appHome>/mods/tabs-plus rev-parse --show-toplevel` (or `.emergence-source` on Windows/WSL copy mode), only on `main` with `rizariaputrawira/emergence` as `origin`; at start and every hour, `git fetch` of the public HTTPS URL into
-  `origin/main` (an ssh origin would ask for a passphrase); behind with no local commits shows the chip. Its click
+- The updater runs Git from the installed `mods/tabs-plus` path to find the checkout and branch. It requires `main`
+  with `rizariaputrawira/emergence` or legacy `rizariaputrawira/herdr_mods` as `origin`. At startup and hourly it
+  fetches the fork's public HTTPS `main` into `origin/main`; the chip appears only when behind with no ahead commits. Its click
   runs one `bash -c`: fetch again, `git merge --ff-only`, `install.sh`, and `layout.switch` main → emergence when
   `mods/` or `layouts/` changed since the last whole update (`refs/emergence/updated`, so a retry after a
   half-done one still reloads) and emergence shows. A pull into the clone isn't a save Herdr sees (the mods are
   links), and switching to the shown layout is a no-op, hence the detour. `install.sh` run by hand does the same
   detour when emergence already shows, and prints how to reload by hand if a switch fails.
+
+- Ordinary copied mods outside Git cannot locate the clone. The updater does not read `.emergence-source`; it is an
+  installer ownership marker. Rerun the [bootstrap](user-guide.md#update-and-removal) with the same overrides instead.
 
 ## The sub-agent reader
 
@@ -732,6 +736,12 @@ file opens or it closes).
     start), Running ("2d 20h · N% CPU · size"; an orphan's age in `working` past an hour), Also on.
   - Buttons: Go to agent / Go to terminal, Stop, Open. The Stop question states the deciding fact and never a
     verdict: "Stop Python (pid 8035)? Its Claude session has ended. Closes :18791 and :18792."
+  - Port discovery and the ownership recheck use `lsof` on macOS (`ps` for process details); non-Mac hosts use
+    `mods/ports/ports_probe.py` (`ss` or `lsof` on Linux/WSL, `netstat` on native Windows).
+  - Cancel is selected first. Before any stop attempt, confirm the PID still holds the port: on a failed check, refuse
+    to stop; if the listener is gone, report it already stopped. Use `kill` on POSIX/WSL or `taskkill` on native Windows.
+    Recheck every second for up to ten seconds. If still running, offer Retry and Force stop (`kill -9` or `taskkill /F`),
+    both with the same ownership check. Docker listeners never get Stop.
 
 ## The PR window
 
@@ -746,9 +756,9 @@ file opens or it closes).
 
 - **The tabs.** The tab bar's Git button (`git-graph.svg`) opens `pr-review` with three tabs: Changes, Git log
   ([below](#the-git-log)) and Pull requests. The panel starts on Pull requests the first time, then on the last tab picked (`shared("git.last")`); a window
-  starts on the tab it was opened from, with Changes' worktree unless the pane has left it. ⌘⇧R (tabs-plus
+  starts on the tab it was opened from, with Changes' worktree unless the pane has left it. `Alt+Shift+R` (tabs-plus
   `gitKey`) opens the panel on Pull requests, switches to it (`shared("git.tab")`), or closes the panel if Pull
-  requests already shows; ⌘⇧G (`tabs-plus.git-changes`) does the same for Changes. A tab keeps what it has while the other shows; only what a text box or a drag was doing ends. Keys go only to the tab that shows.
+  requests already shows; `Alt+Shift+G` (`tabs-plus.git-changes`) does the same for Changes. A tab keeps what it has while the other shows; only what a text box or a drag was doing ends. Keys go only to the tab that shows.
 - **Read-only.** Changes never asks Git to change anything. Herdr's own Changes, which commits every file
   (`git add -A`), isn't in the layout: its block, button and ⌘⇧G went, and `install.sh` moves an old ⌘⇧G
   (`RETIRED`) to this tab. Changes needs no forge: it works in a repo with
@@ -803,7 +813,7 @@ file opens or it closes).
   1,000 (the log's first read, so ↵ always finds the commit listed there); an unborn head (all zeros) isn't one. Every read starts with `READ`, so a repo
   whose committed files are also a Git folder runs none of its programs (`commits.test.js`). No repo under the
   pane, no commits, or a Git error is one plain row.
-- **Matching** (`fuzzyHit`, ⌘E's one fuzzy rule). Each typed word must fit one word of the subject: the whole word,
+- **Matching** (`fuzzyHit`, Jump's `Alt+E` fuzzy rule). Each typed word must fit one word of the subject: the whole word,
   then its start, then inside it, then its letters in order from the word's first letter (`chk`: "check",
   "checkpoint"); never letters spread over several words. A commit ranks by its worst-fitting word; 4+ hex starting
   the ID ranks first, the author (same rule) last. The log's order within each. A match past the 24th character draws the subject from 12 before it, after "…". 200 rows are drawn, then "N more: keep typing": Jump draws every row it has.
@@ -837,7 +847,7 @@ file opens or it closes).
 
 - **What it is.** The Git panel's middle tab, read-only, with no key or forge: the repo of the worktree Changes shows.
   The newest 1,000 commits of every branch, remote branch, tag and worktree HEAD, in `--topo-order`, to 10,000.
-- **Another mod's commit** (`git.goto` `{ repo: a worktree's top, machine, oid: a full ID, at }`, ⌘E's `c:`). The copy
+- **Another mod's commit** (`git.goto` `{ repo: a worktree's top, machine, oid: a full ID, at }`, Jump's `Alt+E` then `c:`). The copy
   you see takes it: the Git window while it's open (the panel under it yields), else the panel, else a window when the
   layout has no panel. It opens the log with a blank filter on that commit (`openLog`), a frame later, so after any
   `git.tab` taken in the same draw; each is taken once and cleared a second later, like `git.tab`. A hidden panel

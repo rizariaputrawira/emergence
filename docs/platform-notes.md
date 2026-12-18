@@ -6,12 +6,14 @@ These notes are from Herdr 0.1.18: that a hidden column counts as not shown; wha
 
 ## Every harness, every feature
 
-Anything that reads or shows what agents do (cards, sub-agents, steps, shells, files, cost, context) is built for
-Claude Code, Codex, pi and omp together (and Antigravity where supported), never for Claude Code first. Each harness has its own reader
-(`mods/agent-graph/adapters/`, status-plus `context.py`); a feature isn't done until all four answer it, or until the
-UI says plainly that a harness has no such thing (pi has no background shells). Check it live with all four: the same
-small task in each, in throwaway repos, and a picture of the panel. What each one writes, and the traps, are in
-`implementation-notes.md` (the sub-agent reader).
+The Agents graph's sub-agent details and the context meter have four session readers: Claude Code, Codex, pi and omp
+(`mods/agent-graph/adapters/`, `mods/status-plus/context.py`). For these surfaces, check a small task in each harness
+in throwaway repos and capture the panel. Where a harness lacks a capability (pi has no background shells; Codex
+records no cost), the UI should say so. See [the sub-agent reader](implementation-notes.md#the-sub-agent-reader)
+for transcript formats and caveats.
+
+Side, Usage and Quota use separate adapters; Inbox, Kanban and Jump use live Herdr status. See the
+[README support table](../README.md#agent-support) for coverage, including OpenCode and Antigravity.
 
 ## Sizes and zoom
 
