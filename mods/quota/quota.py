@@ -24,6 +24,8 @@ import time
 import urllib.error
 import urllib.request
 
+from claude_runtime import claude_dir, read_object
+
 DEFAULT_HARNESSES = ("omp", "antigravity", "codex", "claude")
 SUBPROCESS_TIMEOUT = 15
 HTTP_TIMEOUT = 10
@@ -343,33 +345,29 @@ def parse_claude(raw: str) -> dict:
     return _ok(groups) if groups else _unavail()
 
 
+def _unexpired_token(data) -> str | None:
+    oauth = data.get("claudeAiOauth") if isinstance(data, dict) else None
+    if not isinstance(oauth, dict):
+        return None
+    token, expires = oauth.get("accessToken"), oauth.get("expiresAt")
+    if isinstance(token, str) and token and type(expires) in (int, float) and time.time() * 1000 < expires < float("inf"):
+        return token
+    return None
+
+
 def _claude_token(home: str) -> str | None:
-    cfg_dir = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(home, ".claude")
-    cred_path = os.path.join(cfg_dir, ".credentials.json")
+    cred_path = os.path.join(claude_dir(home), ".credentials.json")
     if os.path.isfile(cred_path):
-        try:
-            with open(cred_path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            oauth = data.get("claudeAiOauth") if isinstance(data, dict) else None
-            if isinstance(oauth, dict):
-                tok = oauth.get("accessToken")
-                exp = oauth.get("expiresAt")
-                if isinstance(tok, str) and tok and (not isinstance(exp, (int, float)) or exp > time.time() * 1000):
-                    return tok
-        except (OSError, ValueError):
-            pass
-    if sys.platform == "darwin":
+        return _unexpired_token(read_object(cred_path))
+    if sys.platform == "darwin" and not os.environ.get("CLAUDE_CONFIG_DIR"):
         try:
             r = subprocess.run(
                 ["security", "find-generic-password", "-s", "Claude Code-credentials", "-w"],
                 capture_output=True, text=True, timeout=5,
             )
             if r.returncode == 0 and r.stdout.strip():
-                data = json.loads(r.stdout.strip())
-                oauth = data.get("claudeAiOauth") if isinstance(data, dict) else None
-                if isinstance(oauth, dict) and isinstance(oauth.get("accessToken"), str):
-                    return oauth["accessToken"]
-        except (OSError, ValueError, subprocess.TimeoutExpired):
+                return _unexpired_token(json.loads(r.stdout))
+        except (OSError, ValueError, RecursionError, subprocess.TimeoutExpired):
             pass
     return None
 
@@ -395,8 +393,8 @@ def fetch_claude(home: str) -> dict:
         if e.code in (401, 403):
             return _unavail()
         return _err(f"Claude usage HTTP {e.code}")
-    except urllib.error.URLError as e:
-        return _err(f"Claude usage network error: {e.reason}")
+    except urllib.error.URLError:
+        return _err("Claude usage network error")
     except OSError as e:
         return _err(f"Claude usage failed: {type(e).__name__}")
 

@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 
 CLAUDE_WORKTREES = "/.claude/worktrees/"
+DRIVE_PATH = re.compile(r"^[A-Za-z]:[\\/]")
 GIT_TIMEOUT = 5
 
 
@@ -34,7 +36,9 @@ def repo_of(cwd):
 
 
 def worktree_root(folder):
-    return folder.split(CLAUDE_WORKTREES)[0] if CLAUDE_WORKTREES in folder else None
+    path = folder.replace("\\", "/") if DRIVE_PATH.match(folder) else folder
+    i = path.find(CLAUDE_WORKTREES)
+    return folder[:i] if i >= 0 else None
 
 
 def worktree_repo(root):

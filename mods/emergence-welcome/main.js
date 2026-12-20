@@ -6,6 +6,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { theme, shared, keys, run, exec, settings, knownAgents, props, closeOverlay } from "herdr";
 import { cards, command, setup, CARDS } from "./lib.js";
+import { installedByKey } from "./harness.js";
 import { holdKeyboard, DIALOG, dialogButton } from "./dialog.js";
 
 const PROMPT = "Have Codex review this branch, read-only.";
@@ -29,7 +30,9 @@ export default class EmergenceWelcome extends View {
     cx.spawn(async (cx) => {
       const [gh, dot, known] = await Promise.all([signedIn(), ok(exec("dot", ["-V"])), knownAgents().catch(() => [])]);
       this.checks = { gh, dot };
-      this.found = known.filter((a) => a.installed && AGENTS[a.key]).map((a) => AGENTS[a.key]);
+      this.found = Object.entries(installedByKey(known))
+        .filter(([key, installed]) => installed && Object.hasOwn(AGENTS, key))
+        .map(([key]) => AGENTS[key]);
       cx.notify();
     });
   }

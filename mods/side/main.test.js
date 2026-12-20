@@ -121,7 +121,9 @@ test("a throw in ⌘⇧S is said, and ⌘⌥/ still works after it", async () =>
 test("a chat keeps the terminal of the agent it's for, on a warm slot and on one whose host had to start", async () => {
   const saved = [];
   await press({ commands: [] }); // on tA's pane
-  Object.assign(stand.herdr, { setShared: (k, v) => { values[k] = v; if (k === "side.tabs") saved.push(v); },
+  const idle = stand.herdr.terminals;
+  Object.assign(stand.herdr, { terminals: () => [...idle(), { address: "tA", pid: 100 }],
+    setShared: (k, v) => { values[k] = v; if (k === "side.tabs") saved.push(v); },
     exec: async () => ({ code: 1, stdout: "", stderr: "no session" }), hc: async () => ({ code: 0, stdout: "", stderr: "" }) });
   const view = new Side();
   view.warm = () => {};
@@ -237,4 +239,66 @@ test("empty side-slots falls back to terminal.open instead of claiming all six c
   await new Side().chat(false);
   expect(notices).not.toContain("Close a side chat first");
   expect(ran.some((r) => r.startsWith("terminal.open "))).toBe(true);
+});
+
+test.each([
+  [false, "C:\\Users\\A B\\repo", "C:\\Users\\A B\\repo", "python", "C:\\Users\\A B"],
+  ["Ubuntu", "/mnt/c/Users/A B/repo", "/mnt/c/Users/A B/repo", "python3", "/mnt/c/Users/A B"],
+  ["Ubuntu", "\\\\wsl.localhost\\Ubuntu\\home\\me\\repo", "/home/me/repo", "python3", "/mnt/c/Users/A B"],
+])("Claude Side request selects Python and sends literal paths (%s %s)", async (wsl, input, cwd, python, base) => {
+  const calls = [], launched = [], host = [], notices = [];
+  const slot = !wsl ? "side-1" : input.startsWith("/") ? "side-5" : "side-6";
+  const path = (...parts) => [base, ...parts].join(wsl ? "/" : "\\");
+  const argv = [path("Claude Install", wsl ? "claude" : "claude.exe"), "--permission-mode", "plan"];
+  const session = { harness: "claude", id: "a-b", cwd };
+  let terminal = { address: "t1", pid: 100 }, lost = false;
+  slots.children = [{ id: slot }];
+  values["side.harnesses"] = {};
+  Object.assign(stand.herdr, {
+    focused: () => ({ pane: "p1", space: "s1" }),
+    panes: () => [{ pane: "p1", terminal: "t1", cwd: `${input}${wsl ? "/" : "\\"}`, program: { key: "claude-code" } }],
+    agents: () => [], spaces: () => [{ id: "s1" }], terminals: () => terminal ? [terminal] : [],
+    settings: () => ({ wsl }), window: () => ({ platform: "windows" }),
+    home: () => "C:\\Users\\A B", appHome: () => "C:\\Users\\A B\\Herdr App",
+    setShared: (k, v) => { values[k] = v; },
+    notify: (n) => notices.push(n.title),
+    run: (cmd, payload) => { if (cmd === "terminal.open") launched.push(payload); },
+    hc: async (args) => { host.push(args); return { code: 0, stdout: "", stderr: "" }; },
+    exec: async (cmd, args) => {
+      calls.push([cmd, args]);
+      const result = args[2] === "locate" ? (lost ? { error: { code: "not-found" } } : { session, confidence: "exact" })
+        : args[2] === "copy" ? { launch: { argv, cwd } } : {};
+      return { code: 0, stdout: JSON.stringify(result), stderr: "" };
+    },
+  });
+  const view = new Side(), sep = wsl ? "/" : "\\";
+  view.cx = { timer: { after: (_ms, f) => f() } };
+  view.warm = () => {};
+  const script = (file) => path("Herdr App", "mods", "side", file);
+  const data = path("Herdr App", "data", "side");
+  await view.chat(false);
+  expect(calls[0]).toEqual([python, ["-B", script("side.py"), "locate", "--json", JSON.stringify({ harness: "claude", pid: 100, cwd: cwd + sep })]]);
+  expect(calls[1]).toEqual([python, ["-B", script("side.py"), "copy", "--json", JSON.stringify({ session, pid: 100, dataDir: data })]]);
+  expect(host).toEqual([["run", "--bg", "--name", slot, "--cwd", base, "--no-parent", "--no-notify", "--",
+    python, "-B", script("host.py"), "serve", slot, data + sep + "slots"]]);
+  const [cmd, args] = calls[2];
+  expect([cmd, ...args.slice(0, -1)]).toEqual([python, "-B", script("host.py"), "send", slot, data + sep + "slots"]);
+  expect(JSON.parse(args.at(-1))).toMatchObject({ argv, cwd });
+  expect(values["side.tabs"][slot].label).toBe("Claude Code · repo");
+
+  slots.children = [];
+  terminal.foreground = { pid: 200 };
+  await view.chat(false);
+  expect(JSON.parse(calls[3][1].at(-1)).pid).toBe(200);
+  expect(launched).toMatchObject([{ argv, folder: cwd }]);
+
+  lost = true;
+  await view.chat(false);
+  expect(calls[5][1][2]).toBe("locate");
+  terminal = null;
+  await view.chat(false);
+  expect(calls).toHaveLength(6);
+  expect(host).toHaveLength(1);
+  expect(launched).toHaveLength(1);
+  expect(notices).toEqual(["Couldn't find this Claude Code session", "Couldn't find this Claude Code session"]);
 });

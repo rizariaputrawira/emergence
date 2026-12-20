@@ -14,6 +14,8 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Callable
 
+from claude_runtime import descendants, windows_processes
+
 @dataclass(frozen=True)
 class Proc:
     pid: int
@@ -26,6 +28,7 @@ class Env:
     home: str
     run: Callable[[list[str]], tuple[int, str]]  # argv -> (exit code, stdout; stderr's last line on failure)
     procs: Callable[[int], list[Proc]]  # pid -> that pid, then its descendants, breadth-first
+    native_windows: bool = False
 
 
 def procs_from(ps: str, pid: int) -> list[Proc]:
@@ -38,12 +41,16 @@ def procs_from(ps: str, pid: int) -> list[Proc]:
         p, pp, tty = int(parts[0]), int(parts[1]), parts[2]
         rows[p] = Proc(p, parts[3].split() if len(parts) > 3 else [], None if tty in ("?", "??", "-") else tty)
         kids.setdefault(pp, []).append(p)
-    out, todo = [], deque([pid])
+    if pid not in rows:
+        return []
+    out, todo, seen = [], deque([pid]), {pid}
     while todo:
         p = todo.popleft()
-        if p in rows:
-            out.append(rows[p])
-        todo.extend(kids.get(p, []))
+        out.append(rows[p])
+        for child in kids.get(p, ()):
+            if child not in seen:
+                seen.add(child)
+                todo.append(child)
     return out
 
 
@@ -56,8 +63,18 @@ def run(argv: list[str]) -> tuple[int, str]:
 
 
 def real_env() -> Env:
-    return Env(home=os.path.expanduser("~"), run=run,
-               procs=lambda pid: procs_from(run(["ps", "-axo", "pid=,ppid=,tty=,args="])[1], pid))
+    home = os.path.expanduser("~")
+    if sys.platform == "win32":
+        rows = None
+
+        def procs(pid):
+            nonlocal rows
+            if rows is None:
+                rows = windows_processes()
+            return [Proc(p, [rows[p][1]]) for p in descendants(rows, pid)]
+
+        return Env(home, run, procs, native_windows=True)
+    return Env(home, run, lambda pid: procs_from(run(["ps", "-axo", "pid=,ppid=,tty=,args="])[1], pid))
 
 
 def error(code: str, message: str) -> dict:

@@ -4,6 +4,8 @@ import os
 import sys
 import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import quota
@@ -151,6 +153,41 @@ class TestQuotaParsers(unittest.TestCase):
         self.assertEqual([g["name"] for g in res["groups"]], ["All models", "Opus"])
         self.assertEqual([w["usedPct"] for w in res["groups"][0]["windows"]], [34.0, 61.5])
         self.assertEqual(res["groups"][1]["windows"][0]["id"], "7d")
+
+    def test_claude_credentials_are_local_unexpired_and_never_printed(self):
+        token = "synthetic-token-not-for-output"
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ), \
+                patch.object(quota.subprocess, "run", return_value=MagicMock(returncode=1)), \
+                patch.object(quota.urllib.request, "urlopen") as http:
+            os.environ.pop("CLAUDE_CONFIG_DIR", None)
+            default = Path(tmp, ".claude")
+            default.mkdir()
+            cred = default / ".credentials.json"
+
+            def oauth(expires):
+                return json.dumps({"claudeAiOauth": {"accessToken": token, "expiresAt": expires}})
+
+            self.assertEqual(quota.fetch_claude(tmp)["status"], "unavailable")
+            for raw in ("{", "[]", "{}", oauth(1), oauth(None)):
+                cred.write_text(raw, encoding="utf-8")
+                self.assertEqual(quota.fetch_claude(tmp)["status"], "unavailable")
+            http.assert_not_called()
+            cred.write_text(oauth(9_999_999_999_999), encoding="utf-8")
+            http.return_value.__enter__.return_value.read.return_value = b'{"five_hour":{"utilization":34}}'
+            self.assertEqual(quota.fetch_claude(tmp)["groups"][0]["windows"][0]["usedPct"], 34)
+            self.assertEqual(http.call_args.args[0].get_header("Authorization"), f"Bearer {token}")
+            http.reset_mock()
+            custom = Path(tmp, "Custom [root]")
+            custom.mkdir()
+            os.environ["CLAUDE_CONFIG_DIR"] = str(custom)
+            self.assertEqual(quota.fetch_claude(tmp)["status"], "unavailable")
+            http.assert_not_called()
+            os.replace(cred, custom / cred.name)
+            result = quota.collect(["claude"], home=tmp)
+            self.assertEqual(result["harnesses"]["claude"]["status"], "ok")
+            self.assertNotIn(token, json.dumps(result))
+            http.side_effect = quota.urllib.error.URLError(token)
+            self.assertNotIn(token, json.dumps(quota.fetch_claude(tmp)))
 
     def test_collect_filters_harnesses(self):
         with tempfile.TemporaryDirectory() as tmp:

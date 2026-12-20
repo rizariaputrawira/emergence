@@ -20,6 +20,8 @@ import sqlite3
 import sys
 import urllib.request
 
+from claude_runtime import claude_dir, claude_glob, read_object, valid_session_id
+
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "side"))
 import side  # noqa: E402
 
@@ -33,7 +35,6 @@ KEYS = {"claude": (b'"usage"', b"compact_boundary"), "omp": (b'"usage"', b'"comp
         "codex": (b"token_count", b"turn_context")}
 PI_RESERVE = 16384  # pi's default compaction.reserveTokens
 SETTINGS_MAX = 1 << 20  # a settings file is read this far at most: a project's could be anything
-SESSION_ID = re.compile(r"^[A-Za-z0-9-]{1,64}$")  # a Claude Code session id: a path part, never a path
 JOB_ID = re.compile(r"[A-Za-z0-9_.:-]{1,128}")  # a background job's (its form isn't documented): only ever compared
 
 
@@ -128,7 +129,7 @@ def _text(path: str, limit: int = -1):
 def _json(path: str, limit: int = -1) -> dict:
     try:
         o = json.loads(_text(path, limit) or "null")
-    except ValueError:
+    except (ValueError, RecursionError):
         return {}
     return o if isinstance(o, dict) else {}
 
@@ -139,7 +140,7 @@ def _settings(path: str) -> dict:
 
 def _catalog_models(home: str):
     """(surface, fetchedAt, model) for every model in Claude Code's model catalog cache (undocumented), file by file."""
-    for f in sorted(glob.glob(os.path.join(home, ".claude", "cache", "model-catalog", "*.json"))):
+    for f in sorted(claude_glob(home, "cache", "model-catalog", "*.json")):
         o = _json(f)
         c = _dict(o, "catalog")
         for m in _dict(c, "config").get("models") or []:
@@ -186,7 +187,9 @@ def claude_setting(home: str, cwd, model, environ) -> tuple:
         return tokens(environ[ENV_KEY]), ENV_KEY
     names = [".claude/settings.local.json", ".claude/settings.json"] if _project(home, cwd) else []
     files = [(f"the project's {n}", _settings(os.path.join(cwd, n))) for n in names]
-    files.append(("~/.claude/settings.json", _settings(os.path.join(home, ".claude", "settings.json"))))
+    root = claude_dir(home)
+    label = "$CLAUDE_CONFIG_DIR" if os.environ.get("CLAUDE_CONFIG_DIR") else "~/.claude"
+    files.append((f"{label}/settings.json", _settings(os.path.join(root, "settings.json"))))
     keys = ((f"env.{ENV_KEY}", lambda s: _dict(s, "env").get(ENV_KEY)),
             (f"modelSettings.{model}.autoCompactWindow", lambda s: _dict(_dict(s, "modelSettings"), model).get("autoCompactWindow")),
             ("autoCompactWindow", lambda s: s.get("autoCompactWindow")))
@@ -408,23 +411,27 @@ def background_session(job, env) -> tuple | None:
     adapters/claude.py reads them the same way."""
     if not isinstance(job, str) or not JOB_ID.fullmatch(job):
         return None
-    found = [(f, r) for f in glob.glob(os.path.join(env.home, ".claude", "sessions", "*.json"))
-             if (r := _json(f)).get("kind") == "bg" and r.get("jobId") == job]
+    found = [(f, r) for f in claude_glob(env.home, "sessions", "*.json")
+             if (r := read_object(f)).get("kind") == "bg" and r.get("jobId") == job]
     if len(found) != 1:
         return None
     f, r = found[0]
     pid, sid = r.get("pid"), r.get("sessionId")
-    good = type(pid) is int and os.path.basename(f) == f"{pid}.json" and isinstance(sid, str) and SESSION_ID.match(sid)
+    good = type(pid) is int and os.path.basename(f) == f"{pid}.json" and valid_session_id(sid)
     return (sid, pid) if good and any(p.pid == pid for p in env.procs(pid)) else None
 
 
 def claude_owner(pid, env) -> tuple:
     """(session id, the pid it belongs to) the Claude Code under this pid shows: the background session it's parked on,
     else its own (~/.claude/sessions/<pid>.json); (None, None) without one."""
+    root = os.path.join(claude_dir(env.home), "sessions")
     for p in env.procs(int(pid)):
-        own = _json(os.path.join(env.home, ".claude", "sessions", f"{p.pid}.json"))
-        if own:
-            return background_session(own.get("parkedJobId"), env) or (own.get("sessionId"), p.pid)
+        f = os.path.join(root, f"{p.pid}.json")
+        if os.path.isfile(f):
+            own = read_object(f)
+            if valid_session_id(own.get("sessionId")) and own.get("pid", p.pid) == p.pid:
+                return background_session(own.get("parkedJobId"), env) or (own["sessionId"], p.pid)
+            break
     return None, None
 
 
@@ -433,7 +440,7 @@ def claude_locate(req: dict, env) -> dict:
     sid, owner = claude_owner(req["pid"], env) if req.get("pid") else (None, None)
     if not isinstance(sid, str):
         return {"error": {"code": "not-found", "message": "no ~/.claude/sessions/<pid>.json under this pane"}}
-    path = claude_file(env.home, sid) if SESSION_ID.match(sid) else None
+    path = claude_file(env.home, sid)
     if not path:
         return {"error": {"code": "not-found", "message": "this Claude session has no conversation yet"}}
     return {"session": {"harness": "claude", "file": path}, "confidence": "exact", "owner": owner}
@@ -442,7 +449,9 @@ def claude_locate(req: dict, env) -> dict:
 def agent_environ(pid, env) -> dict:
     """{ENV_KEY: value} when the agent's own process environment sets it (`ps eww`, as agent-graph reads it), else {}.
     Nothing else of that environment is kept."""
-    code, out = env.run(["ps", "eww", "-o", "command=", "-p", str(pid)]) if pid else (1, "")
+    if not pid or env.native_windows:
+        return {}
+    code, out = env.run(["ps", "eww", "-o", "command=", "-p", str(pid)])
     m = code == 0 and re.search(rf"(?:^|\s){ENV_KEY}=(\S+)", out)
     return {ENV_KEY: m.group(1)} if m else {}
 
@@ -460,7 +469,9 @@ def session_file(h: str, req: dict, env) -> tuple:
 
 
 def claude_file(home: str, sid):
-    return (glob.glob(os.path.join(home, ".claude", "projects", "*", f"{sid}.jsonl")) or [None])[0]
+    if not valid_session_id(sid):
+        return None
+    return next(iter(claude_glob(home, "projects", "*", f"{sid}.jsonl")), None)
 
 
 def read(req: dict, env) -> dict:
@@ -531,7 +542,7 @@ def given_file(h, session, home: str):
     if not isinstance(session, str):
         return None
     if h == "claude":
-        return claude_file(home, session) if SESSION_ID.match(session) else None
+        return claude_file(home, session)
     if h not in GIVEN_ROOTS:
         return None
     root = os.path.realpath(os.path.join(home, *GIVEN_ROOTS[h])) + os.sep

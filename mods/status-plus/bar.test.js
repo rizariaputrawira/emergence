@@ -9,6 +9,26 @@ const { ContextPopup } = await import("./context-popup.js");
 const ANSWER = { harness: "claude", model: "m", used: 182000, point: 367000, window: 1000000, estimate: true, source: "s",
   set_by: "autoCompactWindow in ~/.claude/settings.json" };
 
+test.each([
+  [false, "C:\\Users\\A B\\repo", "C:\\Users\\A B\\repo", "python", "C:\\Herdr App\\mods\\status-plus\\context.py"],
+  ["Ubuntu", "/mnt/c/Users/A B/repo", "/mnt/c/Users/A B/repo", "python3", "/mnt/c/Herdr App/mods/status-plus/context.py"],
+  ["Ubuntu", "\\\\wsl.localhost\\Ubuntu\\home\\me\\repo", "/home/me/repo", "python3", "/mnt/c/Herdr App/mods/status-plus/context.py"],
+])("focused Claude context uses the selected runtime (%s %s)", async (wsl, input, cwd, python, script) => {
+  const calls = [];
+  stand.herdr = {
+    shared: (key) => key === "status.system" ? false : undefined,
+    focused: () => ({ terminal: "t1" }), agents: () => [{ address: "t1", app: "claude-code" }],
+    terminals: () => [{ address: "t1", pid: 42, foreground: { cwd: input } }],
+    settings: () => ({ wsl }), window: () => ({ platform: "windows" }), appHome: () => "C:\\Herdr App",
+    nextCommand: () => new Promise(() => {}),
+    exec: async (cmd, args) => { calls.push([cmd, args]); return { code: 0, stdout: JSON.stringify(ANSWER) }; },
+  };
+  const cx = initCx(), bar = new Bar(cx);
+  await bar.context(cx);
+  expect(calls).toEqual([[python, ["-B", script, "--json", JSON.stringify({ harness: "claude", pid: 42, cwd })]]]);
+  expect(bar.ctx.answer).toEqual(ANSWER);
+});
+
 function drawn(answer, commands = []) {
   const opened = [];
   stand.herdr = { theme: () => colors, shared: (key) => (key === "status.system" ? false : undefined), focused: () => ({ terminal: "t1" }),

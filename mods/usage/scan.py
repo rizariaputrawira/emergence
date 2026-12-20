@@ -11,7 +11,9 @@ source file disappeared (Claude prunes history after ~30 days) stay cached.
 """
 import argparse
 import json
+import ntpath
 import os
+import posixpath
 import re
 import shutil
 import sqlite3
@@ -23,6 +25,7 @@ from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from datetime import datetime
 from urllib.parse import unquote
 
+from claude_runtime import claude_dir
 from commits import Log, commit_calls
 from pin import carry, pin_cache
 import repos as repo_memory
@@ -721,7 +724,7 @@ def scan_antigravity(home, cache, seen):
 HARNESSES = {
     "omp": lambda home, c, s: scan_tree(os.path.join(home, ".omp", "agent", "sessions"), c, s, "omp"),
     "antigravity": scan_antigravity,
-    "claude": lambda home, c, s: scan_tree(os.path.join(home, ".claude", "projects"), c, s, "claude"),
+    "claude": lambda home, c, s: scan_tree(os.path.join(claude_dir(home), "projects"), c, s, "claude"),
     "codex": scan_codex,
     "opencode": scan_opencode,
     "pi": lambda home, c, s: scan_tree(os.path.join(home, ".pi", "agent", "sessions"), c, s, "pi"),
@@ -772,14 +775,18 @@ def known_repos(cache, path):
 def place_of(repo, cwd):
     """A session's project, for display only: its repo's name, else the name of the folder it ran in, a removed
     worktree's repo (<repo>/.claude/worktrees/<name>) when that's where it was."""
-    path = repo or (str(cwd).split("/.claude/worktrees/")[0] if cwd else None)
+    folder = str(cwd) if cwd else None
+    path = repo or (repo_memory.worktree_root(folder) or folder if folder else None)
     if not path:
         return None
-    if path.rstrip("/") == os.path.expanduser("~"):
+    drive = repo_memory.DRIVE_PATH.match(path)
+    path = path.rstrip("/\\" if drive else "/")
+    if path == os.path.expanduser("~"):
         return "home folder"
     if re.match(r"^(/private)?(/tmp|/var/folders)(/|$)", path):
         return "temporary folder"  # scratch work, not a project
-    return os.path.basename(path.rstrip("/")) or None
+    basename = ntpath.basename if drive else posixpath.basename if path.startswith("/") else os.path.basename
+    return basename(path) or None
 
 
 def parent_of(key, r, cache):

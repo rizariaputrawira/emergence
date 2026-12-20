@@ -6,6 +6,7 @@ import { v_flex, h_flex } from "gpui-base";
 import { exec, theme, props, run, layout, shared, setShared, knownAgents, openOverlay, nextCommand } from "herdr";
 import { listKey } from "./keyboard-lib.js";
 import { execPath, pythonCmd } from "./exec-path.js";
+import { installedByKey } from "./harness.js";
 import { isFolded, withFold } from "./fold.js";
 import { foldTitle } from "./fold-title.js";
 import { zoom, fitWindow } from "./window-fit.js";
@@ -41,7 +42,7 @@ export default class Quota extends View {
 
     cx.spawn(async (cx) => {
       const list = await knownAgents().catch(() => []);
-      this.knownMap = Object.fromEntries(list.map((a) => [a.key, a.installed]));
+      this.knownMap = installedByKey(list);
       cx.notify();
     });
 

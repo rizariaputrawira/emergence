@@ -425,10 +425,11 @@ class BackgroundTest(Base):
                 self.record(300, "S-a", kind="interactive", parkedJobId=job)
                 self.record(400, "S-b", kind="bg", jobId=job)  # even when a record has the same
                 write(os.path.join(self.home, ".claude", "x.json"), {"pid": 400, "sessionId": "S-c", "kind": "bg", "jobId": job})
-                with unittest.mock.patch.object(claude, "load", wraps=tr.load) as load:
+                with unittest.mock.patch.object(claude, "read_object", wraps=claude.read_object) as read_object:
                     self.reads("S-a")
-                read = {os.path.realpath(c.args[0]) for c in load.call_args_list}
+                read = {os.path.realpath(c.args[0]) for c in read_object.call_args_list}
                 self.assertNotIn(os.path.join(self.home, ".claude", "x.json"), read)
+                self.assertNotIn(os.path.join(self.dir, "400.json"), read)
 
     def test_its_cost_is_counted_by_its_own_process(self):
         key = "sk-ant-api03-" + "K" * 30 + "SUFFIXSUFFIXSUFFIX20"

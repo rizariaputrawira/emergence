@@ -45,7 +45,8 @@ const ctxOn = () => shared("status.context") !== false; // the same, for the age
 async function readContext(term) {
   const t = terminals().find((x) => x.address === term), h = ctxHarness(t, agents().find((a) => a.address === term));
   if (!t || !h || t.machine != null || term.includes("/")) return null;
-  const req = JSON.stringify({ harness: h, pid: t.foreground?.pid ?? t.pid, cwd: t.foreground?.cwd ?? null });
+  const cwd = t.foreground?.cwd ?? null;
+  const req = JSON.stringify({ harness: h, pid: t.foreground?.pid ?? t.pid, cwd: h === "claude" ? toExecPath(cwd) : cwd });
   const r = await exec(pythonCmd(), ["-B", execPath("mods/status-plus/context.py"), "--json", req], EXEC).catch(() => null);
   try {
     return r?.code === 0 ? JSON.parse(r.stdout) : { harness: h, error: "context.py didn't answer" };

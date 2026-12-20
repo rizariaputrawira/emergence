@@ -188,6 +188,16 @@ class ScanTest(unittest.TestCase):
         p = self.by_id()["pi-1"]
         self.assertEqual((p["h"], p["repo"], p["commits"], p["sub"]), ("pi", None, 1, False))  # the transcript knows, even with the folder gone
 
+    def test_claude_custom_config_root_only(self):
+        custom = os.path.join(self.home, "Claude Data [test]")
+        shutil.copytree(os.path.join(self.home, ".claude"), custom)
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": custom}):
+            rows = [r for r in scan.scan(self.home)["sessions"] if r["h"] == "claude"]
+        self.assertEqual(sorted(r["sub"] for r in rows), [False, True])
+        with tempfile.TemporaryDirectory() as empty, mock.patch.dict(os.environ):
+            os.environ.pop("CLAUDE_CONFIG_DIR", None)
+            self.assertFalse(any(r["h"] == "claude" for r in scan.scan(empty)["sessions"]))
+
     def test_claude(self):
         r = self.by_id()
         c, s = r["uuid-1"], r["agent-a1"]
@@ -391,6 +401,14 @@ class PlaceTest(unittest.TestCase):
         for tmp in ("/tmp", "/private/tmp/x", "/var/folders/ab/T/y"):
             self.assertEqual(scan.place_of(None, tmp), "temporary folder")
         self.assertEqual(scan.place_of(None, os.path.expanduser("~")), "home folder")
+
+    def test_windows_worktree_place_keeps_original_repo_prefix(self):
+        for folder, expected in [(r"C:\Code\App\.claude\worktrees\topic", r"C:\Code\App"),
+                                 (r"C:/Code\App/.claude\worktrees/topic", r"C:/Code\App")]:
+            self.assertEqual(repos.worktree_root(folder), expected)
+            self.assertEqual(scan.place_of(None, folder), "App")
+        self.assertEqual(scan.place_of("C:\\Code\\App\\", None), "App")
+        self.assertEqual(scan.place_of(None, r"/code/name\with\.claude\worktrees\topic"), r"name\with\.claude\worktrees\topic")
 
 
 class GitCommitsTest(unittest.TestCase):

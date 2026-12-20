@@ -3,7 +3,11 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
+import time
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -76,18 +80,33 @@ def claude_home(tmp, pid, transcript=True):
     return tmp
 
 
-BIN = sys.executable  # an absolute program path that exists, standing in for claude
-TREE = [side.Proc(100, ["-zsh"], "ttys003"), side.Proc(200, ["sh", "-c", "claude"], "ttys003"),
-        side.Proc(300, [BIN, "--model", "opus", "--dangerously-skip-permissions", "-c"], "ttys003")]
+CLAUDE_SID = "11111111-2222-3333-4444-555555555555"
 
 
 class ClaudeTest(unittest.TestCase):
     def setUp(self):
-        import tempfile
-        self.tmp = tempfile.mkdtemp()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = tmp.name
+        self.bin = self.executable(Path(self.tmp, "PATH with spaces"))
+        self.absolute = self.bin if os.name == "nt" else self.executable(Path(self.tmp, "another installation"))
+        env_patch = patch.dict(os.environ, {"PATH": str(self.bin.parent), "CLAUDE_CONFIG_DIR": ""})
+        env_patch.start()
+        self.addCleanup(env_patch.stop)
+        self.tree = [side.Proc(100, ["-zsh"]), side.Proc(200, ["sh", "-c", "claude"]),
+                     side.Proc(300, [str(self.absolute), "--model", "opus", "--effort", "high",
+                                     "--dangerously-skip-permissions", "-c"])]
+
+    @staticmethod
+    def executable(folder):
+        folder.mkdir(parents=True, exist_ok=True)
+        exe = folder / ("claude.exe" if os.name == "nt" else "claude")
+        exe.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        exe.chmod(0o700)
+        return exe
 
     def test_locate_walks_children(self):
-        e = env(home=claude_home(self.tmp, 300), procs=lambda pid: TREE)
+        e = env(home=claude_home(self.tmp, 300), procs=lambda pid: self.tree)
         r = side.handle("locate", {"harness": "claude", "pid": 100, "cwd": "/w/margo"}, e)
         self.assertEqual(r["session"], {"harness": "claude", "id": "11111111-2222-3333-4444-555555555555",
                                         "cwd": "/w/margo"})
@@ -95,19 +114,20 @@ class ClaudeTest(unittest.TestCase):
 
     def test_copy_fresh_claude_without_transcript(self):
         # a claude writes sessions/<pid>.json at start but its transcript only at the first prompt: nothing to copy yet
-        e = env(home=claude_home(self.tmp, 300, transcript=False), procs=lambda pid: TREE)
-        session = {"harness": "claude", "id": "11111111-2222-3333-4444-555555555555", "cwd": "/w/margo"}
-        r = side.handle("copy", {"session": session, "pid": 100, "dataDir": os.path.join(self.tmp, "data")}, e)
+        e = env(home=claude_home(self.tmp, 300, transcript=False), procs=lambda pid: self.tree)
+        session = {"harness": "claude", "id": CLAUDE_SID, "cwd": "/w/margo"}
+        with patch.object(claude, "launch_prefix", side_effect=AssertionError("no transcript to launch")):
+            r = side.handle("copy", {"session": session, "pid": 100, "dataDir": os.path.join(self.tmp, "data")}, e)
         self.assertEqual(r["error"]["code"], "not-found")
 
     def test_locate_no_session_file(self):
-        e = env(home=self.tmp, procs=lambda pid: TREE)
+        e = env(home=self.tmp, procs=lambda pid: self.tree)
         r = side.handle("locate", {"harness": "claude", "pid": 100, "cwd": "/w/margo"}, e)
         self.assertEqual(r["error"]["code"], "not-found")
 
     def copy(self):
-        e = env(home=claude_home(self.tmp, 300), procs=lambda pid: TREE)
-        session = {"harness": "claude", "id": "11111111-2222-3333-4444-555555555555", "cwd": "/w/margo"}
+        e = env(home=claude_home(self.tmp, 300), procs=lambda pid: self.tree)
+        session = {"harness": "claude", "id": CLAUDE_SID, "cwd": "/w/margo"}
         return side.handle("copy", {"session": session, "pid": 100,
                                     "dataDir": os.path.join(self.tmp, "data")}, e)
 
@@ -134,8 +154,9 @@ class ClaudeTest(unittest.TestCase):
     def test_copy_is_a_read_only_fresh_session(self):
         r = self.copy()
         argv = r["launch"]["argv"]
-        self.assertEqual(argv[:4], [BIN, "--permission-mode", "plan", "--append-system-prompt-file"])
-        self.assertEqual(argv[5:], ["--model", "opus"])
+        self.assertEqual(argv[:4], [str(self.absolute), "--permission-mode", "plan", "--append-system-prompt-file"])
+        self.assertEqual(argv[5:], ["--model", "opus", "--effort", "high"])
+        self.assertNotIn("--dangerously-skip-permissions", argv)
         self.assertNotIn("--resume", argv)
         self.assertNotIn("--fork-session", argv)
         self.assertEqual(r["launch"]["cwd"], "/w/margo")
@@ -157,6 +178,7 @@ class ClaudeTest(unittest.TestCase):
         self.assertEqual(sum(len(t) for _, t in r), 50)
         self.assertGreater(len(r), 1)
 
+    @unittest.skipUnless(os.name == "posix", "POSIX permission bits")
     def test_chat_files_private(self):
         argv = self.copy()["launch"]["argv"]
         d = os.path.dirname(argv[4])
@@ -177,13 +199,88 @@ class ClaudeTest(unittest.TestCase):
                                     "dataDir": os.path.join(self.tmp, "data")}, e)["launch"]["argv"]
 
     def test_copy_carries_equals_form(self):
-        argv = self.fresh(TREE[:2] + [side.Proc(300, ["claude", "--effort=high", "--settings", "x.json"], "ttys003")])
-        self.assertEqual([argv[:4], argv[5:]], [["claude", "--permission-mode", "plan", "--append-system-prompt-file"], ["--effort=high"]])
+        argv = self.fresh(self.tree[:2] + [side.Proc(300, ["claude", "--effort=high", "--settings", "x.json"], "ttys003")])
+        self.assertEqual([argv[:4], argv[5:]], [[str(self.bin), "--permission-mode", "plan", "--append-system-prompt-file"], ["--effort=high"]])
 
     def test_copy_spaced_path_falls_back(self):
         # ps splits "/Users/x/Library/Application Support/Claude/claude" on its space: not a program to run
-        argv = self.fresh(TREE[:2] + [side.Proc(300, ["/no/such/Application", "Support/Claude/claude", "--model", "opus"])])
-        self.assertEqual(argv[:2], ["claude", "--permission-mode"])
+        argv = self.fresh(self.tree[:2] + [side.Proc(300, ["/no/such/Application", "Support/Claude/claude", "--model", "opus"])])
+        self.assertEqual(argv[:2], [str(self.bin), "--permission-mode"])
+
+    def test_missing_binary_leaves_no_private_copy(self):
+        self.bin.unlink()
+        self.tree[2] = side.Proc(300, [str(Path(sys.executable).with_name("node"))])
+        result = self.copy()
+        self.assertEqual(result, {"error": {"code": "missing-cli", "message":
+            "Claude Code isn't available here. Install Claude Code in Herdr's selected environment and restart Herdr."}})
+        self.assertFalse(Path(self.tmp, "data").exists())
+
+    def test_node_backed_session_uses_claude_entry_point(self):
+        argv = self.fresh(self.tree[:2] + [side.Proc(300, ["node", "/opt/claude/cli.js", "--model", "opus"])])
+        self.assertEqual(argv[0], str(self.bin))
+        self.assertEqual(argv[5:], ["--model", "opus"])
+
+    def test_home_launcher_when_path_is_missing(self):
+        self.bin.unlink()
+        local = self.executable(Path(self.tmp, ".local", "bin"))
+        self.assertEqual(claude.launch_prefix(["node"], self.tmp), [str(local)])
+        if os.name == "posix":
+            local.chmod(0o600)
+            self.assertEqual(claude.launch_prefix(["node"], self.tmp), [])
+
+    def test_copy_only_reads_the_session_still_owned_by_the_pane(self):
+        home = claude_home(self.tmp, 300)
+        e = env(home=home, procs=lambda pid: self.tree)
+        req = {"harness": "claude", "pid": 100}
+        found = side.handle("locate", req, e)
+        copied = {"session": found["session"], "pid": 100, "dataDir": os.path.join(home, "data")}
+        record = Path(home, ".claude", "sessions", "300.json")
+        record.write_text(json.dumps({"sessionId": "other-session", "pid": 300}), encoding="utf-8")
+        self.assertEqual(side.handle("copy", copied, e)["error"]["code"], "not-found")
+        for sid in ("../other", CLAUDE_SID + "\n", [], None):
+            record.write_text(json.dumps({"sessionId": sid, "pid": 300}), encoding="utf-8")
+            self.assertEqual(side.handle("locate", req, e)["error"]["code"], "not-found")
+        record.write_text(json.dumps({"sessionId": CLAUDE_SID, "pid": 301}), encoding="utf-8")
+        self.assertEqual(side.handle("copy", copied, e)["error"]["code"], "not-found")
+        record.write_text(json.dumps({"sessionId": CLAUDE_SID, "pid": 300}), encoding="utf-8")
+        self.assertEqual(side.handle("copy", {**copied, "pid": None}, e)["error"]["code"], "not-found")
+        record.unlink()
+        self.assertEqual(side.handle("copy", copied, e)["error"]["code"], "not-found")
+        self.assertFalse(Path(home, "data").exists())
+
+    @unittest.skipUnless(sys.platform == "win32", "native Windows PATH and npm layout")
+    def test_windows_npm_shim_is_only_a_locator(self):
+        npm = self.bin.parent
+        cwd = Path(self.tmp, "terminal cwd")
+        self.executable(cwd)
+        self.bin.unlink()
+        shim = npm / "claude.cmd"
+        shim.write_text("do not execute this", encoding="utf-8")
+        cli = npm / "node_modules" / "@anthropic-ai" / "claude-code" / "cli.js"
+        node = npm / "node.exe"
+        old = os.getcwd()
+        os.chdir(cwd)
+        try:
+            with patch.dict(os.environ, {"PATH": os.pathsep.join(("", ".", str(cwd), str(npm)))}):
+                self.assertEqual(claude.launch_prefix([], self.tmp), [])
+                cli.parent.mkdir(parents=True)
+                cli.touch()
+                self.assertEqual(claude.launch_prefix([], self.tmp), [])
+                node.touch()
+                self.assertEqual(claude.launch_prefix([], self.tmp), [str(node), str(cli)])
+                node.unlink()
+                other = Path(self.tmp, "Node install")
+                other.mkdir()
+                node = other / "node.exe"
+                node.touch()
+                os.environ["PATH"] += os.pathsep + str(other)
+                self.assertEqual(claude.launch_prefix([], self.tmp), [str(node), str(cli)])
+                local = self.executable(Path(self.tmp, ".local", "bin"))
+                self.assertEqual(claude.launch_prefix([], self.tmp), [str(local)])
+                self.executable(npm)
+                self.assertEqual(claude.launch_prefix([], self.tmp), [str(self.bin)])
+        finally:
+            os.chdir(old)
 
 OC = os.path.join(FIX, "opencode", "2.3.0")
 
@@ -477,18 +574,31 @@ class HostTest(unittest.TestCase):
         self.assertIsNone(host.take(req_path))
         self.assertFalse(os.path.exists(req_path))
 
-    def test_run_finishes(self):
-        _, stop_path = host.paths("side-1", self.dir)
-        self.assertEqual(host.run({"argv": ["true"], "cwd": self.dir}, stop_path, poll=0.05), 0)
+    def test_host_round_trips_argv_and_reuses_the_slot_after_stop(self):
+        slot = "side-1"
+        req_path, stop_path = host.paths(slot, self.dir)
+        cwd = Path(self.dir, "A folder café")
+        cwd.mkdir()
+        output = cwd / "reported args.json"
+        argv = ["hello world", "茶 'quoted' \"argument\"", "--flag"]
+        report = ("import os, sys, json; from pathlib import Path; "
+                  "Path(sys.argv[1]).write_text(json.dumps([os.getcwd(), sys.argv[2:]]), encoding='utf-8')")
+        host.send(slot, self.dir, {"argv": [sys.executable, "-c", report, str(output), *argv], "cwd": str(cwd)})
+        self.assertEqual(host.run(host.take(req_path), stop_path, poll=0.02), 0)
+        self.assertEqual(json.loads(output.read_text(encoding="utf-8")), [str(cwd.resolve()), argv])
 
-    def test_stop_ends_the_chat_not_the_host(self):
-        import time
-        _, stop_path = host.paths("side-1", self.dir)
-        host.stop("side-1", self.dir)
-        t = time.time()
-        host.run({"argv": ["sleep", "30"], "cwd": self.dir}, stop_path, poll=0.05)
-        self.assertLess(time.time() - t, 5)
+        stop = ("import sys, time; from pathlib import Path; "
+                "Path(sys.argv[1]).touch(); time.sleep(6)")
+        host.send(slot, self.dir, {"argv": [sys.executable, "-c", stop, stop_path], "cwd": str(cwd)})
+        t = time.monotonic()
+        self.assertNotEqual(host.run(host.take(req_path), stop_path, poll=0.02), 0)
+        self.assertLess(time.monotonic() - t, 5)
         self.assertFalse(os.path.exists(stop_path))
+
+        output.unlink()
+        host.send(slot, self.dir, {"argv": [sys.executable, "-c", report, str(output), "next chat"], "cwd": str(cwd)})
+        self.assertEqual(host.run(host.take(req_path), stop_path, poll=0.02), 0)
+        self.assertEqual(json.loads(output.read_text(encoding="utf-8")), [str(cwd.resolve()), ["next chat"]])
 
     def test_run_prints_intro_first(self):
         import contextlib
@@ -496,7 +606,7 @@ class HostTest(unittest.TestCase):
         _, stop_path = host.paths("side-1", self.dir)
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            host.run({"argv": ["true"], "cwd": self.dir, "intro": "INTRO LINE"}, stop_path, poll=0.05)
+            host.run({"argv": [sys.executable, "-c", "pass"], "cwd": self.dir, "intro": "INTRO LINE"}, stop_path, poll=0.05)
         self.assertIn("INTRO LINE", out.getvalue())
 
     def test_a_chat_that_fails_at_once_keeps_its_error_on_screen(self):

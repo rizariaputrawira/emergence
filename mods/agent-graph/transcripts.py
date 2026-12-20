@@ -106,12 +106,16 @@ def procs_from(ps: str, pid: int) -> list:
         p = int(parts[0])
         rows[p] = Proc(p, None if parts[2] in ("?", "??", "-") else parts[2])
         kids.setdefault(int(parts[1]), []).append(p)
-    out, todo = [], deque([pid])
+    if pid not in rows:
+        return []
+    out, todo, seen = [], deque([pid]), {pid}
     while todo:
         p = todo.popleft()
-        if p in rows:
-            out.append(rows[p])
-        todo.extend(kids.get(p, []))
+        out.append(rows[p])
+        for child in kids.get(p, ()):
+            if child not in seen:
+                seen.add(child)
+                todo.append(child)
     return out
 
 

@@ -27,8 +27,9 @@ import time
 from collections import Counter
 
 from adapters import HARNESSES
+from claude_runtime import descendants, windows_processes
 from transcripts import (
-    RUN_LABEL, STALE, V, blank, Cache, Dirty, edited, Env, error, first_line, Harness, load, metrics, ms,
+    RUN_LABEL, STALE, V, blank, Cache, Dirty, edited, Env, error, first_line, Harness, load, metrics, ms, Proc,
     lstart_ms, mtime_ms, procs_from, shell_candidates, shells_from, bash_target,
 )
 
@@ -251,8 +252,15 @@ def real_env() -> Env:
     home = os.path.expanduser("~")
     now = int(time.time() * 1000)
     ps = []  # one ps per run, only once an agent asks
+    native = sys.platform == "win32"
+    rows = None
 
     def procs(pid: int) -> list:
+        nonlocal rows
+        if native:
+            if rows is None:
+                rows = windows_processes()
+            return [Proc(p) for p in descendants(rows, pid)]
         if not ps:
             ps.append(run(["ps", "-axo", "pid=,ppid=,tty="])[1])
         return procs_from(ps[0], pid)
@@ -268,11 +276,13 @@ def real_env() -> Env:
         return out if code == 0 else None
 
     def penv(pid: int) -> str:
-        return run(["ps", "eww", "-o", "command=", "-p", str(pid)])[1]
+        return "" if native else run(["ps", "eww", "-o", "command=", "-p", str(pid)])[1]
 
     long_ps = []  # one more ps per run, only once a session's shells are asked for
 
     def shells(pid: int) -> list:
+        if native:
+            return []
         if not long_ps:
             long_ps.append(run(["env", "LC_ALL=C", "ps", "-axo", "pid=,ppid=,lstart=,command="])[1])
         kids = shell_candidates(long_ps[0], pid)  # its Bash calls only: no lsof for a session with none open
@@ -280,10 +290,12 @@ def real_env() -> Env:
         return shells_from(long_ps[0], out, pid)
 
     def started(pid: int):
-        return lstart_ms(run(["env", "LC_ALL=C", "ps", "-o", "lstart=", "-p", str(pid)])[1])
+        return None if native else lstart_ms(run(["env", "LC_ALL=C", "ps", "-o", "lstart=", "-p", str(pid)])[1])
 
     def files(pid: int) -> list:
         """Files open in pid and its descendants. lsof lists the rest when one of them has just exited."""
+        if native:
+            return []
         pids = ",".join(str(p.pid) for p in procs(pid)) or str(pid)
         return [line[1:] for line in run(["lsof", "-nP", "-Fn", "-p", pids])[1].splitlines() if line.startswith("n/")]
 

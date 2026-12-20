@@ -2,15 +2,15 @@
 prices: its transcripts hold tokens, not money)."""
 from __future__ import annotations  # stock macOS python3 is 3.9: `str | None` must not evaluate at import
 
-import glob
 import json
 import os
 import re
 import sys
 from functools import partial
 
+from claude_runtime import claude_dir, claude_glob, read_object, valid_session_id
 from transcripts import (
-    output_at, output_tail, RECENT, RUN_LABEL, STALE, _abs, bash_target, Dirty, edited, Env, error, first_line, Harness, load, metrics, mtime_ms, _parts,
+    output_at, output_tail, RECENT, RUN_LABEL, STALE, _abs, bash_target, Dirty, edited, Env, error, first_line, Harness, metrics, mtime_ms, _parts,
     _pend, PENDING, read, subagent, _text,
 )
 
@@ -219,8 +219,8 @@ def shell_detail(req: dict, env: Env, lines: int) -> dict:
     if req.get("command") is False:  # a refresh: the window keeps its command (reading it means the transcripts)
         return out
     inp, by = None, None
-    own = glob.glob(os.path.join(env.home, ".claude", "projects", "*", f"{sid}.jsonl"))[:1]
-    subs = glob.glob(os.path.join(env.home, ".claude", "projects", "*", sid, "subagents", "agent-*.jsonl"))
+    own = claude_glob(env.home, "projects", "*", f"{sid}.jsonl")[:1]
+    subs = claude_glob(env.home, "projects", "*", sid, "subagents", "agent-*.jsonl")
     for log, sub in [(x, False) for x in own] + [(x, True) for x in subs]:
         try:
             inp = background_call(log, task)
@@ -229,8 +229,7 @@ def shell_detail(req: dict, env: Env, lines: int) -> dict:
         if inp is not None:
             if sub:
                 meta_f = log[:-6] + ".meta.json"
-                meta = load(meta_f) if os.path.isfile(meta_f) else {}
-                meta = meta if isinstance(meta, dict) else {}
+                meta = read_object(meta_f)
                 by = first_line(meta.get("description")) or first_line(meta.get("agentType")) or "Sub-agent"
             break
     cmd = inp.get("command") if inp else None
@@ -272,7 +271,6 @@ def approved_key(env: Env, pid: int) -> bool:
         return False
 
 
-SESSION_ID = re.compile(r"^[A-Za-z0-9-]{1,64}$")  # a Claude session id: a path part, never a path
 JOB_ID = re.compile(r"[A-Za-z0-9_.:-]{1,128}")  # a background job's (its form isn't documented): only ever compared
 
 
@@ -290,18 +288,14 @@ def background_session(job, env: Env) -> tuple | None:
     if not isinstance(job, str) or not JOB_ID.fullmatch(job):
         return None
     found = []
-    for f in glob.glob(os.path.join(env.home, ".claude", "sessions", "*.json")):
-        try:
-            r = load(f) if os.path.isfile(f) else None
-        except (OSError, ValueError, RecursionError) as ex:  # damaged, or just gone
-            print(f"subagents: {f}: {type(ex).__name__}", file=sys.stderr)
-            continue
-        if isinstance(r, dict) and r.get("kind") == "bg" and r.get("jobId") == job:
+    for f in claude_glob(env.home, "sessions", "*.json"):
+        r = read_object(f)
+        if r.get("kind") == "bg" and r.get("jobId") == job:
             found.append((os.path.basename(f), r.get("pid"), r.get("sessionId")))
     if len(found) != 1:
         return None
     name, pid, sid = found[0]
-    good = type(pid) is int and name == f"{pid}.json" and isinstance(sid, str) and SESSION_ID.fullmatch(sid)
+    good = type(pid) is int and name == f"{pid}.json" and valid_session_id(sid)
     return (sid, pid) if good and any(p.pid == pid for p in env.procs(pid)) else None
 
 
@@ -309,15 +303,18 @@ def claude_session(a: dict, env: Env) -> tuple:
     """(sessionId, the pid it belongs to): the remembered session of an ended agent (pid None), else the one the Claude
     Code under a's foreground pid shows (a background session it's parked on, else its own), else (None, None)."""
     given = a.get("session")
-    if isinstance(given, str) and SESSION_ID.match(given):  # anything else (a path) is ignored
+    if valid_session_id(given):  # a pinned transcript as remembered by the graph
         return given, None
     if not a.get("pid"):
         return None, None
+    root = os.path.join(claude_dir(env.home), "sessions")
     for p in env.procs(int(a["pid"])):
-        f = os.path.join(env.home, ".claude", "sessions", f"{p.pid}.json")
+        f = os.path.join(root, f"{p.pid}.json")
         if os.path.isfile(f):
-            own = load(f) or {}
-            return background_session(own.get("parkedJobId"), env) or (own.get("sessionId"), p.pid)
+            own = read_object(f)
+            if valid_session_id(own.get("sessionId")) and own.get("pid", p.pid) == p.pid:
+                return background_session(own.get("parkedJobId"), env) or (own["sessionId"], p.pid)
+            break
     return None, None
 
 
@@ -332,15 +329,17 @@ def scan(a: dict, env: Env, cache: dict, dirty: Dirty) -> dict:
     named = {}  # background task id -> what started it
     top, kind = a.get("top"), cost_kind(a, env, pid)
     out["session"] = sid  # remembered by the graph, to read it after the agent ends
-    for log in glob.glob(os.path.join(env.home, ".claude", "projects", "*", f"{sid}.jsonl"))[:1]:
-        st = read(log, cache, partial(parse_claude, own=sid), mtime_ms(log), tail=True)
+    for log in claude_glob(env.home, "projects", "*", f"{sid}.jsonl")[:1]:
+        try:
+            st = read(log, cache, partial(parse_claude, own=sid), mtime_ms(log), tail=True)
+        except OSError:  # the transcript can vanish between discovery and open
+            continue
         out = {**out, "edited": edited(st, top, dirty, env.now - RECENT), **metrics(st, kind)}
         named.update({t: {**v, "by": None, "byDone": False} for t, v in st.get("bg", {}).items()})
-    for log in glob.glob(os.path.join(env.home, ".claude", "projects", "*", sid, "subagents", "agent-*.jsonl")):
+    for log in claude_glob(env.home, "projects", "*", sid, "subagents", "agent-*.jsonl"):
         try:
             meta_f = log[:-6] + ".meta.json"
-            meta = load(meta_f) if os.path.isfile(meta_f) else {}
-            meta = meta if isinstance(meta, dict) else {}
+            meta = read_object(meta_f)
             mt = mtime_ms(log)
             running = not meta.get("finished") and env.now - mt < STALE
             st = read(log, cache, parse_claude, mt, final=bool(meta.get("finished")))
@@ -365,10 +364,9 @@ def locate(req: dict, sid: str, env: Env) -> dict:
     session, pid = claude_session(req, env)
     if not session:
         return error("no-session", "Its agent's session isn't running any more.")
-    logs = glob.glob(os.path.join(env.home, ".claude", "projects", "*", session, "subagents", f"agent-{sid}.jsonl"))
-    meta_f = logs[0][:-6] + ".meta.json" if logs else ""
-    meta = load(meta_f) if meta_f and os.path.isfile(meta_f) else {}
-    return {"log": logs[0] if logs else None, "kind": cost_kind(req, env, pid), "meta": meta if isinstance(meta, dict) else {}}
+    logs = claude_glob(env.home, "projects", "*", session, "subagents", f"agent-{sid}.jsonl")
+    meta = read_object(logs[0][:-6] + ".meta.json") if logs else {}
+    return {"log": logs[0] if logs else None, "kind": cost_kind(req, env, pid), "meta": meta}
 
 
 KINDS = {"read": "read", "edit": "edit", "multiedit": "edit", "write": "edit", "notebookedit": "edit", "bash": "run",

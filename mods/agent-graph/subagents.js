@@ -3,12 +3,18 @@
 // "failed" when it couldn't run or gave no JSON), so a caller reads one shape. Each caller keeps its own policy:
 // the graph keeps its last answer on a failed scan; a sub-agent's details say what went wrong (lib historyHint).
 import { exec } from "herdr";
-import { execPath, pythonCmd } from "./exec-path.js";
+import { execPath, pythonCmd, toExecPath } from "./exec-path.js";
 
 const TIMEOUT_MS = 20000, CTX_TIMEOUT_MS = 10000;
 
+function runtimePaths(req) {
+  if (req?.harness !== "claude") return req;
+  return { ...req, cwd: toExecPath(req.cwd), top: toExecPath(req.top) };
+}
+
 async function ask(flag, req, script = "agent-graph/subagents.py", timeout = TIMEOUT_MS) {
-  const r = await exec(pythonCmd(), ["-B", execPath("mods", script), flag, JSON.stringify(req)], { timeout })
+  const payload = Array.isArray(req) ? req.map(runtimePaths) : runtimePaths(req);
+  const r = await exec(pythonCmd(), ["-B", execPath("mods", script), flag, JSON.stringify(payload)], { timeout })
     .catch((e) => ({ code: 1, stdout: "", stderr: String(e) }));
   try { return JSON.parse(r.stdout); } catch { return { error: { code: "failed", message: (r.stderr || "subagents.py gave no answer").trim().split("\n").pop() } }; }
 }

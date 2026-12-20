@@ -18,6 +18,7 @@ import { exec, hc, run, theme, props, nextCommand, focused, panes, agents, termi
 import { glyphs } from "./glyphs.js";
 import { holdKeyboard, DIALOG, dialogButton } from "./dialog.js";
 import { toExecPath, execPath, pythonCmd } from "./exec-path.js";
+import { installedByKey } from "./harness.js";
 import { NAMES, harnessOf, decide, noticeFor, tabsOf, started, claim, BANNER, withoutTab, INTRO, withoutStarting, withoutStale, sideFrame, entry } from "./lib.js";
 import { slotView, show as showSlot } from "./slots.js";
 import { holder } from "./keyboard.js";
@@ -127,16 +128,19 @@ export default class Side extends View {
         return;
       }
       if (d.action !== "open") return say(d.notice ?? { title: "Choose harnesses first" });
+      const terminal = terminals().find((t) => t.address === pane.terminal);
+      const pid = terminal?.foreground?.pid ?? terminal?.pid;
+      if (pid == null) return warn(noticeFor({ error: { code: "not-found" } }, h));
       const slotted = layoutSlots().length > 0;
       await this.warming; // a host being started for a slot must not be started twice
       const spot = slotted ? claim(withoutStarting(view(), starting, Date.now())) : null; // before any copy: a copy with nowhere to go would be left behind
       if (slotted && !spot) return say({ title: "Close a side chat first" });
-      const label = `${NAMES[h]} · ${(pane.cwd ?? "").split("/").filter(Boolean).pop()}`; // folders tell chats apart; tab names repeat
+      const folder = (pane.cwd ?? "").split(/[\\/]/).filter(Boolean).pop();
+      const label = folder ? `${NAMES[h]} · ${folder}` : NAMES[h];
       const from = pane.branch || agent?.tab_name || null; // as the inbox names an agent
       const about = { harness: h, label, from, agent: pane.terminal }; // agent: whose chat it is, for ⌘⇧S (lib entry)
       if (spot && !spot.create) { this.tab(spot.slot, about); show(spot.slot); shown = spot.slot; } // at once: its host is warm
-      const pid = terminals().find((t) => t.address === pane.terminal)?.foreground?.pid;
-      const found = await helper("locate", { harness: h, pid, cwd: pane.cwd });
+      const found = await helper("locate", { harness: h, pid, cwd: h === "claude" ? toExecPath(pane.cwd) : pane.cwd });
       if (found.error) return warn(noticeFor(found, h));
       const made = await helper("copy", { session: found.session, pid, dataDir: execPath("data/side") });
       if (made.error) return warn(noticeFor(made, h));
@@ -261,7 +265,7 @@ export default class Side extends View {
     this.known = null;
     this.chooserAt = 0;
     cx.spawn(async (cx) => {
-      this.known = Object.fromEntries((await knownAgents().catch(() => [])).map((a) => [a.key, a.installed]));
+      this.known = installedByKey(await knownAgents().catch(() => []));
       cx.notify();
     });
   }
