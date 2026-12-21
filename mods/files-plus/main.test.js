@@ -1,4 +1,7 @@
 import { describe, test, expect, beforeEach, afterEach } from "bun:test";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { stand, initCx, colors } from "../stand-ins.js";
 import { all, byId, inside, val, words, tick } from "../sidebar-setup.js";
 
@@ -247,6 +250,185 @@ describe("FilesPlus Zed behavior", () => {
     expect(view.tabState.tabs.map((t) => [t.path, t.preview])).toEqual([["b.js", false], ["a.js", true]]);
   });
 
+  test("a notebook opens read-only with ordered cells and saved output, and releases its plot on tab replacement", async () => {
+    const app = await mkdtemp(join(tmpdir(), "files-notebook-"));
+    const png = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAYAAAC56t6BAAAAEklEQVR4nGP4z8DwnwFBMKBzAOW+C/X0cRGrAAAAAElFTkSuQmCC";
+    const valid = JSON.stringify({
+      nbformat: 4,
+      cells: [
+        { cell_type: "markdown", source: ["# Experiment\n", "![tracker](https://invalid.test/a.png)"] },
+        { cell_type: "code", execution_count: 2, source: "print('done')", outputs: [
+          { output_type: "stream", name: "stdout", text: ["done\n"] },
+          { output_type: "execute_result", data: { "text/plain": "42", "text/html": "<script>hidden()</script>" } },
+          { output_type: "error", traceback: ["\x1b[31mValueError\x1b[0m", "Bad input"] },
+          { output_type: "display_data", data: { "image/png": png } },
+          { output_type: "display_data", data: { "image/png": "PHN2Zz4=", "text/plain": "Invalid plot fallback" } },
+          { output_type: "display_data", data: { "text/html": "<script>hidden()</script>" } },
+        ] },
+      ],
+    });
+    filesOnDisk["experiment.IPYNB"] = valid;
+    stand.herdr.appHome = () => app;
+    try {
+      view = makeView();
+      await flush();
+      view.render(cx);
+      stand.clicks["file-experiment.IPYNB"]({ click_count: 1 }, cx);
+      await flush();
+
+      stand.texts = [];
+      const pane = byId(view.render(cx), "notebook-experiment.IPYNB");
+      expect(words(pane)).toEqual([
+        "Jupyter notebook · Read-only", "1 · Markdown", "2 · In [2]", "stdout", "Output",
+        "Error", "Output", "Unsupported saved output",
+      ]);
+      expect(stand.texts).toEqual([
+        "# Experiment\n!\\[tracker](https://invalid.test/a.png)", "```\nprint('done')\n```",
+        "```\ndone\n\n```", "```\n42\n```", "```\nValueError\nBad input\n```", "```\nInvalid plot fallback\n```",
+      ]);
+      const rendered = all(pane).filter((node) => node?.calls?.[0]?.[0] === "image");
+      expect(rendered).toHaveLength(1);
+      const plot = join(app, rendered[0].calls[0][1]);
+      expect(await readFile(plot)).toEqual(Buffer.from(png, "base64"));
+      stand.clicks["file-font-up"]({}, cx);
+      const zoomedPlot = all(byId(view.render(cx), "notebook-experiment.IPYNB")).find((node) => node?.calls?.[0]?.[0] === "image");
+      expect([val(zoomedPlot, "w"), val(zoomedPlot, "h")]).toEqual([2, 3]);
+
+      await view.saveTab("experiment.IPYNB", cx);
+      expect(filesOnDisk["experiment.IPYNB"]).toBe(valid);
+      stand.clicks["file-a.js"]({ click_count: 1 }, cx);
+      await flush();
+      await expect(readFile(plot)).rejects.toMatchObject({ code: "ENOENT" });
+    } finally {
+      await view?.close();
+      await rm(app, { recursive: true, force: true });
+    }
+  });
+
+  test("notebook Source, Split and Preview share font controls and restore the selected mode", async () => {
+    const path = "notes.ipynb", id = `notebook-${path}`;
+    const raw = '{"nbformat":4,"cells":[{"cell_type":"markdown","source":"# Notes"}]}\n';
+    const notebookSize = (tree) => val(all(byId(tree, id)).find((node) => node?.calls?.[0]?.[0] === "markdown"), "text_size");
+    const key = (keystroke) => view.handleKey({ keystroke, modifiers: {} }, cx);
+    filesOnDisk[path] = raw;
+    view = makeView();
+    view.panelWidth = 860;
+    await flush();
+    view.render(cx);
+    stand.clicks[`file-${path}`]({ click_count: 2 }, cx);
+    await flush();
+
+    let tree = view.render(cx);
+    expect(editorSize(tree)).toBeUndefined();
+    expect(notebookSize(tree)).toBeCloseTo(13);
+    expect(words(byId(tree, "file-font-down"))).toEqual(["-"]);
+    expect(words(byId(tree, "file-font-up"))).toEqual(["+"]);
+    key("ctrl-shift-v");
+    tree = view.render(cx);
+    expect(byId(tree, id)).toBeUndefined();
+    expect(editorSize(tree)).toBeCloseTo(12);
+    expect(view.tabData.get(path).editor.options).toMatchObject({ readonly: true, language: "json", value: raw });
+    expect(await view.saveTab(path, cx)).toBe(false);
+    expect(filesOnDisk[path]).toBe(raw);
+    key("ctrl-shift-v");
+    tree = view.render(cx);
+    expect(editorSize(tree)).toBeCloseTo(12);
+    expect(notebookSize(tree)).toBeCloseTo(13);
+    key("ctrl-shift-v");
+    expect(editorSize(view.render(cx))).toBeUndefined();
+
+    stand.clicks["nb-mode-split"]({}, cx);
+    view.render(cx);
+    stand.clicks["file-font-up"]({}, cx);
+    tree = view.render(cx);
+    expect(editorSize(tree)).toBeCloseTo(13.2);
+    expect(notebookSize(tree)).toBeCloseTo(14.3);
+
+    await view.close();
+    view = makeView();
+    view.panelWidth = 860;
+    await flush();
+    tree = view.render(cx);
+    expect(fontLabel(tree)).toBe("110%");
+    expect(editorSize(tree)).toBeCloseTo(13.2);
+    expect(notebookSize(tree)).toBeCloseTo(14.3);
+
+    view.panelWidth = 360;
+    tree = view.render(cx);
+    expect(byId(tree, "nb-mode-split")).toBeUndefined();
+    expect(editorSize(tree)).toBeUndefined();
+    expect(notebookSize(tree)).toBeCloseTo(14.3);
+    view.panelWidth = 860;
+    expect(editorSize(view.render(cx))).toBeCloseTo(13.2);
+    view.panelWidth = 360;
+    key("cmd-shift-v");
+    tree = view.render(cx);
+    expect(editorSize(tree)).toBeCloseTo(13.2);
+    expect(byId(tree, id)).toBeUndefined();
+    key("ctrl-shift-v");
+    expect(editorSize(view.render(cx))).toBeUndefined();
+    key("ctrl--");
+    expect(notebookSize(view.render(cx))).toBeCloseTo(13);
+
+    view.panelWidth = 860;
+    view.render(cx);
+    stand.clicks["file-README.md"]({ click_count: 2 }, cx);
+    await flush();
+    tree = view.render(cx);
+    expect(fontLabel(tree)).toBe("100%");
+    expect(editorSize(tree)).toBeCloseTo(12);
+  });
+
+  test.each([
+    ["broken.ipynb", "{"],
+    ["legacy.ipynb", '{"nbformat":3,"worksheets":[]}'],
+  ])("%s shows a Preview error but keeps read-only JSON in Source and Split", async (path, raw) => {
+    filesOnDisk[path] = raw;
+    view = makeView();
+    view.panelWidth = 860;
+    await flush();
+    view.render(cx);
+    stand.clicks[`file-${path}`]({ click_count: 1 }, cx);
+    await flush();
+    const id = `notebook-${path}`;
+    const reason = "Invalid or unsupported Jupyter notebook (expected nbformat 4)";
+    let tree = view.render(cx);
+    expect(words(byId(tree, id))).toContain(reason);
+    expect(editorSize(tree)).toBeUndefined();
+
+    stand.clicks["nb-mode-source"]({}, cx);
+    tree = view.render(cx);
+    expect(editorSize(tree)).toBeCloseTo(12);
+    expect(byId(tree, id)).toBeUndefined();
+    expect(view.tabData.get(path).editor.options).toMatchObject({ readonly: true, value: raw });
+
+    stand.clicks["nb-mode-split"]({}, cx);
+    tree = view.render(cx);
+    expect(editorSize(tree)).toBeCloseTo(12);
+    expect(words(byId(tree, id))).toContain(reason);
+  });
+
+  test("a notebook over 4 MiB offers neither partial Source nor Preview, even for a saved Split tab", async () => {
+    const path = "large.ipynb";
+    filesOnDisk[path] = '{"nbformat":4,"cells":[]}';
+    view = makeView();
+    view.panelWidth = 860;
+    await flush();
+    view.render(cx);
+    stand.clicks[`file-${path}`]({ click_count: 1 }, cx);
+    await flush();
+    view.render(cx);
+    stand.clicks["nb-mode-split"]({}, cx);
+    filesOnDisk[path] += " ".repeat(4 * 1048576);
+    view.reloadTab(path, cx);
+    await flush();
+    const tree = view.render(cx);
+    expect(words(byId(tree, `fallback-${path}`))).toContain("Notebook exceeds the 4 MiB limit");
+    expect(editorSize(tree)).toBeUndefined();
+    expect(byId(tree, "nb-mode-source")).toBeUndefined();
+    expect(byId(tree, `notebook-${path}`)).toBeUndefined();
+  });
+
   test("editing auto-pins preview tab, sets dirty, and Cmd+S saves atomically", async () => {
     view = makeView();
     await flush();
@@ -289,6 +471,8 @@ describe("FilesPlus Zed behavior", () => {
     const editor = view.tabData.get("README.md").editor;
     expect(view.tabState.tabs[0].mdMode).toBe("source");
     expect(editorSize(tree)).toBeCloseTo(12);
+    expect(words(byId(tree, "file-font-down"))).toEqual(["-"]);
+    expect(words(byId(tree, "file-font-up"))).toEqual(["+"]);
     stand.clicks["file-font-up"]({}, cx);
     tree = view.render(cx);
     expect(editorSize(tree)).toBeCloseTo(13.2);

@@ -21,7 +21,7 @@ const BINARY_EXTS = new Set([
 
 const LANG_MAP = {
   ts: "js", tsx: "js", mts: "js", cts: "js", jsx: "js", mjs: "js", cjs: "js",
-  toml: "yaml", yml: "yaml", jsonc: "json", svelte: "html", vue: "html", htm: "html",
+  toml: "yaml", yml: "yaml", jsonc: "json", ipynb: "json", svelte: "html", vue: "html", htm: "html",
   md: "markdown", markdown: "markdown", mdx: "markdown",
 };
 
@@ -78,6 +78,7 @@ export function validateEntryName(raw, { allowNested = false } = {}) {
 
 export function fileCategory(path) {
   const ext = extOf(path);
+  if (ext === "ipynb") return "notebook";
   if (MD_EXTS.has(ext)) return "md";
   if (ext === "svg") return "svg";
   if (IMAGE_KINDS[ext]) return "image";
@@ -195,7 +196,7 @@ export function openTab(state, path, { preview = true } = {}) {
     if (!preview && tabs[idx].preview) tabs[idx] = { ...tabs[idx], preview: false };
     return { tabs, active: path };
   }
-  const entry = { path, preview: Boolean(preview), mdMode: "source", svgMode: "preview", dirty: false };
+  const entry = { path, preview: Boolean(preview), mdMode: "source", notebookMode: "preview", svgMode: "preview", dirty: false };
   if (preview) {
     const prevIdx = tabs.findIndex((t) => t.preview && !t.dirty);
     if (prevIdx >= 0) {
@@ -250,6 +251,7 @@ export function serializeSession(folders, tabState) {
       path: t.path,
       preview: Boolean(t.preview),
       mdMode: t.mdMode ?? "source",
+      notebookMode: t.notebookMode ?? "preview",
       svgMode: t.svgMode ?? "preview",
     })),
   };
@@ -265,6 +267,7 @@ export function deserializeSession(raw) {
           path: t.path,
           preview: Boolean(t.preview),
           mdMode: ["source", "split", "preview"].includes(t.mdMode) ? t.mdMode : "source",
+          notebookMode: ["source", "split", "preview"].includes(t.notebookMode) ? t.notebookMode : "preview",
           svgMode: ["preview", "source"].includes(t.svgMode) ? t.svgMode : "preview",
           dirty: false,
         }))

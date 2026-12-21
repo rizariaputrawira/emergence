@@ -115,6 +115,10 @@ across space switches, not across restart. `Ctrl+S` saves with conflict detectio
 review the conflict rather than assuming a save overwrote it. Markdown offers **Source**, **Split**, and **Preview**.
 Local PNG, JPEG, GIF, WebP, and SVG files can be previewed inline.
 
+Open Jupyter notebooks (`.ipynb`) up to 4 MiB in **Preview** (the default), inspect the read-only JSON in
+**Source**, or see both in **Split**. Preview shows Markdown and code cells, saved text output, and PNG/JPEG plots
+without running a kernel. Use **-** and **+** to resize text in both panes with the same font setting as Markdown.
+
 Use the tree's context menu to rename, move, copy, or create items. **Delete (Undoable)** goes to the panel's
 undoable trash; **Permanent Delete** asks first and cannot be undone. **Open in Default App** and
 **Reveal in File Manager** work on local files; SSH workspaces are read-only and do not have local open/reveal.

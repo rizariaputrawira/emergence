@@ -16,6 +16,7 @@ import {
   revealCommand,
 } from "./lib.js";
 import { toExecPath } from "./exec-path.js";
+import { NOTEBOOK_LIMIT, notebookTooLarge, parseNotebook, prepareNotebookPlots } from "./notebook.js";
 
 export const PICTURES_FOLDER = "data/files-plus/pictures";
 export const TRASH_FOLDER = "data/files-plus/trash";
@@ -257,9 +258,37 @@ export async function dropImageCopies(exec, copies, { platform, wsl } = {}) {
   await exec("rm", ["-f", "--", ...list], T).catch(() => {});
 }
 
+async function loadNotebook(fullPath, { on, exec, appHome, platform, wsl }) {
+  const st = await statFile(fullPath, on, { platform, wsl }, exec);
+  if (!st.exists) return { kind: "error", reason: "This file is no longer available" };
+  if (!st.isFile) return { kind: "error", reason: "Not a regular file" };
+  const incompatible = (reason) => ({ kind: "incompatible", reason, bytes: st.bytes });
+  const tooLarge = () => incompatible("Notebook exceeds the 4 MiB limit");
+  if (st.bytes > NOTEBOOK_LIMIT) return tooLarge();
+
+  // Bound the actual read as well as the stat check: the file may have changed.
+  const limit = NOTEBOOK_LIMIT + 1;
+  const result = await (!on && platform === "windows" && !wsl
+    ? exec("powershell", ["-NoProfile", "-Command",
+      `& { param($p) $r = [IO.BinaryReader]::new([IO.File]::OpenRead($p)); try { $b = $r.ReadBytes(${limit}); [Console]::OpenStandardOutput().Write($b, 0, $b.Length) } finally { $r.Dispose() } } '${psQuote(fullPath)}'`], T)
+    : exec("head", ["-c", String(limit), "--", fullPath], { on, ...T })).catch(() => null);
+  if (result?.code !== 0) return incompatible("Cannot read this notebook");
+  const raw = result.stdout ?? "";
+  if (notebookTooLarge(raw)) return tooLarge();
+  const book = parseNotebook(raw);
+  return {
+    kind: "notebook",
+    bytes: st.bytes,
+    text: raw,
+    notebook: book ? await prepareNotebookPlots(book, appHome()) : null,
+    reason: book ? null : "Invalid or unsupported Jupyter notebook (expected nbformat 4)",
+  };
+}
+
 export async function loadTabContent(root, relPath, { on, exec, readTextFile, appHome, platform, wsl }) {
   const fullPath = joinPath(root, relPath);
   const category = fileCategory(relPath);
+  if (category === "notebook") return loadNotebook(fullPath, { on, exec, appHome, platform, wsl });
   const imgKind = imageKind(relPath);
 
   if (category === "binary") {

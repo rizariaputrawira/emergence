@@ -25,6 +25,7 @@ import {
 } from "herdr";
 import { holder } from "./keyboard.js";
 import { zoom, windowSize } from "./window-fit.js";
+import { dropNotebookPlots, notebookMarkdown } from "./notebook.js";
 import {
   BACKDROP,
   baseName,
@@ -178,8 +179,13 @@ export default class FilesPlus extends View {
 
   async close() {
     this.context?.watch?.pending?.cancel();
-    for (const data of this.tabData.values()) data?.editor?.release?.();
+    const notebookCleanup = [];
+    for (const data of this.tabData.values()) {
+      data?.editor?.release?.();
+      if (data.notebook) notebookCleanup.push(dropNotebookPlots(data.notebook));
+    }
     this.tabData.clear();
+    await Promise.all(notebookCleanup);
     const list = [...this.copies];
     this.copies.clear();
     await dropImageCopies(exec, list, this.platformOpts());
@@ -326,12 +332,10 @@ export default class FilesPlus extends View {
   }
 
   canScaleFont(tab, data) {
-    return Boolean(
-      tab &&
-      !data?.loading &&
-      data?.editor != null &&
-      (data.kind === "text" || data.kind === "md" || (data.kind === "svg" && tab.svgMode === "source"))
-    );
+    if (!tab || !data || data.loading) return false;
+    if (data.kind === "notebook") return true;
+    return data.editor != null &&
+      (data.kind === "text" || data.kind === "md" || (data.kind === "svg" && tab.svgMode === "source"));
   }
 
   setFontScale(percent, cx) {
@@ -411,7 +415,10 @@ export default class FilesPlus extends View {
         this.persistSession();
         this.context.watch?.pending?.cancel();
       }
-      for (const data of this.tabData.values()) data?.editor?.release?.();
+      for (const data of this.tabData.values()) {
+        data?.editor?.release?.();
+        if (data.notebook) cx.spawn(() => dropNotebookPlots(data.notebook));
+      }
       this.tabData.clear();
 
       const saved = deserializeSession(this.sessions.get(next));
@@ -594,12 +601,25 @@ export default class FilesPlus extends View {
     const old = this.tabData.get(path);
     if (!old) return;
     old.editor?.release?.();
+    if (old.notebook) cx.spawn(() => dropNotebookPlots(old.notebook));
     if (old.image?.copy) {
       const copy = old.image.copy;
       this.copies.delete(copy);
       cx?.spawn?.(() => dropImageCopies(exec, [copy], this.platformOpts()));
     }
     this.tabData.delete(path);
+  }
+
+  newFileEditor(path, value, readonly) {
+    const s = settings();
+    return EditorState.new({
+      language: editorLanguage(path),
+      value,
+      readonly,
+      font_family: s?.font_family,
+      font_size: s?.font_size,
+      syntax: syntaxColors(theme()),
+    });
   }
 
   loadTab(path, cx, { quiet = false, restoreDraft = null } = {}) {
@@ -609,6 +629,7 @@ export default class FilesPlus extends View {
     const data = prev ?? { path, loading: true, rev: 0, conflict: false, diskChanged: false };
     data.path = path;
     data.loading = !quiet || !prev;
+    const load = data.load = Symbol();
     this.tabData.set(path, data);
 
     cx.spawn(async (cx2) => {
@@ -619,7 +640,10 @@ export default class FilesPlus extends View {
         appHome,
         ...this.platformOpts(),
       });
-      if (!this.current(context) || !this.tabState.tabs.some((t) => t.path === path)) return;
+      if (!this.current(context) || this.tabData.get(path) !== data || data.load !== load) {
+        await dropNotebookPlots(res.notebook);
+        return;
+      }
 
       const tab = this.tabState.tabs.find((t) => t.path === path);
       if (tab?.dirty && res.text === data.savedText) {
@@ -636,18 +660,31 @@ export default class FilesPlus extends View {
       if (res.image?.copy) this.copies.add(res.image.copy);
 
       data.loading = false;
+      const wasNotebook = data.kind === "notebook";
       data.kind = res.kind;
       data.bytes = res.bytes ?? 0;
       data.image = res.image ?? null;
+      if (data.notebook) void dropNotebookPlots(data.notebook);
+      data.notebook = res.notebook ?? null;
       data.reason = res.reason ?? null;
       data.conflict = false;
       data.diskChanged = false;
 
-      if (res.kind === "text" || res.kind === "md" || (res.kind === "svg" && res.text != null)) {
+      if (res.kind === "notebook") {
+        data.rev++;
+        if (!wasNotebook || data.savedText !== res.text) {
+          data.editor?.release?.();
+          data.editor = null;
+          data.savedText = res.text;
+        }
+        if (tab.notebookMode !== "preview" && !data.editor) {
+          data.editor = this.newFileEditor(path, res.text, true);
+        }
+      } else if (res.kind === "text" || res.kind === "md" || (res.kind === "svg" && res.text != null)) {
         const text = res.text ?? "";
         const savedText = restoreDraft?.savedText ?? text;
         const initialValue = restoreDraft?.draft ?? text;
-        if (!restoreDraft && data.savedText === text && data.editor) {
+        if (!wasNotebook && !restoreDraft && data.savedText === text && data.editor) {
           cx2.notify();
           return;
         }
@@ -659,16 +696,7 @@ export default class FilesPlus extends View {
           tab.dirty = initialValue !== savedText;
           if (tab.dirty && tab.preview) tab.preview = false;
         }
-        const readonly = Boolean(on);
-        const s = settings(), t = theme();
-        const ed = EditorState.new({
-          language: editorLanguage(path),
-          value: initialValue,
-          readonly,
-          font_family: s?.font_family,
-          font_size: s?.font_size,
-          syntax: syntaxColors(t),
-        });
+        const ed = this.newFileEditor(path, initialValue, Boolean(on));
         ed.on("change", (_e, cx3) => {
           const val = ed.value();
           data.draft = val;
@@ -692,6 +720,7 @@ export default class FilesPlus extends View {
       } else {
         data.editor?.release?.();
         data.editor = null;
+        if (wasNotebook) data.savedText = null;
       }
       cx2.notify();
     });
@@ -740,7 +769,7 @@ export default class FilesPlus extends View {
     if (this.on || !this.root) return false;
     const tab = this.tabState.tabs.find((t) => t.path === path);
     const data = this.tabData.get(path);
-    if (!tab || !data || data.editor == null) return false;
+    if (!tab || data?.editor == null || data.kind === "notebook") return false;
     const content = data.editor.value();
     const expected = overwrite ? await readTextFile(joinPath(this.root, path)).catch(() => null) : data.savedText;
     try {
@@ -787,21 +816,23 @@ export default class FilesPlus extends View {
     this.loadTab(path, cx, { quiet: false });
   }
 
-  setMdMode(path, mode, cx) {
-    const tab = this.tabState.tabs.find((t) => t.path === path);
-    if (!tab) return;
-    tab.mdMode = mode;
+  setDocumentMode(tab, data, mode, cx) {
+    if (data.kind === "notebook") {
+      tab.notebookMode = mode;
+      if (mode !== "preview" && !data.editor) data.editor = this.newFileEditor(tab.path, data.savedText, true);
+    } else {
+      tab.mdMode = mode;
+    }
     this.persistSession();
     cx.notify();
   }
 
-  cycleMdMode(path, cx) {
-    const tab = this.tabState.tabs.find((t) => t.path === path);
-    if (!tab) return;
+  cycleDocumentMode(tab, data, cx) {
     const narrow = this.panelWidth - (this.treeOpen && this.panelWidth >= NARROW_PANEL_PX ? TREE_W : 0) < NARROW_SPLIT_PX;
     const order = narrow ? ["source", "preview"] : ["source", "split", "preview"];
-    const next = order[(order.indexOf(tab.mdMode) + 1) % order.length];
-    this.setMdMode(path, next, cx);
+    const mode = data.kind === "notebook" ? tab.notebookMode : tab.mdMode;
+    const shown = narrow && mode === "split" ? "preview" : mode;
+    this.setDocumentMode(tab, data, order[(order.indexOf(shown) + 1) % order.length], cx);
   }
 
   setSvgMode(path, mode, cx) {
@@ -1388,8 +1419,9 @@ export default class FilesPlus extends View {
     }
     if (k === "cmd-shift-v" || k === "ctrl-shift-v") {
       const active = this.tabState.tabs.find((t) => t.path === this.tabState.active);
-      if (active && this.tabData.get(active.path)?.kind === "md") {
-        this.cycleMdMode(active.path, cx);
+      const data = active && this.tabData.get(active.path);
+      if (data?.kind === "md" || data?.kind === "notebook") {
+        this.cycleDocumentMode(active, data, cx);
         cx.stop_propagation();
       }
       return;
@@ -1905,6 +1937,12 @@ export default class FilesPlus extends View {
     };
 
     const canSplit = viewerWidth >= NARROW_SPLIT_PX;
+    const isNotebook = data?.kind === "notebook";
+    const mode = isNotebook ? tab.notebookMode : tab.mdMode;
+    const shownMode = !canSplit && mode === "split" ? "preview" : mode;
+    const modeButton = (option, label, icon, tip) =>
+      segBtn(`${isNotebook ? "nb" : "md"}-mode-${option}`, label, icon, shownMode === option, tip,
+        (_e, cx) => this.setDocumentMode(tab, data, option, cx));
     const showFontControls = this.canScaleFont(tab, data);
     const compactOpenApp = viewerWidth < 480;
     const isScaled = this.fontScale !== 100;
@@ -1959,12 +1997,12 @@ export default class FilesPlus extends View {
             .bg(t.raised)
             .border_1()
             .border_color(t.border)
-            .child(sizeBtn("file-font-down", "A−", this.fontScale > MIN_SCALE ? `Decrease font size (${modKey}+-)` : `Minimum font size (${MIN_SCALE}%)`, this.fontScale - 10, { enabled: this.fontScale > MIN_SCALE }))
+            .child(sizeBtn("file-font-down", "-", this.fontScale > MIN_SCALE ? `Decrease font size (${modKey}+-)` : `Minimum font size (${MIN_SCALE}%)`, this.fontScale - 10, { enabled: this.fontScale > MIN_SCALE }))
             .child(sizeBtn("file-font-reset", `${this.fontScale}%`, isScaled ? `Reset font size to 100% (${modKey}+0)` : "Font size: 100% (default)", 100, { enabled: isScaled, active: isScaled, minW: 42 }))
-            .child(sizeBtn("file-font-up", "A+", this.fontScale < MAX_SCALE ? `Increase font size (${modKey}+=)` : `Maximum font size (${MAX_SCALE}%)`, this.fontScale + 10, { enabled: this.fontScale < MAX_SCALE }))
+            .child(sizeBtn("file-font-up", "+", this.fontScale < MAX_SCALE ? `Increase font size (${modKey}+=)` : `Maximum font size (${MAX_SCALE}%)`, this.fontScale + 10, { enabled: this.fontScale < MAX_SCALE }))
         )
       )
-      .when(data?.kind === "md", (el) =>
+      .when(data?.kind === "md" || isNotebook, (el) =>
         el.child(
           h_flex()
             .flex_none()
@@ -1975,9 +2013,9 @@ export default class FilesPlus extends View {
             .bg(t.raised)
             .border_1()
             .border_color(t.border)
-            .child(segBtn("md-mode-source", "Source", "code", tab.mdMode === "source", "Markdown source", (_e, cx) => this.setMdMode(tab.path, "source", cx)))
-            .when(canSplit, (el) => el.child(segBtn("md-mode-split", "Split", "columns", tab.mdMode === "split", "Split source and preview", (_e, cx) => this.setMdMode(tab.path, "split", cx))))
-            .child(segBtn("md-mode-preview", "Preview", "eye", tab.mdMode === "preview", "Markdown preview", (_e, cx) => this.setMdMode(tab.path, "preview", cx)))
+            .child(modeButton("source", "Source", "code", isNotebook ? "Notebook JSON source (read-only)" : "Markdown source"))
+            .when(canSplit, (el) => el.child(modeButton("split", "Split", "columns", "Split source and preview")))
+            .child(modeButton("preview", "Preview", "eye", isNotebook ? "Notebook preview" : "Markdown preview"))
         )
       )
       .when(data?.kind === "svg" && data?.editor != null, (el) =>
@@ -2020,6 +2058,47 @@ export default class FilesPlus extends View {
             .when(!compactOpenApp, (x) => x.child("Open in App"))
         )
       );
+  }
+
+  renderDocument(t, mode, width, source, preview) {
+    if (mode === "source") return source();
+    if (mode !== "split" || width < NARROW_SPLIT_PX) return preview(width);
+    return h_flex().flex_1().min_w(0).min_h(0).items_stretch()
+      .child(v_flex().flex_1().min_w(0).min_h(0).border_r(1).border_color(t.border).child(source()))
+      .child(preview(width / 2));
+  }
+
+  renderNotebook(t, path, { notebook, rev, reason }, viewerWidth) {
+    const scale = this.fontScale / 100;
+    const muted = (text) => div().text_size(11.5 * scale).text_color(t.muted).child(text);
+    const rich = (id, kind, text) => TextView.markdown(`nb-${path}-${rev}-${this.fontScale}-${id}`, notebookMarkdown(text, kind))
+      .raw_html(false).on_link_click(() => {}).selectable(true).scrollable(false)
+      .w_full().text_size(13 * scale).text_color(t.foreground);
+    const pane = v_flex().id(`notebook-${path}`).flex_1().min_w(0).min_h(0)
+      .overflow_y_scrollbar().px(16).py(12).gap(12)
+      .child(muted("Jupyter notebook · Read-only"));
+    if (!notebook) return pane.child(muted(reason));
+    if (!notebook.cells.length) pane.child(muted("No cells"));
+    for (const [i, cell] of notebook.cells.entries()) {
+      const label = cell.kind === "code" ? `In [${cell.count ?? " "}]` : cell.kind === "markdown" ? "Markdown" : "Raw";
+      const card = v_flex().flex_none().min_w(0).p(10).gap(6).rounded(6).border_1().border_color(t.border)
+        .child(muted(`${i + 1} · ${label}`));
+      if (cell.source) card.child(rich(i, cell.kind, cell.source));
+      for (const [j, output] of cell.outputs.entries()) {
+        if (output.kind === "image") {
+          const fit = pictureSize(output.image, Math.max(1, viewerWidth - 56), 360);
+          card.child(div().w(fit.width).h(fit.height).flex_none().rounded(4).overflow_hidden().bg(BACKDROP)
+            .child(image(output.image.src).w(fit.width).h(fit.height)));
+        } else if (output.kind === "text") {
+          card.child(muted(output.label)).child(rich(`${i}-out-${j}`, "code", output.text));
+        } else {
+          card.child(muted(output.text));
+        }
+      }
+      pane.child(card);
+    }
+    if (notebook.more) pane.child(muted("Preview abbreviated. Open in Jupyter to see all cells and outputs."));
+    return pane;
   }
 
   renderBody(t, tab, data, viewerWidth) {
@@ -2134,15 +2213,21 @@ export default class FilesPlus extends View {
         .child(div().text_size(11.5).text_color(t.dim).child(imageFacts(data.image)));
     }
 
-    const s = settings();
     const scale = this.fontScale / 100;
-    const editorEl = () =>
-      Editor.new(data.editor)
+    const editorEl = () => {
+      const s = settings();
+      return Editor.new(data.editor)
         .font_family(s?.font_family ?? "Geist Mono")
         .text_size((s?.font_size ?? 12) * scale)
         .flex_1()
         .min_w(0)
         .min_h(0);
+    };
+
+    if (data.kind === "notebook") {
+      return this.renderDocument(t, tab.notebookMode, viewerWidth, editorEl,
+        (width) => this.renderNotebook(t, tab.path, data, width));
+    }
 
     const mdPreviewEl = () => {
       const mdText = data.draft ?? data.savedText ?? "";
@@ -2174,19 +2259,7 @@ export default class FilesPlus extends View {
         );
     };
 
-    if (data.kind === "md") {
-      const mode = tab.mdMode === "split" && viewerWidth < NARROW_SPLIT_PX ? "preview" : tab.mdMode;
-      if (mode === "preview") return mdPreviewEl();
-      if (mode === "split") {
-        return h_flex()
-          .flex_1()
-          .min_w(0)
-          .min_h(0)
-          .items_stretch()
-          .child(v_flex().flex_1().min_w(0).min_h(0).border_r(1).border_color(t.border).child(editorEl()))
-          .child(mdPreviewEl());
-      }
-    }
+    if (data.kind === "md") return this.renderDocument(t, tab.mdMode, viewerWidth, editorEl, mdPreviewEl);
 
     if (!data.editor) {
       return v_flex().flex_1().items_center().justify_center().p(16).text_size(12.5).text_color(t.muted).child(data.reason || "Cannot display this file in the editor");

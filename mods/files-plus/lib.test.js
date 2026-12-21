@@ -73,7 +73,7 @@ describe("Zed tab state machine", () => {
   test("single-click preview replaces previous preview tab, double-click pins, close picks neighbor", () => {
     let s = { tabs: [], active: null };
     s = openTab(s, "a.js", { preview: true });
-    expect(s).toEqual({ tabs: [{ path: "a.js", preview: true, mdMode: "source", svgMode: "preview", dirty: false }], active: "a.js" });
+    expect(s).toEqual({ tabs: [{ path: "a.js", preview: true, mdMode: "source", notebookMode: "preview", svgMode: "preview", dirty: false }], active: "a.js" });
 
     // Next single-click replaces preview tab in place
     s = openTab(s, "b.js", { preview: true });
@@ -118,7 +118,7 @@ describe("Zed tab state machine", () => {
     const back = deserializeSession(raw);
     expect(back).toEqual({
       folders: ["src"],
-      tabs: [{ path: "README.md", preview: true, mdMode: "split", svgMode: "preview", dirty: false }],
+      tabs: [{ path: "README.md", preview: true, mdMode: "split", notebookMode: "preview", svgMode: "preview", dirty: false }],
       active: "README.md",
     });
   });
