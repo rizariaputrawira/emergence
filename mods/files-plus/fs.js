@@ -2,6 +2,8 @@
 // cross-platform stat/image inspection, atomic file mutations, and external OS open/reveal.
 import {
   TEXT_LIMIT,
+  IMAGE_MAX,
+  PIXELS_MAX,
   fileCategory,
   imageKind,
   tooBigImage,
@@ -15,7 +17,7 @@ import {
   defaultAppCommand,
   revealCommand,
 } from "./lib.js";
-import { toExecPath } from "./exec-path.js";
+import { pythonCmd, toExecPath } from "./exec-path.js";
 import { NOTEBOOK_LIMIT, notebookTooLarge, parseNotebook, prepareNotebookPlots } from "./notebook.js";
 
 export const PICTURES_FOLDER = "data/files-plus/pictures";
@@ -155,27 +157,121 @@ export async function statFile(fullPath, on, { platform, wsl }, exec) {
   return { exists: true, isFile: kind === "file", isDir: kind === "dir", bytes: Number(b) || 0, mtime: Number(m) || 0 };
 }
 
-const IMAGE_DIMS_PY = `import struct,sys
-p=sys.argv[1]
-with open(p,'rb') as f: d=f.read(65536)
-if d[:8]==b'\\x89PNG\\r\\n\\x1a\\n' and len(d)>=24:
- w,h=struct.unpack('>II',d[16:24]); print(f'{w}|{h}')
-elif d[:6] in (b'GIF87a',b'GIF89a') and len(d)>=10:
- w,h=struct.unpack('<HH',d[6:10]); print(f'{w}|{h}')
-elif d[:4]==b'RIFF' and d[8:12]==b'WEBP' and len(d)>=30:
- c=d[12:16]
- if c==b'VP8 ': w,h=struct.unpack('<HH',d[26:30]); print(f'{w&0x3fff}|{h&0x3fff}')
- elif c==b'VP8L': b0,b1,b2,b3=d[21:25]; print(f'{(b0|((b1&0x3f)<<8))+1}|{(b1>>6)|(b2<<2)|((b3&0xf)<<10)+1}')
- elif c==b'VP8X': w=int.from_bytes(d[24:27],'little')+1; h=int.from_bytes(d[27:30],'little')+1; print(f'{w}|{h}')
-elif d[:2]==b'\\xff\\xd8':
- i=2
- while i+4<len(d):
-  if d[i]!=0xff: i+=1; continue
-  m=d[i+1]
-  if m in (0xc0,0xc1,0xc2,0xc3,0xc5,0xc6,0xc7,0xc9,0xca,0xcb,0xcd,0xce,0xcf) and i+9<=len(d):
-   h,w=struct.unpack('>HH',d[i+5:i+9]); print(f'{w}|{h}'); break
-  if m in (0xd8,0xd9) or 0xd0<=m<=0xd7: i+=2; continue
-  ln=struct.unpack('>H',d[i+2:i+4])[0]; i+=2+ln`;
+const IMAGE_DIMS_PY = String.raw`import struct,sys
+def dimensions(d):
+ if len(d)>=33 and d[:16]==b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR':
+  return 'png',*struct.unpack('>II',d[16:24])
+ if d[:6] in (b'GIF87a',b'GIF89a') and len(d)>=13:
+  return 'gif',*struct.unpack('<HH',d[6:10])
+ if d[:4]==b'RIFF' and d[8:12]==b'WEBP' and len(d)>=25:
+  c=d[12:16]
+  if c==b'VP8 ' and len(d)>=30 and d[23:26]==b'\x9d\x01\x2a':
+   w,h=struct.unpack('<HH',d[26:30]); return 'webp',w&0x3fff,h&0x3fff
+  if c==b'VP8L' and d[20]==0x2f:
+   bits=int.from_bytes(d[21:25],'little'); return 'webp',(bits&0x3fff)+1,((bits>>14)&0x3fff)+1
+  if c==b'VP8X' and len(d)>=30:
+   return 'webp',int.from_bytes(d[24:27],'little')+1,int.from_bytes(d[27:30],'little')+1
+ if d[:2]==b'\xff\xd8':
+  i=2
+  while i+4<=len(d) and d[i]==0xff:
+   i+=1
+   if d[i]==0xff: continue
+   m=d[i]; i+=1
+   if m in (0xda,0xd9,0): break
+   if m in (1,0xd8) or 0xd0<=m<=0xd7: continue
+   ln=struct.unpack('>H',d[i:i+2])[0]
+   if ln<2: break
+   if m in (0xc0,0xc1,0xc2,0xc3,0xc5,0xc6,0xc7,0xc9,0xca,0xcb,0xcd,0xce,0xcf) and ln>=8 and i+ln<=len(d):
+    h,w=struct.unpack('>HH',d[i+3:i+7]); return 'jpeg',w,h
+   i+=ln
+ return None`;
+
+const HTML_IMAGES_PY = IMAGE_DIMS_PY + String.raw`
+import json,os,re,stat
+root,dest,prefix,remaining,requests=sys.argv[1:]
+root=os.path.realpath(root)
+remaining=int(remaining)
+os.makedirs(dest,exist_ok=True)
+win=os.name=='nt'
+def safe_parts(rel):
+ parts=rel.split('/')
+ for p in parts:
+  if p in ('','.','..') or re.search(r'[\\:\x00-\x1f\x7f-\x9f]',p):
+   raise ValueError('unsafe path')
+  if win and (p.endswith(('.', ' ')) or re.fullmatch(r'(?i:con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³])',p.split('.')[0].rstrip(' '))):
+   raise ValueError('reserved path')
+ return parts
+def check_components(parts):
+ p=root
+ for part in parts:
+  p=os.path.join(p,part)
+  s=os.lstat(p)
+  if stat.S_ISLNK(s.st_mode) or getattr(s,'st_file_attributes',0)&1024:
+   raise ValueError('redirected path')
+ if not stat.S_ISREG(s.st_mode):
+  raise ValueError('not a regular file')
+ return p
+def open_source(parts):
+ if win:
+  p=check_components(parts)
+  return os.open(p,os.O_RDONLY|os.O_BINARY)
+ flags=os.O_RDONLY|os.O_NOFOLLOW
+ parent=os.open(root,flags|os.O_DIRECTORY)
+ try:
+  for part in parts[:-1]:
+   child=os.open(part,flags|os.O_DIRECTORY,dir_fd=parent)
+   os.close(parent)
+   parent=child
+  return os.open(parts[-1],flags|os.O_NONBLOCK,dir_fd=parent)
+ finally:
+  os.close(parent)
+def check_handle(fd,parts):
+ import ctypes,msvcrt
+ from ctypes import wintypes
+ getpath=ctypes.windll.kernel32.GetFinalPathNameByHandleW
+ getpath.argtypes=(wintypes.HANDLE,wintypes.LPWSTR,wintypes.DWORD,wintypes.DWORD)
+ getpath.restype=wintypes.DWORD
+ buf=ctypes.create_unicode_buffer(32768)
+ n=getpath(msvcrt.get_osfhandle(fd),buf,len(buf),0)
+ if not 0<n<len(buf):
+  raise ValueError('unresolved handle')
+ p=buf.value
+ if p.startswith('\\\\?\\UNC\\'): p='\\\\'+p[8:]
+ elif p.startswith('\\\\?\\'): p=p[4:]
+ expected=check_components(parts)
+ if os.path.normcase(p)!=os.path.normcase(expected) or os.path.normcase(os.path.commonpath([root,p]))!=os.path.normcase(root):
+  raise ValueError('outside workspace')
+result=[]
+for index,rel,kind,count in json.loads(requests):
+ item=None
+ try:
+  parts=safe_parts(rel)
+  with os.fdopen(open_source(parts),'rb') as f:
+   s=os.fstat(f.fileno())
+   if not stat.S_ISREG(s.st_mode) or not 0<s.st_size<=${IMAGE_MAX}:
+    raise ValueError('not a bounded regular file')
+   if win: check_handle(f.fileno(),parts)
+   head=f.read(65536)
+   detected=dimensions(head)
+   if not detected or detected[0]!=kind:
+    raise ValueError('unexpected image type')
+   _,w,h=detected
+   pixels=w*h
+   if min(w,h)<=0 or pixels>${PIXELS_MAX} or pixels*count>remaining:
+    raise ValueError('too many pixels')
+   tail=f.read(${IMAGE_MAX}+1-len(head))
+   if len(head)+len(tail)>${IMAGE_MAX}:
+    raise ValueError('image grew')
+  name=f'{prefix}-{index}.{kind}'
+  with open(os.path.join(dest,name),'xb') as out:
+   out.write(head)
+   out.write(tail)
+  remaining-=pixels*count
+  item=[w,h,'${PICTURES_FOLDER}/'+name]
+ except (OSError,ValueError,OverflowError,struct.error):
+  pass
+ result.append(item)
+print(json.dumps(result))`;
 
 async function measureImageDims(fullPath, kind, { exec, platform, wsl, on }) {
   if (kind === "svg") {
@@ -195,7 +291,9 @@ async function measureImageDims(fullPath, kind, { exec, platform, wsl, on }) {
     const [w, h] = (r?.stdout ?? "").trim().split("|").map(Number);
     if (w > 0 && h > 0) return { width: w, height: h };
   }
-  const py = await exec("python3", ["-c", IMAGE_DIMS_PY, fullPath], { on, ...T }).catch(() => null);
+  const py = await exec("python3", ["-c", `${IMAGE_DIMS_PY}
+with open(sys.argv[1],'rb') as f: info=dimensions(f.read(65536))
+if info: print(f'{info[1]}|{info[2]}')`, fullPath], { on, ...T }).catch(() => null);
   const [pw, ph] = (py?.stdout ?? "").trim().split("|").map(Number);
   if (pw > 0 && ph > 0) return { width: pw, height: ph };
   if (platform === "macos") {
@@ -256,6 +354,65 @@ export async function dropImageCopies(exec, copies, { platform, wsl } = {}) {
     return;
   }
   await exec("rm", ["-f", "--", ...list], T).catch(() => {});
+}
+
+// The caller owns the reserved names immediately, even if exec times out after writing a copy.
+export function prepareHtmlImages(blocks, { root, on, exec, appHome, platform, wsl }) {
+  const copies = [];
+  const opts = { platform, wsl };
+  const result = (async () => {
+    const images = new Map();
+    if (on || !root) return images;
+    const requests = new Map();
+    for (const { src } of blocks) {
+      if (!src || !isInsideRoot(root, src)) continue;
+      const kind = imageKind(src);
+      if (!["png", "jpeg", "gif", "webp"].includes(kind)) continue;
+      const entry = requests.get(src);
+      if (entry) entry[3]++;
+      else requests.set(src, [requests.size, src, kind, 1]);
+    }
+    if (!requests.size) return images;
+    const home = toExecPath(appHome(), opts);
+    if (!home) return images;
+    const dir = joinPath(home, PICTURES_FOLDER);
+    const prefix = `html-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const execRoot = toExecPath(root, opts);
+    let remaining = 16e6, batch = [], entries = [], length = 0;
+    // JSON escapes non-ASCII so its length bounds argv size in either execution mode.
+    const maxArgs = 16384 - HTML_IMAGES_PY.length * 3 - (execRoot.length + dir.length) * 3 - 128;
+    async function send() {
+      const paths = entries.map(([i, , kind]) => joinPath(dir, `${prefix}-${i}.${kind}`));
+      copies.push(...paths);
+      const output = await exec(pythonCmd(opts), ["-I", "-c", HTML_IMAGES_PY, execRoot, dir, prefix, String(remaining), `[${batch.join(",")}]`], T).catch(() => null);
+      let rows;
+      try { if (output?.code === 0) rows = JSON.parse(output.stdout); } catch {}
+      const failed = [];
+      for (const [j, [i, src, kind, count]] of entries.entries()) {
+        const row = rows?.[j];
+        const name = `${PICTURES_FOLDER}/${prefix}-${i}.${kind}`;
+        if (Array.isArray(row) && row[2] === name && Number.isInteger(row[0]) && Number.isInteger(row[1])
+          && row[0] > 0 && row[1] > 0 && row[0] * row[1] * count <= remaining) {
+          const [width, height] = row;
+          remaining -= width * height * count;
+          images.set(src, { width, height, src: name });
+        } else failed.push(paths[j]);
+      }
+      await dropImageCopies(exec, failed, opts);
+      batch = []; entries = []; length = 0;
+    }
+    for (const entry of requests.values()) {
+      const json = JSON.stringify(entry).replace(/[^\x00-\x7f]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+      if (json.length + 1 > maxArgs) continue;
+      if (length + json.length + 1 > maxArgs) await send();
+      batch.push(json);
+      entries.push(entry);
+      length += json.length + 1;
+    }
+    if (batch.length) await send();
+    return images;
+  })();
+  return { copies, result };
 }
 
 async function loadNotebook(fullPath, { on, exec, appHome, platform, wsl }) {

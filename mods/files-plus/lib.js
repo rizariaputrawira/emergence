@@ -86,6 +86,21 @@ export function fileCategory(path) {
   return "text";
 }
 
+export function previewFormat(path) {
+  switch (extOf(path)) {
+    case "htm":
+    case "html": return "html";
+    case "yml":
+    case "yaml": return "yaml";
+    case "csv": return "csv";
+    case "tsv": return "tsv";
+    case "json": return "json";
+    case "jsonl": return "jsonl";
+    case "toml": return "toml";
+    default: return null;
+  }
+}
+
 export function imageKind(path) {
   return IMAGE_KINDS[extOf(path)] ?? null;
 }
@@ -196,7 +211,7 @@ export function openTab(state, path, { preview = true } = {}) {
     if (!preview && tabs[idx].preview) tabs[idx] = { ...tabs[idx], preview: false };
     return { tabs, active: path };
   }
-  const entry = { path, preview: Boolean(preview), mdMode: "source", notebookMode: "preview", svgMode: "preview", dirty: false };
+  const entry = { path, preview: Boolean(preview), mdMode: "source", notebookMode: "source", svgMode: "preview", dirty: false };
   if (preview) {
     const prevIdx = tabs.findIndex((t) => t.preview && !t.dirty);
     if (prevIdx >= 0) {
@@ -251,7 +266,7 @@ export function serializeSession(folders, tabState) {
       path: t.path,
       preview: Boolean(t.preview),
       mdMode: t.mdMode ?? "source",
-      notebookMode: t.notebookMode ?? "preview",
+      notebookMode: t.notebookMode ?? "source",
       svgMode: t.svgMode ?? "preview",
     })),
   };
@@ -267,7 +282,7 @@ export function deserializeSession(raw) {
           path: t.path,
           preview: Boolean(t.preview),
           mdMode: ["source", "split", "preview"].includes(t.mdMode) ? t.mdMode : "source",
-          notebookMode: ["source", "split", "preview"].includes(t.notebookMode) ? t.notebookMode : "preview",
+          notebookMode: ["source", "split", "preview"].includes(t.notebookMode) ? t.notebookMode : "source",
           svgMode: ["preview", "source"].includes(t.svgMode) ? t.svgMode : "preview",
           dirty: false,
         }))

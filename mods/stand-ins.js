@@ -56,7 +56,7 @@ mock.module("gpui-kit", () => ({ View: class {}, div: () => make("div"), svg: (p
   PathBuilder: { stroke: (stroke) => pathBuilder({ stroke, ops: [] }), fill: () => pathBuilder({ fill: true, ops: [] }) } }));
 mock.module("gpui-base", () => ({ v_flex: () => make("v_flex"), h_flex: () => make("h_flex"), Input: { new: () => make("Input") }, InputState: { new: (options) => { stand.inputOptions = options; return stand.input ?? textBox(initCx()); } },
   Scrollbar: { vertical: (id) => { stand.bars.push(id); return make("Scrollbar"); } }, ScrollHandle: { new: () => ({ scroll_to_item() {}, offset: () => ({ x: 0, y: 0 }) }) },
-  v_virtual_list: virtualList, VirtualListScrollHandle: { new: () => ({ scroll_to_item() {} }) }, Popup: { new: (id, trigger) => make("Popup", id, trigger) }, TextView: { markdown: (_id, text) => { stand.texts.push(text); return make("markdown"); } }, Editor: { new: () => make("Editor") },
+  v_virtual_list: virtualList, VirtualListScrollHandle: { new: () => ({ scroll_to_item() {} }) }, Popup: { new: (id, trigger) => make("Popup", id, trigger) }, TextView: { markdown: (_id, text) => { stand.texts.push(text); return make("markdown"); }, html: (id, text) => make("html", id, text) }, Editor: { new: () => make("Editor") },
   EditorState: { new: (opts = {}) => {
     let val = opts.value ?? "";
     const handlers = {};

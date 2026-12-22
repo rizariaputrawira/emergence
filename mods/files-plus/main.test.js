@@ -2,7 +2,7 @@ import { describe, test, expect, beforeEach, afterEach } from "bun:test";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { stand, initCx, colors } from "../stand-ins.js";
+import { stand, initCx, colors, booking } from "../stand-ins.js";
 import { all, byId, inside, val, words, tick } from "../sidebar-setup.js";
 
 const { default: FilesPlus } = await import("./main.js");
@@ -250,6 +250,303 @@ describe("FilesPlus Zed behavior", () => {
     expect(view.tabState.tabs.map((t) => [t.path, t.preview])).toEqual([["b.js", false], ["a.js", true]]);
   });
 
+  test("HTML is Source-first, shows settled split drafts, and discards a late page on tab/workspace changes", async () => {
+    const path = "docs/index.HTM";
+    const source = '<h1>A &amp; B</h1><script>hidden()</script><a href="https://example.org">read</a>';
+    filesOnDisk[path] = source + '<img src="../images/pic.png" alt="plot">'.repeat(13);
+    const app = await mkdtemp(join(tmpdir(), "html-tabs-"));
+    const originalExec = stand.herdr.exec;
+    let releaseFirst, waitForFirst;
+    const first = new Promise((r) => { releaseFirst = r; });
+    const started = new Promise((r) => { waitForFirst = r; });
+    const copies = [];
+    let calls = 0;
+    stand.herdr.appHome = () => app;
+    stand.herdr.exec = async (cmd, args) => {
+      if (cmd === "python3" && args[0] === "-I") {
+        const call = ++calls;
+        const prefix = args[5];
+        const dest = join(args[4], `${prefix}-0.png`);
+        copies.push(dest);
+        if (call === 1) { waitForFirst(); await first; }
+        await Bun.write(dest, "plot");
+        return { code: 0, stdout: JSON.stringify([[2, 3, `data/files-plus/pictures/${prefix}-0.png`]]) };
+      }
+      if (cmd === "rm" && args[1] === "--") {
+        await Promise.all(args.slice(2).map((p) => rm(p, { force: true })));
+        return { code: 0 };
+      }
+      return originalExec(cmd, args);
+    };
+    const html = (tree) => all(tree).filter((node) => node?.calls?.[0]?.[0] === "html").map((node) => node.calls[0][2]);
+    const pictures = (tree) => all(tree).filter((node) => node?.calls?.[0]?.[0] === "image");
+    const timers = [];
+    cx.timer.after = booking(() => timers);
+    try {
+      view = makeView();
+      await flush();
+      view.openFileTab(path, cx, { preview: false });
+      await flush();
+      let tree = view.render(cx);
+      expect(editorSize(tree)).toBeCloseTo(12);
+      expect(html(tree)).toEqual([]);
+      expect(calls).toBe(0);
+      view.handleKey({ keystroke: "ctrl-shift-v", modifiers: {} }, cx);
+      expect(words(view.render(cx))).toContain("Updating preview…");
+      await started;
+      tree = view.render(cx);
+      expect(editorSize(tree)).toBeCloseTo(12);
+      expect(html(tree)).toEqual(["<h1>A &amp; B</h1>read"]);
+      expect(pictures(tree)).toHaveLength(0);
+      stand.clicks["html-page-next"]({}, cx);
+      await flush();
+      tree = view.render(cx);
+      expect(words(tree)).toContain("Pages 2–2 of 2");
+      expect(pictures(tree).map((node) => [val(node, "w"), val(node, "h")])).toEqual([[2, 3]]);
+      releaseFirst();
+      await flush();
+      await expect(readFile(copies[0])).rejects.toMatchObject({ code: "ENOENT" });
+
+      view.tabData.get(path).editor.type("<p>First draft</p>", cx);
+      view.tabData.get(path).editor.type("<h2>Settled</h2>", cx);
+      timers.at(-2).fn(cx);
+      expect(html(view.render(cx))).toEqual([]);
+      timers.at(-1).fn(cx);
+      view.render(cx);
+      await flush();
+      expect(html(view.render(cx))).toEqual(["<h2>Settled</h2>"]);
+      expect(filesOnDisk[path]).toContain(source);
+      await expect(readFile(copies[1])).rejects.toMatchObject({ code: "ENOENT" });
+      stand.clicks["file-font-up"]({}, cx);
+      expect(editorSize(view.render(cx))).toBeCloseTo(13.2);
+
+      // Schedule a parse, then switch before the spawned work can publish.
+      stand.clicks["html-mode-source"]({}, cx);
+      view.render(cx);
+      stand.clicks["html-mode-preview"]({}, cx);
+      view.render(cx);
+      view.openFileTab("a.js", cx);
+      await flush();
+      expect(html(view.render(cx))).toEqual([]);
+      view.openFileTab(path, cx);
+      view.render(cx);
+      stand.herdr.panes = () => [{ pane: "p1", cwd: "/other" }];
+      view.render(cx);
+      await flush();
+      expect(html(view.render(cx))).toEqual([]);
+    } finally {
+      releaseFirst();
+      await view?.close();
+      await rm(app, { recursive: true, force: true });
+    }
+  });
+
+  test("table controls page independently, keep headers and recover from a malformed unsaved edit", async () => {
+    const path = "records.csv";
+    const source = Array.from({ length: 27 }, (_, i) =>
+      Array.from({ length: 9 }, (_, j) => i ? `r${i}c${j + 1}` : `h${j + 1}`).join(",")).join("\r\n");
+    filesOnDisk[path] = source;
+    const timers = [];
+    cx.timer.after = booking(() => timers);
+    view = makeView();
+    await flush();
+    view.openFileTab(path, cx, { preview: false });
+    await flush();
+    const body = () => words(byId(view.render(cx), "file-document-preview"));
+    expect(editorSize(view.render(cx))).toBe(12);
+    stand.clicks["csv-mode-split"]({}, cx);
+    view.render(cx);
+    await flush();
+    expect(body()).toContain("Rows 1–25 of 26");
+    expect(body()).toContain("Columns 1–8 of 9");
+    expect(body()).toContain("r25c8");
+    expect(body()).not.toContain("r26c9");
+    stand.clicks["table-rows-next"]({}, cx);
+    body();
+    stand.clicks["table-columns-next"]({}, cx);
+    expect(body()).toContain("h9");
+    expect(body()).toContain("r26c9");
+    expect(body()).toContain("Rows 26–26 of 26");
+    stand.clicks["table-columns-previous"]({}, cx);
+    body();
+    stand.clicks["table-rows-previous"]({}, cx);
+    expect(body()).toContain("r25c8");
+    stand.clicks["table-headers"]({}, cx);
+    expect(body()).toContain("Column 1");
+    expect(body()).toContain("h1");
+    expect(body()).toContain("Rows 1–25 of 27");
+
+    const editor = view.tabData.get(path).editor;
+    async function edit(draft) {
+      editor.type(draft, cx);
+      expect(body()).toContain("Updating preview…");
+      timers.at(-1).fn(cx);
+      body();
+      await flush();
+    }
+    await edit('a,"unmatched');
+    expect(body()).toContain("Invalid CSV · line 1");
+    expect(editor.value()).toBe('a,"unmatched');
+    await edit("0001,=2");
+    expect(body()).toContain("Column 1");
+    expect(body()).toContain("0001");
+    expect(body()).toContain("=2");
+    expect(filesOnDisk[path]).toBe(source);
+    filesOnDisk[path] = "changed elsewhere";
+    expect(await view.saveTab(path, cx)).toBe(false);
+    expect(words(view.render(cx))).toContain("Save conflict: file changed on disk");
+    expect(body()).toContain("0001");
+  });
+
+  test.each([
+    ["report.html", "html", "<p>hello</p>"],
+    ["report.HTM", "html", "<p>hello</p>"],
+    ["report.csv", "csv", "name,note\nA,test"],
+    ["report.tsv", "tsv", "name\tnote\nA\ttest"],
+    ["report.json", "json", '{"ok":true}'],
+    ["report.jsonl", "jsonl", '{"ok":true}\nbad'],
+    ["report.yaml", "yaml", "ok: true"],
+    ["report.YML", "yaml", "ok: true"],
+    ["report.toml", "toml", "ok = true"],
+    ["README.md", "md", "# Notes"],
+  ])("%s cycles Source/Split/Preview, restores Split, and reopens in Source", async (path, format, source) => {
+    filesOnDisk[path] = source;
+    view = makeView();
+    await flush();
+    view.openFileTab(path, cx, { preview: false });
+    await flush();
+    const key = () => view.handleKey({ keystroke: "ctrl-shift-v", modifiers: {} }, cx);
+    const pane = (tree) => byId(tree, format === "md" ? `md-preview-${path}` : "file-document-preview");
+    let tree = view.render(cx);
+    expect(editorSize(tree)).toBe(12);
+    expect(pane(tree)).toBeUndefined();
+    key();
+    tree = view.render(cx);
+    expect(editorSize(tree)).toBe(12);
+    expect(pane(tree)).toBeDefined();
+    key();
+    tree = view.render(cx);
+    expect(editorSize(tree)).toBeUndefined();
+    expect(pane(tree)).toBeDefined();
+    key();
+    tree = view.render(cx);
+    expect(editorSize(tree)).toBe(12);
+    expect(pane(tree)).toBeUndefined();
+
+    stand.clicks[`${format}-mode-split`]({}, cx);
+    await view.close();
+    view = makeView();
+    await flush();
+    tree = view.render(cx);
+    expect(editorSize(tree)).toBe(12);
+    expect(pane(tree)).toBeDefined();
+    view.panelWidth = 360;
+    view.narrowView = "editor";
+    tree = view.render(cx);
+    expect(byId(tree, `${format}-mode-split`)).toBeUndefined();
+    expect(editorSize(tree)).toBeUndefined();
+    expect(pane(tree)).toBeDefined();
+    view.panelWidth = 860;
+    expect(editorSize(view.render(cx))).toBe(12);
+    view.requestCloseTab(path, cx);
+    view.openFileTab(path, cx);
+    await flush();
+    tree = view.render(cx);
+    expect(editorSize(tree)).toBe(12);
+    expect(pane(tree)).toBeUndefined();
+  });
+
+  test("structured disclosures reveal literal values; JSONL errors do not replace the viewer", async () => {
+    filesOnDisk["nested.json"] = '{"a":[true,null,{"n":2}]}';
+    filesOnDisk["lines.jsonl"] = '{"ok":1}\nbad\n' + Array(22).fill('true').join("\n") + '\nbad\n{"ok":3}';
+    view = makeView();
+    await flush();
+    const body = () => words(byId(view.render(cx), "file-document-preview"));
+    const open = async (path, format) => {
+      view.openFileTab(path, cx, { preview: false });
+      await flush();
+      view.render(cx);
+      stand.clicks[`${format}-mode-preview`]({}, cx);
+      view.render(cx);
+      await flush();
+    };
+    await open("nested.json", "json");
+    expect(body()).toContain("a:");
+    expect(body()).not.toContain("0:");
+    stand.clicks["tree/0"]({}, cx);
+    expect(body()).toContain("true");
+    expect(body()).toContain("null");
+    stand.clicks["tree/0/2"]({}, cx);
+    expect(body()).toContain("n:");
+    expect(body()).toContain("2");
+
+    await open("lines.jsonl", "jsonl");
+    expect(body()).toContain("Invalid JSON on line 2");
+    expect(body()).toContain("Invalid JSON on line 25");
+    stand.clicks["record-1"]({}, cx);
+    expect(body()).toContain("ok:");
+    stand.clicks["records-page-next"]({}, cx);
+    expect(body()).toContain("Line 26");
+    stand.clicks["record-26"]({}, cx);
+    expect(body()).toContain("3");
+    stand.clicks["records-page-previous"]({}, cx);
+    expect(body()).toContain("ok:");
+    expect(body()).toContain("1");
+  });
+
+  test.each([["json", "{"], ["yaml", "oops: ["], ["toml", "[oops"]])("invalid %s remains editable in Split", async (format, source) => {
+    const path = `invalid.${format}`;
+    filesOnDisk[path] = source;
+    view = makeView();
+    await flush();
+    view.openFileTab(path, cx);
+    await flush();
+    view.render(cx);
+    stand.clicks[`${format}-mode-split`]({}, cx);
+    view.render(cx);
+    await flush();
+    const tree = view.render(cx);
+    expect(editorSize(tree)).toBe(12);
+    expect(view.tabData.get(path).editor.value()).toBe(source);
+    expect(words(tree).some((word) => word.startsWith(`Invalid ${format.toUpperCase()}`))).toBe(true);
+  });
+
+  test("SSH HTML has read-only source and displays literal image alt instead of copying", async () => {
+    const path = "remote.html";
+    stand.herdr.spaces = () => [{ id: "s1", active: true, folder: "/remote", machine: "server" }];
+    stand.herdr.panes = () => [{ pane: "p1", cwd: "/remote" }];
+    filesOnDisk[path] = '<img src="image.png" alt="&lt;plot&gt;"><img src="https://host/a.png">';
+    view = makeView();
+    await flush();
+    view.openFileTab(path, cx);
+    await flush();
+    expect(view.tabData.get(path).editor.options.readonly).toBe(true);
+    view.render(cx);
+    stand.clicks["html-mode-preview"]({}, cx);
+    view.render(cx);
+    await flush();
+    const labels = words(byId(view.render(cx), "file-document-preview"));
+    expect(labels).toEqual(["<plot>", "Image unavailable"]);
+    expect(execLog.some(([cmd, flag]) => cmd === "python3" && flag === "-I")).toBe(false);
+  });
+
+  test("ordinary HTML-highlighted source and rejected local text do not gain preview modes", async () => {
+    filesOnDisk["app.vue"] = "<template>Hello</template>";
+    filesOnDisk["nul.htm"] = "one\0two";
+    filesOnDisk["large.csv"] = "x".repeat(1048577);
+    view = makeView();
+    await flush();
+    for (const [path, source] of [["app.vue", true], ["a.js", true], ["nul.htm", false], ["large.csv", false], ["doc.pdf", false]]) {
+      view.openFileTab(path, cx);
+      await flush();
+      view.handleKey({ keystroke: "ctrl-shift-v", modifiers: {} }, cx);
+      const tree = view.render(cx);
+      expect(editorSize(tree)).toBe(source ? 12 : undefined);
+      expect(byId(tree, "file-document-preview")).toBeUndefined();
+      expect(allIds(tree).some((id) => /^(html|csv)-mode-/.test(id))).toBe(false);
+    }
+  });
+
   test("a notebook opens read-only with ordered cells and saved output, and releases its plot on tab replacement", async () => {
     const app = await mkdtemp(join(tmpdir(), "files-notebook-"));
     const png = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAYAAAC56t6BAAAAEklEQVR4nGP4z8DwnwFBMKBzAOW+C/X0cRGrAAAAAElFTkSuQmCC";
@@ -276,6 +573,9 @@ describe("FilesPlus Zed behavior", () => {
       stand.clicks["file-experiment.IPYNB"]({ click_count: 1 }, cx);
       await flush();
 
+      expect(byId(view.render(cx), "notebook-experiment.IPYNB")).toBeUndefined();
+      expect(view.tabData.get("experiment.IPYNB").editor.options).toMatchObject({ readonly: true, value: valid });
+      stand.clicks["nb-mode-preview"]({}, cx);
       stand.texts = [];
       const pane = byId(view.render(cx), "notebook-experiment.IPYNB");
       expect(words(pane)).toEqual([
@@ -319,13 +619,9 @@ describe("FilesPlus Zed behavior", () => {
     await flush();
 
     let tree = view.render(cx);
-    expect(editorSize(tree)).toBeUndefined();
-    expect(notebookSize(tree)).toBeCloseTo(13);
+    expect(byId(tree, id)).toBeUndefined();
     expect(words(byId(tree, "file-font-down"))).toEqual(["-"]);
     expect(words(byId(tree, "file-font-up"))).toEqual(["+"]);
-    key("ctrl-shift-v");
-    tree = view.render(cx);
-    expect(byId(tree, id)).toBeUndefined();
     expect(editorSize(tree)).toBeCloseTo(12);
     expect(view.tabData.get(path).editor.options).toMatchObject({ readonly: true, language: "json", value: raw });
     expect(await view.saveTab(path, cx)).toBe(false);
@@ -370,6 +666,20 @@ describe("FilesPlus Zed behavior", () => {
     key("ctrl--");
     expect(notebookSize(view.render(cx))).toBeCloseTo(13);
 
+    await view.close();
+    view = makeView();
+    await flush();
+    tree = view.render(cx);
+    expect(editorSize(tree)).toBeUndefined();
+    expect(notebookSize(tree)).toBeCloseTo(13);
+    view.requestCloseTab(path, cx);
+    view.render(cx);
+    stand.clicks[`file-${path}`]({ click_count: 2 }, cx);
+    await flush();
+    tree = view.render(cx);
+    expect(byId(tree, id)).toBeUndefined();
+    expect(editorSize(tree)).toBeCloseTo(12);
+
     view.panelWidth = 860;
     view.render(cx);
     stand.clicks["file-README.md"]({ click_count: 2 }, cx);
@@ -393,14 +703,14 @@ describe("FilesPlus Zed behavior", () => {
     const id = `notebook-${path}`;
     const reason = "Invalid or unsupported Jupyter notebook (expected nbformat 4)";
     let tree = view.render(cx);
-    expect(words(byId(tree, id))).toContain(reason);
-    expect(editorSize(tree)).toBeUndefined();
-
-    stand.clicks["nb-mode-source"]({}, cx);
-    tree = view.render(cx);
     expect(editorSize(tree)).toBeCloseTo(12);
     expect(byId(tree, id)).toBeUndefined();
     expect(view.tabData.get(path).editor.options).toMatchObject({ readonly: true, value: raw });
+
+    stand.clicks["nb-mode-preview"]({}, cx);
+    tree = view.render(cx);
+    expect(words(byId(tree, id))).toContain(reason);
+    expect(editorSize(tree)).toBeUndefined();
 
     stand.clicks["nb-mode-split"]({}, cx);
     tree = view.render(cx);

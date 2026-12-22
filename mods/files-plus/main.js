@@ -26,12 +26,16 @@ import {
 import { holder } from "./keyboard.js";
 import { zoom, windowSize } from "./window-fit.js";
 import { dropNotebookPlots, notebookMarkdown } from "./notebook.js";
+import { htmlBlocks } from "./html-preview.js";
+import { delimitedPreview, structuredPreview } from "./data-preview.js";
+import { renderPreview } from "./preview-view.js";
 import {
   BACKDROP,
   baseName,
   parentDir,
   joinPath,
   extOf,
+  previewFormat,
   editorLanguage,
   syntaxColors,
   formatBytes,
@@ -61,6 +65,7 @@ import {
   repoStatus,
   listDirectory,
   dropImageCopies,
+  prepareHtmlImages,
   loadTabContent,
   createFile,
   createFolder,
@@ -85,6 +90,22 @@ const TOTAL = 5000;
 const NARROW_PANEL_PX = 560;
 const NARROW_SPLIT_PX = 540;
 const TREE_W = 240;
+
+const previewLoaders = new Map([
+  ["html", htmlBlocks],
+  ["csv", (text, _path, state) => delimitedPreview(text, ",", state)],
+  ["tsv", (text, _path, state) => delimitedPreview(text, "\t", state)],
+  ...["json", "jsonl", "yaml", "toml"].map((format) =>
+    [format, (text, _path, state) => structuredPreview(format, text, state)]),
+]);
+
+function documentFormat(tab, data) {
+  if (!tab || !data || data.loading) return null;
+  if (data.kind === "md" || data.kind === "notebook") return data.kind;
+  if (data.kind !== "text" || !data.editor) return null;
+  const format = previewFormat(tab.path);
+  return previewLoaders.has(format) ? format : null;
+}
 
 function findNode(node, id) {
   if (node?.id === id) return node;
@@ -178,6 +199,7 @@ export default class FilesPlus extends View {
   }
 
   async close() {
+    const previewCleanup = this.invalidatePreview();
     this.context?.watch?.pending?.cancel();
     const notebookCleanup = [];
     for (const data of this.tabData.values()) {
@@ -185,7 +207,7 @@ export default class FilesPlus extends View {
       if (data.notebook) notebookCleanup.push(dropNotebookPlots(data.notebook));
     }
     this.tabData.clear();
-    await Promise.all(notebookCleanup);
+    await Promise.all([previewCleanup, ...notebookCleanup]);
     const list = [...this.copies];
     this.copies.clear();
     await dropImageCopies(exec, list, this.platformOpts());
@@ -215,6 +237,7 @@ export default class FilesPlus extends View {
 
   remapPaths(oldPath, newPath, isDir) {
     if (oldPath === newPath) return;
+    this.invalidatePreview();
     const mapPath = (p) => {
       if (p === oldPath) return newPath;
       if (isDir && p.startsWith(`${oldPath}/`)) return `${newPath}${p.slice(oldPath.length)}`;
@@ -410,6 +433,7 @@ export default class FilesPlus extends View {
     const { cwd, on } = location(spaces(), panes(), focused()), next = this.locKey();
     const visiting = next !== this.context?.key;
     if (visiting) {
+      this.invalidatePreview();
       if (this.context) {
         saveWorkspaceDrafts(this.drafts, this.context.key, this.tabState, this.tabData);
         this.persistSession();
@@ -573,6 +597,7 @@ export default class FilesPlus extends View {
   }
 
   openFileTab(path, cx, { preview = true } = {}) {
+    if (path !== this.tabState.active) this.invalidatePreview();
     this.selectedPath = path;
     const wasPreview = this.tabState.tabs.find((t) => t.preview && !t.dirty)?.path;
     const next = openTab(this.tabState, path, { preview });
@@ -600,6 +625,7 @@ export default class FilesPlus extends View {
   releaseTabData(path, cx) {
     const old = this.tabData.get(path);
     if (!old) return;
+    if (this.previewRequest?.data === old) this.invalidatePreview();
     old.editor?.release?.();
     if (old.notebook) cx.spawn(() => dropNotebookPlots(old.notebook));
     if (old.image?.copy) {
@@ -684,11 +710,13 @@ export default class FilesPlus extends View {
         const text = res.text ?? "";
         const savedText = restoreDraft?.savedText ?? text;
         const initialValue = restoreDraft?.draft ?? text;
-        if (!wasNotebook && !restoreDraft && data.savedText === text && data.editor) {
+        if (!wasNotebook && !restoreDraft && data.savedText === text && data.editor && (quiet || data.draft === text)) {
           cx2.notify();
           return;
         }
         data.editor?.release?.();
+        data.editPending = false;
+        data.revSeq = (data.revSeq ?? 0) + 1;
         data.savedText = savedText;
         data.draft = initialValue;
         data.rev = (data.rev ?? 0) + 1;
@@ -700,11 +728,14 @@ export default class FilesPlus extends View {
         ed.on("change", (_e, cx3) => {
           const val = ed.value();
           data.draft = val;
-          data.revSeq = (data.revSeq ?? 0) + 1;
+          data.editPending = true;
+          if (this.previewRequest?.data === data) this.invalidatePreview();
+          data.revSeq++;
           const seq = data.revSeq;
           cx3.timer.after(250, (cx4) => {
             if (data.revSeq === seq) {
-              data.rev = (data.rev ?? 0) + 1;
+              data.editPending = false;
+              data.rev++;
               cx4.notify();
             }
           });
@@ -720,6 +751,8 @@ export default class FilesPlus extends View {
       } else {
         data.editor?.release?.();
         data.editor = null;
+        data.editPending = false;
+        data.revSeq = (data.revSeq ?? 0) + 1;
         if (wasNotebook) data.savedText = null;
       }
       cx2.notify();
@@ -816,7 +849,83 @@ export default class FilesPlus extends View {
     this.loadTab(path, cx, { quiet: false });
   }
 
+  invalidatePreview() {
+    const request = this.previewRequest;
+    this.previewRequest = null;
+    return this.releasePreviewImages(request);
+  }
+
+  releasePreviewImages(request) {
+    const job = request?.images;
+    if (!job) return;
+    request.images = null;
+    request.data.previewState.images = null;
+    return job.result.finally(() => dropImageCopies(exec, job.copies, job.opts)).catch(() => {});
+  }
+
+  setHtmlPage(request, page, cx) {
+    if (!request.isCurrent()) return;
+    const state = request.data.previewState;
+    this.releasePreviewImages(request);
+    state.page = page;
+    state.scroll = (state.scroll ?? 0) + 1;
+    state.images = null;
+    const opts = this.platformOpts();
+    const blocks = request.model.pages[page];
+    const job = request.images = {
+      ...prepareHtmlImages(blocks, { root: this.root, on: this.on, exec, appHome, ...opts }),
+      opts,
+    };
+    cx.spawn(async (cx2) => {
+      const images = await job.result.catch(() => new Map());
+      if (request.images !== job) return;
+      if (!request.isCurrent()) {
+        this.releasePreviewImages(request);
+        return;
+      }
+      state.images = images;
+      cx2.notify();
+    });
+    cx.notify();
+  }
+
+  ensurePreview(tab, data, format, cx) {
+    const load = previewLoaders.get(format);
+    if (!load || tab.mdMode === "source" || data.editPending) {
+      this.invalidatePreview();
+      return;
+    }
+    const { path } = tab;
+    const { rev, revSeq } = data;
+    const previous = this.previewRequest;
+    if (previous?.data === data && previous.path === path && previous.format === format && previous.rev === rev) return;
+
+    this.invalidatePreview();
+    const context = this.context;
+    const request = { data, path, format, rev, model: null };
+    this.previewRequest = request;
+    if (data.previewState?.rev !== rev || data.previewState.path !== path) {
+      data.previewState = { rev, path, headers: data.previewState?.headers ?? true };
+    }
+    const isCurrent = request.isCurrent = () => this.previewRequest === request && this.current(context)
+      && this.tabState.active === path && this.tabData.get(path) === data && data.path === path
+      && data.rev === rev && data.revSeq === revSeq && !data.editPending;
+    cx.spawn(async (cx2) => {
+      await Promise.resolve();
+      if (!isCurrent()) return;
+      const text = data.draft ?? data.savedText ?? "";
+      const model = text.length ? load(text, path, data.previewState) : { kind: "empty" };
+      if (!isCurrent()) return;
+      request.model = model;
+      if (model.kind === "html") {
+        model.changePage = (page, cx3) => this.setHtmlPage(request, page, cx3);
+        this.setHtmlPage(request, data.previewState.page ?? 0, cx2);
+      } else cx2.notify();
+    });
+  }
+
   setDocumentMode(tab, data, mode, cx) {
+    if (mode === "source") this.invalidatePreview();
     if (data.kind === "notebook") {
       tab.notebookMode = mode;
       if (mode !== "preview" && !data.editor) data.editor = this.newFileEditor(tab.path, data.savedText, true);
@@ -1420,7 +1529,7 @@ export default class FilesPlus extends View {
     if (k === "cmd-shift-v" || k === "ctrl-shift-v") {
       const active = this.tabState.tabs.find((t) => t.path === this.tabState.active);
       const data = active && this.tabData.get(active.path);
-      if (data?.kind === "md" || data?.kind === "notebook") {
+      if (documentFormat(active, data)) {
         this.cycleDocumentMode(active, data, cx);
         cx.stop_propagation();
       }
@@ -1847,6 +1956,7 @@ export default class FilesPlus extends View {
               if (e.click_count >= 2 && tab.preview) {
                 this.pinActiveOrTab(tab.path, cx);
               } else {
+                if (this.tabState.active !== tab.path) this.invalidatePreview();
                 this.tabState.active = tab.path;
                 this.selectedPath = tab.path;
                 this.persistSession();
@@ -1937,11 +2047,13 @@ export default class FilesPlus extends View {
     };
 
     const canSplit = viewerWidth >= NARROW_SPLIT_PX;
-    const isNotebook = data?.kind === "notebook";
+    const format = documentFormat(tab, data);
+    const isNotebook = format === "notebook";
+    const formatName = isNotebook ? "Notebook" : format === "md" ? "Markdown" : format?.toUpperCase();
     const mode = isNotebook ? tab.notebookMode : tab.mdMode;
     const shownMode = !canSplit && mode === "split" ? "preview" : mode;
     const modeButton = (option, label, icon, tip) =>
-      segBtn(`${isNotebook ? "nb" : "md"}-mode-${option}`, label, icon, shownMode === option, tip,
+      segBtn(`${isNotebook ? "nb" : format}-mode-${option}`, label, icon, shownMode === option, tip,
         (_e, cx) => this.setDocumentMode(tab, data, option, cx));
     const showFontControls = this.canScaleFont(tab, data);
     const compactOpenApp = viewerWidth < 480;
@@ -2002,7 +2114,7 @@ export default class FilesPlus extends View {
             .child(sizeBtn("file-font-up", "+", this.fontScale < MAX_SCALE ? `Increase font size (${modKey}+=)` : `Maximum font size (${MAX_SCALE}%)`, this.fontScale + 10, { enabled: this.fontScale < MAX_SCALE }))
         )
       )
-      .when(data?.kind === "md" || isNotebook, (el) =>
+      .when(Boolean(format), (el) =>
         el.child(
           h_flex()
             .flex_none()
@@ -2013,9 +2125,9 @@ export default class FilesPlus extends View {
             .bg(t.raised)
             .border_1()
             .border_color(t.border)
-            .child(modeButton("source", "Source", "code", isNotebook ? "Notebook JSON source (read-only)" : "Markdown source"))
-            .when(canSplit, (el) => el.child(modeButton("split", "Split", "columns", "Split source and preview")))
-            .child(modeButton("preview", "Preview", "eye", isNotebook ? "Notebook preview" : "Markdown preview"))
+            .child(modeButton("source", "Source", "code", isNotebook ? "Notebook JSON source (read-only)" : `${formatName} source`))
+            .when(canSplit, (el) => el.child(modeButton("split", "Split", "columns", `Split ${formatName} source and preview`)))
+            .child(modeButton("preview", "Preview", "eye", `${formatName} preview`))
         )
       )
       .when(data?.kind === "svg" && data?.editor != null, (el) =>
@@ -2224,7 +2336,8 @@ export default class FilesPlus extends View {
         .min_h(0);
     };
 
-    if (data.kind === "notebook") {
+    const format = documentFormat(tab, data);
+    if (format === "notebook") {
       return this.renderDocument(t, tab.notebookMode, viewerWidth, editorEl,
         (width) => this.renderNotebook(t, tab.path, data, width));
     }
@@ -2259,7 +2372,11 @@ export default class FilesPlus extends View {
         );
     };
 
-    if (data.kind === "md") return this.renderDocument(t, tab.mdMode, viewerWidth, editorEl, mdPreviewEl);
+    if (format === "md") return this.renderDocument(t, tab.mdMode, viewerWidth, editorEl, mdPreviewEl);
+    if (format) {
+      return this.renderDocument(t, tab.mdMode, viewerWidth, editorEl,
+        (width) => renderPreview(t, this.previewRequest?.model, data.previewState, width, scale));
+    }
 
     if (!data.editor) {
       return v_flex().flex_1().items_center().justify_center().p(16).text_size(12.5).text_color(t.muted).child(data.reason || "Cannot display this file in the editor");
@@ -2281,6 +2398,8 @@ export default class FilesPlus extends View {
 
     const activeTab = this.tabState.tabs.find((x) => x.path === this.tabState.active) ?? null;
     const activeData = activeTab ? this.tabData.get(activeTab.path) ?? null : null;
+    const format = showViewer && this.panelShowing() ? documentFormat(activeTab, activeData) : null;
+    this.ensurePreview(activeTab, activeData, format, cx);
 
     return v_flex()
       .id("files")
