@@ -1,8 +1,6 @@
 import { test, expect } from "bun:test";
 import { sections, toggles, choose } from "./lib.js";
-import { decide, withoutStale } from "../side/lib.js";
 
-const OFFER = { names: { claude: "Claude Code", opencode: "OpenCode", codex: "Codex" }, supported: ["claude", "opencode"] };
 const of = (store) => (k) => store[k];
 const row = (secs, id) => secs.flatMap((s) => s.rows).find((r) => r.id === id);
 
@@ -23,38 +21,10 @@ test("the sidebar has no narrow size to choose: no sidebar.dots row, and an old 
   }
 });
 
-test("side chats: a row per harness the side mod names; only installed, supported ones switch", () => {
-  const secs = sections(of({ "side.supported": OFFER, "side.harnesses": { opencode: false } }), { claude: true, opencode: true, codex: true });
-  expect(row(secs, "side.claude")).toMatchObject({ name: "Claude Code", on: true });
-  expect(row(secs, "side.opencode")).toMatchObject({ on: false });
-  expect(row(secs, "side.codex").note).toBe("coming");
-  expect(row(secs, "side.codex").writes).toBeUndefined();
-  const missing = sections(of({ "side.supported": OFFER }), { claude: false });
-  expect(row(missing, "side.claude")).toMatchObject({ on: false, note: "not installed" });
-  expect(row(sections(of({ "side.supported": OFFER }), null), "side.claude").note).toBe("checking…");
-});
-
-test("side chats: before the side mod has said what it supports, a line instead of rows", () => {
-  const side = sections(of({}), {}).find((s) => s.title === "Side chats");
-  expect(side.rows).toEqual([]);
-  expect(side.empty).toBeTruthy();
-});
-
-test("side chats: a flip writes only supported harnesses, and side's decide follows it", () => {
-  const store = { "side.supported": OFFER, "side.harnesses": { codex: false } }, known = { claude: true, opencode: true };
-  const [[key, value]] = row(sections(of(store), known), "side.claude").writes;
-  expect(key).toBe("side.harnesses");
-  expect(value).toEqual({ claude: false });
-  expect(withoutStale(value, OFFER.supported)).toEqual(value);
-  expect(decide("claude", value, OFFER.supported).action).toBe("notice");
-  expect(decide("opencode", value, OFFER.supported).action).toBe("open"); // never switched: on, no chooser
-  const back = row(sections(of({ ...store, "side.harnesses": value }), known), "side.claude").writes[0][1];
-  expect(decide("claude", back, OFFER.supported).action).toBe("open");
-});
-
 test("toggles: the rows the keyboard walks, in drawn order", () => {
-  const secs = sections(of({ "side.supported": OFFER }), { claude: true, opencode: true });
-  expect(toggles(secs).map((r) => r.id)).toEqual(["agents.pattern", "agents.dots", "agents.grain", "show.inbox", "show.ports", "show.side-chats", "show.quota", "tabs.names", "status.system", "status.context", "panel.files", "panel.prs", "panel.kanban", "panel.graph", "panel.side", "panel.excalidraw", "panel.usage", "prs.split", "side.claude", "side.opencode", "welcome"]);
+  const secs = sections(of({}), null);
+  expect(secs.map((s) => s.title)).not.toContain("Side chats");
+  expect(toggles(secs).map((r) => r.id)).toEqual(["agents.pattern", "agents.dots", "agents.grain", "show.inbox", "show.ports", "show.quota", "tabs.names", "status.system", "status.context", "panel.files", "panel.prs", "panel.kanban", "panel.graph", "panel.excalidraw", "panel.usage", "prs.split", "welcome"]);
 });
 
 test("quota: a row per harness quota supports; installed or available ones switch, and empty before it loads", () => {
@@ -124,21 +94,23 @@ test("choose: ←/→ step a choice, stopping at its ends; ↵ (0) goes round; a
 });
 
 test("sidebar sizes: on while a section has a dragged size, flipping clears them; none dragged is a note", () => {
-  expect(row(sections(of({ "sidebar.sized": { spaces: 300 } }), null), "sidebar.sized"))
-    .toMatchObject({ on: true, writes: [["sidebar.sized", null]] });
-  for (const sized of [undefined, null, {}]) {
+  for (const sized of [{ spaces: 300 }, { ports: 80, "side-chats": 71 }]) {
+    expect(row(sections(of({ "sidebar.sized": sized }), null), "sidebar.sized"))
+      .toMatchObject({ on: true, writes: [["sidebar.sized", null]] });
+  }
+  for (const sized of [undefined, null, {}, { "side-chats": 71 }, Object.create({ spaces: 300, ports: 80 })]) {
     const r = row(sections(of({ "sidebar.sized": sized }), null), "sidebar.sized");
     expect(r).toMatchObject({ on: false, note: "none: drag a line to set one" });
     expect(r.writes).toBeUndefined();
   }
 });
 
-test("sidebar sections: Inbox, Ports, Side chats and Quota each switch, on unless switched off; a flip keeps the others", () => {
-  const ids = ["inbox", "ports", "side-chats", "quota"], at = (v) => sections(of(v), null);
-  expect(ids.map((id) => row(at({}), `show.${id}`).on)).toEqual([true, true, true, true]);
+test("sidebar sections: Inbox, Ports and Quota each switch, on unless switched off; a flip keeps the others", () => {
+  const ids = ["inbox", "ports", "quota"], at = (v) => sections(of(v), null);
+  expect(ids.map((id) => row(at({}), `show.${id}`).on)).toEqual([true, true, true]);
   expect(row(at({}), "show.ports").writes).toEqual([["sidebar.off", { ports: true }]]);
   const off = at({ "sidebar.off": { inbox: true, ports: true } });
-  expect(ids.map((id) => row(off, `show.${id}`).on)).toEqual([false, false, true, true]);
+  expect(ids.map((id) => row(off, `show.${id}`).on)).toEqual([false, false, true]);
   expect(row(off, "show.inbox").writes).toEqual([["sidebar.off", { inbox: false, ports: true }]]);
 });
 
@@ -163,8 +135,8 @@ test("Welcome: an action row that opens the welcome page and writes nothing", ()
   expect(choose(r, 0)).toEqual([]);
 });
 
-test("top bar panels: all 7 panels default on, flipping writes tabs.off preserving other entries", () => {
-  const ids = ["files", "prs", "kanban", "graph", "side", "excalidraw", "usage"];
+test("top bar panels: all six panels default on, flipping writes tabs.off preserving other entries", () => {
+  const ids = ["files", "prs", "kanban", "graph", "excalidraw", "usage"];
   const at = (v) => sections(of(v), null);
   expect(ids.map((id) => row(at({}), `panel.${id}`).on)).toEqual(ids.map(() => true));
   expect(row(at({}), "panel.usage").writes).toEqual([["tabs.off", { usage: true }]]);

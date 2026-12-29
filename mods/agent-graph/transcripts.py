@@ -97,7 +97,7 @@ def shells_from(ps: str, lsof: str, pid: int) -> list:
 
 
 def procs_from(ps: str, pid: int) -> list:
-    """`ps -axo pid=,ppid=,tty=` text -> pid and its descendants, breadth-first (as mods/side/side.py)."""
+    """`ps -axo pid=,ppid=,tty=` text -> pid and its descendants, breadth-first."""
     rows, kids = {}, {}
     for line in ps.splitlines():
         parts = line.split()

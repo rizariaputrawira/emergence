@@ -5,7 +5,7 @@ import { test, expect, beforeEach } from "bun:test";
 import { stand, colors } from "../stand-ins.js";
 const { default: Inbox } = await import("./main.js");
 
-const ZOOM = 0.9, COLUMN = 793.5; // window px the four sections share (a 900-point window)
+const ZOOM = 0.9, COLUMN = 793.5; // window px the three sections share (a 900-point window)
 let sizes, saved, asks, view, cx;
 const drawn = (px) => Math.round(px * ZOOM * 2) / 2;
 const layOut = () => {
@@ -18,8 +18,8 @@ const frame = () => { asks = {}; view.render(cx); sizes = { ...sizes, ...asks };
 const frames = (n) => Array.from({ length: n }, frame);
 
 beforeEach(() => {
-  sizes = { spaces: 300, ports: 400, "side-chats": 0 };
-  saved = { "spaces.want": 300, "ports.want": 73, "side-chats.want": 0 };
+  sizes = { spaces: 300, ports: 400 };
+  saved = { "spaces.want": 300, "ports.want": 73 };
   stand.herdr = {
     layout: () => ({ id: "sidebar", size: { px: 268 }, children: Object.entries(sizes).map(([id, px]) => ({ id, size: { px } })) }),
     shared: (k) => saved[k], setShared: (k, v) => { saved = { ...saved, [k]: v }; },
@@ -41,13 +41,13 @@ test("the column comes to rest when no whole size gives the inbox exactly what i
   expect([491, 492]).toContain(sizes.ports);
 });
 
-test("a size more than a pixel off is still sent: Side chats coming and going", () => {
+test("a changed Spaces want more than a pixel off is still sent", () => {
   frames(4);
-  saved = { ...saved, "side-chats.want": 71 };
-  expect(frame()).toMatchObject({ "side-chats": 71 });
+  saved = { ...saved, "spaces.want": 327 };
+  expect(frame()).toMatchObject({ spaces: 327 });
   frames(3);
-  saved = { ...saved, "side-chats.want": 0 };
-  expect(frame()).toMatchObject({ "side-chats": 0 });
+  saved = { ...saved, "spaces.want": 300 };
+  expect(frame()).toMatchObject({ spaces: 300 });
 });
 
 // A skipped pixel mustn't become where the next one is measured from: the section would be pulled back 2 px mid-drag.

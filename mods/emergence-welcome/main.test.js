@@ -2,7 +2,6 @@ import { expect, test } from "bun:test";
 import { stand, colors, initCx } from "../stand-ins.js";
 import { byId, tick, words } from "../sidebar-setup.js";
 const { default: Welcome } = await import("./main.js");
-const { default: Side } = await import("../side/main.js");
 const { default: Quota } = await import("../quota/main.js");
 
 test.each([[], ["claude"], ["claude-code"], ["claude-code", "!claude"], ["!claude-code"]]
@@ -24,10 +23,12 @@ test.each([[], ["claude"], ["claude-code"], ["claude-code", "!claude"], ["!claud
     view.init({}, cx);
     return () => view.render(cx);
   };
-  const welcome = mount(Welcome), side = mount(Side), quota = mount(Quota);
+  const welcome = mount(Welcome), quota = mount(Quota);
   await tick();
-  expect(words(welcome()).filter((s) => s.startsWith("Found here:") || s.startsWith("No agents found")))
+  const root = welcome(), text = words(root);
+  expect(text).toContain("0 / 5");
+  expect(byId(root, "ew-usage")).toBeDefined();
+  expect(text.filter((s) => s.startsWith("Found here:") || s.startsWith("No agents found")))
     .toEqual([installed ? "Found here: Claude Code" : "No agents found on this machine yet."]);
-  expect(words(byId(side(), "h-claude")).includes("not installed")).toBe(!installed);
   expect(!!byId(quota(), "quota-row-claude")).toBe(installed);
 });

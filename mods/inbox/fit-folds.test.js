@@ -5,15 +5,15 @@ import { stand, colors, initCx } from "../stand-ins.js";
 import { splitColumn, inboxHeight, HEADER_H } from "./lib.js";
 const { default: Inbox } = await import("./main.js");
 
-const WANT = { spaces: [31, 250], ports: [73, 103], "side-chats": [41, 71] }; // folded, open
+const WANT = { spaces: [31, 250], ports: [73, 103] }; // folded, open
 const IDS = Object.keys(WANT), ZOOMS = [0.9, 1, 1.2];
-const OTHERS = [[], ["inbox"], ["spaces"], ["side-chats"], ["inbox", "spaces"], ["inbox", "side-chats"], ["spaces", "side-chats"], ["inbox", "spaces", "side-chats"]];
+const OTHERS = [[], ["inbox"], ["spaces"], ["inbox", "spaces"]];
 const snap = (windowPx) => Math.round(windowPx * 2) / 2;
 
-// A sidebar whose four sections share `height` window px. At the default height, with its 5 cards, Ports has no slack:
+// A sidebar whose three sections share `height` window px. At the default height, with its 5 cards, Ports has no slack:
 // it's what its rows want (or, folded, its heading and Working), and every open section gets what it wants.
-function sidebar({ zoom = 1, height = snap(700 * zoom), cards = 5, folded = [], sizes = {}, saved = {}, mins = {} } = {}) {
-  const s = { cards, sizes: { spaces: 250, ports: 103, "side-chats": 71, ...sizes }, saved, log: [], view: Object.create(Inbox.prototype) };
+function sidebar({ zoom = 1, height = snap(629 * zoom), cards = 5, folded = [], sizes = {}, saved = {}, mins = {} } = {}) {
+  const s = { cards, sizes: { spaces: 250, ports: 103, ...sizes }, saved, log: [], view: Object.create(Inbox.prototype) };
   const cx = initCx(), tabs = () => Array.from({ length: s.cards }, (_, i) => ({ id: `t${i}` }));
   let coming = {};
   s.fold = (...ids) => { s.saved = { ...s.saved, "sidebar.folds": Object.fromEntries(ids.map((id) => [id, true])) }; };
@@ -35,9 +35,7 @@ function sidebar({ zoom = 1, height = snap(700 * zoom), cards = 5, folded = [], 
   s.fit = () => {
     const folds = s.saved["sidebar.folds"], min = (id) => Math.max(s.saved[`${id}.want`], (folds[id] && mins[id]) || 0);
     const H = IDS.reduce((sum, id) => sum + s.sizes[id], s.view.ownH), need = folds.inbox ? HEADER_H : inboxHeight({ cards: s.cards });
-    const { side, ...fit } = splitColumn({ H, spacesWant: s.saved["spaces.want"], need, portsMin: min("ports"), sideWant: min("side-chats"),
-      sized: s.saved["sidebar.sized"], folds });
-    return { ...fit, "side-chats": side, portsMin: min("ports") };
+    return splitColumn({ H, spacesWant: s.saved["spaces.want"], need, portsMin: min("ports"), sized: s.saved["sidebar.sized"], folds });
   };
   // The sections at a wrong size: a folded one not exactly at its fit, or any more than a pixel off.
   s.wrong = () => {
@@ -97,7 +95,7 @@ describe("a folded section a pixel off goes back to exactly its height, asked fo
 describe("a folded Ports stays exactly at its minimum as cards come and go:", () => {
   for (const zoom of ZOOMS) for (const min of [73, 90]) test(`zoom ${zoom}, minimum ${min}`, () => {
     for (let over = -2; over <= 3; over += 0.5) {
-      const height = snap((min + over + WANT.spaces[1] + WANT["side-chats"][1] + inboxHeight({ cards: 2 })) * zoom);
+      const height = snap((min + over + WANT.spaces[1] + inboxHeight({ cards: 2 })) * zoom);
       const s = sidebar({ zoom, height, cards: 2, folded: ["ports"], mins: { ports: min } });
       for (const cards of [2, 0, 2, 5, 2]) {
         s.cards = cards;
@@ -114,7 +112,7 @@ describe("a folded Ports stays exactly at its minimum as cards come and go:", ()
 
 // Ports starts at 71, 2 px under its minimum of 73.
 test("a folded Ports 2 px under its minimum, with spare room under a pixel, comes to rest", () => {
-  const s = sidebar({ zoom: 0.9, height: 436, cards: 0, folded: ["ports"], mins: { ports: 73 }, sizes: { ports: 71 } });
+  const s = sidebar({ zoom: 0.9, height: 372, cards: 0, folded: ["ports"], mins: { ports: 73 }, sizes: { ports: 71 } });
   expect([s.rests(), s.wrong(), s.sizes.ports >= 73, s.saved["sidebar.sized"]]).toEqual([true, [], true, undefined]);
 });
 
@@ -147,12 +145,12 @@ for (const zoom of ZOOMS) test(`Ports folded and unfolded next to each other fol
 for (const zoom of ZOOMS) test(`folded and unfolded at zoom ${zoom}: the right sizes, then no more asks, and nothing saved`, () => {
   const s = sidebar({ zoom });
   s.rests();
-  for (const folded of [["spaces"], ["spaces", "inbox"], ["inbox"], ["side-chats"], ["spaces", "side-chats"], ["ports"], []]) {
+  for (const folded of [["spaces"], ["spaces", "inbox"], ["inbox"], ["ports"], []]) {
     s.fold(...folded);
     s.frames(2); // the wants come a little later
     s.publish();
     expect(s.rests()).toBe(true);
-    for (const id of ["spaces", "side-chats", ...(folded.includes("ports") || !folded.length ? ["ports"] : [])]) { // else Ports has slack
+    for (const id of ["spaces", ...(folded.includes("ports") || !folded.length ? ["ports"] : [])]) { // else Ports has slack
       if (folded.includes(id)) expect([id, s.sizes[id]]).toEqual([id, WANT[id][0]]);
       else expect(Math.abs(s.sizes[id] - WANT[id][1])).toBeLessThanOrEqual(1);
     }
@@ -172,18 +170,18 @@ describe("a slow drag with another section folded is never pulled back 2 px, and
       if (i > 1) expect(Math.abs((s.saved["sidebar.sized"]?.[id] ?? rest) - at)).toBeLessThanOrEqual(1); // what it would come back at
     }
   };
-  for (const zoom of ZOOMS) for (const id of ["spaces", "side-chats"]) for (const way of [1, -1]) {
-    test(`${id} at zoom ${zoom}, ${way > 0 ? "taller" : "shorter"}, with compact folded Ports`, () => {
+  for (const zoom of ZOOMS) for (const way of [1, -1]) {
+    test(`spaces at zoom ${zoom}, ${way > 0 ? "taller" : "shorter"}, with compact folded Ports`, () => {
       for (const cards of [0, 2]) for (const extra of [0, 0.5, 1, 1.5, 2, 2.5]) {
         const s = sidebar({ zoom, height: snap(800 * zoom) + extra, cards, folded: ["ports"], saved: { "sidebar.sized": { ports: 120 } } });
         s.rests();
         expect(s.sizes.ports).toBe(73);
-        drag(s, id, way);
+        drag(s, "spaces", way);
         expect([s.rests(), s.wrong().filter(([other]) => other === "ports").length, s.saved["sidebar.sized"].ports]).toEqual([true, 0, 120]);
       }
     });
   }
-  const OTHER = { spaces: "side-chats", ports: "spaces", "side-chats": "spaces" };
+  const OTHER = { spaces: "ports", ports: "spaces" };
   for (const zoom of ZOOMS) for (const id of IDS) for (const way of [1, -1]) {
     const folded = OTHER[id], name = `${id} at zoom ${zoom}, ${way > 0 ? "taller" : "shorter"}`;
     test(`${name}: ${folded}'s own dragged size stays as it was`, () => {
@@ -213,7 +211,7 @@ describe("a slow drag with another section folded is never pulled back 2 px, and
 
 describe("a size that's skipped leaves no trace:", () => {
   test("a drag of 2 px from a saved size a pixel short is saved", () => {
-    const s = sidebar({ folded: ["side-chats"], sizes: { spaces: 249 } });
+    const s = sidebar({ folded: ["ports"], sizes: { spaces: 249 } });
     expect([s.rests(), s.sizes.spaces, s.asks("spaces")]).toEqual([true, 249, []]);
     s.move("spaces", 251); s.frame();
     expect(s.saved["sidebar.sized"]).toEqual({ spaces: 251 });
@@ -221,7 +219,7 @@ describe("a size that's skipped leaves no trace:", () => {
   test("it doesn't make a turn longer", () => {
     const s = sidebar();
     s.rests();
-    s.fold("side-chats"); s.publish(); s.rests();
+    s.fold("ports"); s.publish(); s.rests();
     s.saved = { ...s.saved, "spaces.want": 251 };
     s.wait(800); // a pixel more than Spaces has: skipped
     expect([s.sizes.spaces, s.asks("spaces")]).toEqual([250, []]);
@@ -239,11 +237,11 @@ describe("a size that's skipped leaves no trace:", () => {
 });
 
 for (const zoom of ZOOMS) test(`hidden and shown, or started with saved sizes, at zoom ${zoom}: nothing is saved as a drag`, () => {
-  const sized = { spaces: 220, ports: 120, "side-chats": 90 };
-  for (const saved of [{}, { "sidebar.sized": sized }]) for (const folded of [[], ["spaces"], ["side-chats", "inbox"]]) {
-    const s = sidebar({ zoom, folded, saved, sizes: { spaces: 221, ports: 119, "side-chats": 91 } });
+  const sized = { spaces: 220, ports: 120 };
+  for (const saved of [{}, { "sidebar.sized": sized }]) for (const folded of [[], ["spaces"], ["ports", "inbox"]]) {
+    const s = sidebar({ zoom, folded, saved, sizes: { spaces: 221, ports: 119 } });
     expect(s.rests()).toBe(true);
-    s.fold("spaces", "side-chats"); s.publish();
+    s.fold("spaces", "ports"); s.publish();
     s.draw(); s.land(); // hidden as they land: nothing is drawn or measured
     setSystemTime(Date.now() + 60000);
     s.fold(...folded); s.publish(); // changed while hidden
@@ -254,7 +252,7 @@ for (const zoom of ZOOMS) test(`hidden and shown, or started with saved sizes, a
   }
 });
 
-test("Ports and Side chats at 1 px that should be 0 are sent 0, once", () => {
-  const s = sidebar({ sizes: { spaces: 387, ports: 1, "side-chats": 1 }, saved: { "spaces.want": 450, "ports.want": 0, "side-chats.want": 0 } });
-  expect([s.rests(), s.sizes, s.log]).toEqual([true, { spaces: 387, ports: 0, "side-chats": 0 }, [["ports", 0], ["side-chats", 0]]]);
+test("Ports at 1 px that should be 0 is sent 0, once", () => {
+  const s = sidebar({ height: 477, cards: 0, sizes: { spaces: 387, ports: 1 }, saved: { "spaces.want": 450, "ports.want": 0 } });
+  expect([s.rests(), s.sizes, s.log]).toEqual([true, { spaces: 387, ports: 0 }, [["ports", 0]]]);
 });

@@ -57,8 +57,8 @@ over 64 KB. The recipe says what each part does; some details of what it shows, 
 
 ## Sidebar sizes and folds
 
-The Inbox sizes all four sections (`fitSpaces`, with the sums in `lib.js` `splitColumn`), even when it's folded or
-switched off. The others share the height they want and the height they were last drawn at.
+The Inbox sizes Spaces and Ports (`fitSpaces`, with the sums in `lib.js` `splitColumn`), even when the Inbox is
+folded or switched off. Spaces and Ports share the height they want and the height they were last drawn at.
 
 - **Telling a drag from our own resize.** Herdr reports no drags. For each section, the Inbox keeps the size it last
   asked for, the one asked for just before it, if that hadn't landed (asking for the same size again replaces it), and
@@ -88,8 +88,7 @@ switched off. The others share the height they want and the height they were las
 - **A pixel off.** At some zooms, no whole size gives the Inbox exactly what it needs. Ports kept moving between the two
   sizes either side, which made the sidebar flicker. An open section isn't sent a size one pixel from the one it has
   (`resizeTo`), except to reach zero or give Ports its first full row. Folded sections are exact, except a folded Inbox.
-  It takes what's left over. When the column is too short for a folded Side chats (how short depends on the other sections, such as a Ports
-  that's been dragged taller), Side chats gets a measured size, so it can still flicker by a pixel.
+  It takes what's left over.
 - **A known limit.** If an open section starts a pixel off (after a restart, for example), dragging it slowly further
   off can make it jump back 2 px. Ports filling spare room can also jump from rest, and more than once if it's dragged
   back and forth. If the resize that moves it back lands after the pointer has moved on, the wrong size can be saved.

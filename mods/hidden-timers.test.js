@@ -4,7 +4,7 @@
 import { describe, test, expect, beforeEach } from "bun:test";
 import { stand, initCx, colors, textBox } from "./stand-ins.js";
 
-const SECTIONS = { inbox: "./inbox/main.js", ports: "./ports/main.js", "side-chats": "./side-chats/main.js", "spaces-plus": "./spaces-plus/main.js" };
+const SECTIONS = { inbox: "./inbox/main.js", ports: "./ports/main.js", "spaces-plus": "./spaces-plus/main.js" };
 let sidebar;
 beforeEach(() => {
   sidebar = undefined;

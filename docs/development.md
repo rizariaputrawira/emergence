@@ -13,7 +13,7 @@
 | `layouts/emergence.json` | Workspace layout, based on Herdr 0.1.15's `main`. |
 | `mods/tabs-plus`, `mods/jump` | Tab bar, panel sizing and overflow, update checks, and global Jump. |
 | `mods/files-plus`, `mods/pr-review` | Files editor and the three Git views. |
-| `mods/agent-kanban`, `mods/agent-graph`, `mods/side`, `mods/side-chats` | Agent status board, transcript details, and side chats. |
+| `mods/agent-kanban`, `mods/agent-graph` | Agent status board and transcript details. |
 | `mods/spaces-plus`, `mods/inbox`, `mods/ports`, `mods/port-card`, `mods/quota`, `mods/emergence-brand` | Sidebar lists, port details, quota, and header. |
 | `mods/status-plus`, `mods/usage`, `mods/excalidraw` | Context and host metrics, usage analytics, and drawings. |
 | `mods/emergence-keys`, `mods/emergence-settings`, `mods/emergence-welcome`, `mods/nav-keys` | Live shortcut list, settings, first-run walkthrough, and optional terminal navigation. |
@@ -76,7 +76,6 @@ Run checks from the repository root. Start with the changed mod or script rather
 | Shared helpers and synced copies | `bun test shared`; `bash scripts/sync-shared.sh --check` |
 | Usage reader | `python3 mods/usage/test_scan.py` |
 | Sub-agent reader | `python3 mods/agent-graph/test_subagents.py` |
-| Side helper | `python3 mods/side/test_side.py` |
 | Context reader | `python3 mods/status-plus/test_context.py` |
 | System metrics | `python3 mods/status-plus/test_sysstats.py` |
 | Quota reader | `python3 mods/quota/test_quota.py` |

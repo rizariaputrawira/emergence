@@ -1,6 +1,6 @@
 import { describe, test, expect, beforeEach } from "bun:test";
 import { stand, colors, initCx } from "../stand-ins.js";
-import { byId, val, tick } from "../sidebar-setup.js";
+import { byId, val, tick, live } from "../sidebar-setup.js";
 import { HEADER_H, GROUP_HEADER_H, ROW_H, PAD_B, POLL_MS } from "./lib.js";
 
 const { default: Quota } = await import("./main.js");
@@ -143,6 +143,67 @@ describe("Quota sidebar strip", () => {
     val(g2, "on_click")();
     expect(overlays[0]).toMatchObject({ mod: "quota", props: { popup: true, harness: "antigravity" }, kind: "dialog" });
     expect(overlays[1]).toMatchObject({ mod: "quota", props: { popup: true, harness: "antigravity" }, kind: "dialog" });
+  });
+});
+
+async function quotaCommands() {
+  const view = Object.create(Quota.prototype), cx = initCx(), took = [];
+  let next;
+  stand.herdr.nextCommand = () => new Promise((resolve) => { next = resolve; });
+  cx.focus_handle = () => ({
+    is_focused: () => cx.focus,
+    focus: () => { took.push(shares["sidebar.folds"]); cx.focus = true; },
+  });
+  view.init({}, cx);
+  await tick();
+  ran.length = 0;
+  return { cx, took, draw: () => view.render(cx), give: async (command) => { next(command); await tick(); } };
+}
+
+describe("Quota sidebar navigation", () => {
+  test("down unfolds available Quota before taking the keyboard; Ctrl+K goes to Ports", async () => {
+    shares["quota.data"] = SAMPLE;
+    shares["sidebar.folds"] = { quota: true, ports: true };
+    const quota = await quotaCommands();
+    await quota.give("down");
+    expect(quota.took).toEqual([{ ports: true }]);
+    expect(ran).toEqual([]);
+    val(quota.draw(), "on_key_down")({ keystroke: "ctrl-k" }, quota.cx);
+    expect(ran.filter(([command]) => command !== "layout.resize")).toEqual([["ports.up", undefined]]);
+  });
+
+  test.each(["off", "hidden", "empty"])("down from %s Quota goes back to Ports", async (reason) => {
+    if (reason === "off") shares["sidebar.off"] = { quota: true };
+    if (reason === "hidden") sidebar.hidden = true;
+    if (reason !== "empty") shares["quota.data"] = SAMPLE;
+    else stand.herdr.exec = async () => ({ code: 1, stdout: "", stderr: "" });
+    const quota = await quotaCommands();
+    await quota.give("down");
+    expect([ran, quota.took]).toEqual([[["ports.up", undefined]], []]);
+  });
+
+  test.each([false, true])("empty Ports and unavailable Quota hand back to Inbox or Spaces (Inbox off: %p)", async (inboxOff) => {
+    shares["sidebar.off"] = { inbox: inboxOff, quota: true };
+    shares["sidebar.keys"] = "spaces";
+    shares["quota.data"] = SAMPLE;
+    const host = stand.herdr;
+    const ports = await live("ports", { has: { rows: [] }, herdr: host });
+    const inbox = await live("inbox", { herdr: host });
+    const spaces = await live("spaces-plus", { herdr: host });
+    const quota = await quotaCommands();
+
+    await ports.give("down");
+    const [toQuota] = ran.shift();
+    expect(toQuota).toBe("quota.down");
+    await quota.give(toQuota.split(".")[1]);
+    const [toPorts] = ran.shift();
+    expect(toPorts).toBe("ports.up");
+    await ports.give(toPorts.split(".")[1]);
+    const [toOwner] = ran.shift();
+    expect(toOwner).toBe(inboxOff ? "spaces-plus.focus" : "inbox.focus");
+    await (inboxOff ? spaces : inbox).give(toOwner.split(".")[1]);
+
+    expect([ports.cx.focus, quota.cx.focus, inbox.cx.focus, spaces.cx.focus, ran]).toEqual([false, false, !inboxOff, inboxOff, []]);
   });
 });
 

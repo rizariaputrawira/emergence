@@ -18,12 +18,11 @@ const PANELS = [
   ["excalidraw", "Excalidraw", "mods/tabs-plus/excalidraw.svg", 760], // mods/excalidraw: a whiteboard agents draw on too (skills/herdr-excalidraw)
   ["prs", "Git", "mods/tabs-plus/git-graph.svg", 860], // mods/pr-review: tabs for Changes, Git log and Pull requests
   ["usage", "Usage", "mods/tabs-plus/usage.svg", 760],
-  ["side", "Side", "mods/tabs-plus/side.svg", 620], // side chats (mods/side): a tab per copy of an agent's conversation
 ];
 const OURS = PANELS.filter(([id]) => id !== "files").map(([id]) => id);
 const WIDEN_MS = 500; // a full-size press this soon after the last one that counted is ignored (wide)
 const WIDE_PANELS = new Set(["prs", "kanban", "files"]);
-const GROUPS = [["files", "prs"], ["kanban", "graph", "side"], ["excalidraw", "usage"]]; // the buttons: code, agents, tools
+const GROUPS = [["files", "prs"], ["kanban", "graph"], ["excalidraw", "usage"]]; // the buttons: code, agents, tools
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -330,10 +329,7 @@ export default class Tabs extends View {
       if (want) setShared("git.tab", { tab: want, at: Date.now() }); // before it shows: its first draw may be a new copy's
       if (act === "open") this.show(id);
       tried({ graph: "agents", prs: "git", usage: "usage" }[id]);
-      // Side's key and button may start a chat, so it's a command (heard once), never shared state (seen again by a
-      // later draw or a new copy), and instead of the signal, so one press does one thing.
-      if (id === "side") run("side.open");
-      else setShared("emergence.opened", { id, at: Date.now() }); // opened on purpose: the panel takes the keyboard
+      setShared("emergence.opened", { id, at: Date.now() }); // opened on purpose: the panel takes the keyboard
     }
   }
 

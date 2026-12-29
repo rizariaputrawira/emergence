@@ -1,11 +1,12 @@
-// tabs-plus's panel keys and buttons with stand-ins for Herdr's modules (mods/stand-ins.js): both open a panel, and
-// only Side's (⌘⇧S, its button) may start anything.
+// tabs-plus's panel keys and buttons with stand-ins for Herdr's modules (mods/stand-ins.js).
 import { test, expect, beforeEach, afterEach, describe } from "bun:test";
 import { stand, colors } from "../stand-ins.js";
 import { all, byId, inside, val, words } from "../sidebar-setup.js";
 import { OVER } from "./keyboard-lib.js";
 import { taskOf } from "../inbox/task.js";
 const { default: Tabs } = await import("./main.js");
+
+const PANEL_IDS = ["files", "prs", "kanban", "graph", "excalidraw", "usage"];
 
 // saved: what shared()/setShared() use. calls: every run() as [name] or [name, args]. orders: every setAgentOrder().
 // sidebar: the layout's sidebar node (none by default). queue: the commands nextCommand hands out.
@@ -15,7 +16,7 @@ globalThis.localStorage ??= { getItem: () => null, setItem() {} };
 beforeEach(() => {
   ran = []; set = []; saved = {}; calls = []; orders = []; told = []; sidebar = undefined; queue = []; agentList = []; terminalList = [];
   panel = { id: "panel", hidden: true, size: { px: 400 } };
-  body = { id: "panel-body", active: "files", children: ["files", "usage", "side"].map((id) => ({ id })) };
+  body = { id: "panel-body", active: "files", children: ["files", "usage"].map((id) => ({ id })) };
   stand.said = [];
   stand.herdr = { run: (name, args) => { ran.push([name, ...Object.values(args ?? {})].join(" ")); calls.push(args ? [name, args] : [name]); },
     setShared: (k, v) => { saved[k] = v; if (!k.startsWith("welcome.")) set.push([k, v?.id]); }, shared: (k) => saved[k], // welcome ticks: their own test
@@ -49,16 +50,18 @@ function open(...how) {
   return { sent: ran.filter((r) => !r.startsWith("layout.")), set: [...set], shown: ran.includes("layout.show panel") };
 }
 
-test("Side: its key and its button ask Side, once, instead of the opened signal; every other panel only signals", () => {
-  expect(open("side")).toEqual({ sent: ["side.open"], set: [], shown: true });
+test("opening Usage signals it to take the keyboard", () => {
   expect(open("usage")).toEqual({ sent: [], set: [["emergence.opened", "usage"]], shown: true });
 });
 
-test("Side: the key or button that closes the panel asks for nothing", () => {
+test("restoring a saved Side selection closes the panel instead of relaunching it", () => {
+  stand.herdr.spaces = () => [{ id: "s", active: true, tabs: [] }];
   panel.hidden = false;
-  body.active = "side";
-  expect(open("side")).toEqual({ sent: [], set: [], shown: false });
-  expect(ran).toEqual(["layout.hide panel"]);
+  body.children.push({ id: "side" }); // even if the live layout still has the old block during reload
+  const v = Object.assign(view(), { panels: { s: "side" } });
+  v.render(cx);
+  expect(calls).toEqual([["layout.hide", { id: "panel" }]]);
+  expect(saved["emergence.opened"]).toBeUndefined();
 });
 
 describe("the Git panel (block prs)", () => {
@@ -158,7 +161,8 @@ describe("the Git panel (block prs)", () => {
     const blocks = JSON.stringify(layout), stack = (n) => n.id === "panel-body" ? n : (n.children ?? []).map(stack).find(Boolean);
     expect([keys["alt-shift-g"], keys["alt-shift-r"]]).toEqual(["tabs-plus.git-changes", "tabs-plus.prs"]);
     expect([blocks.includes('"changes"'), blocks.includes('"id":"prs","type":"block","content":{"mod":"pr-review","props":{"panel":true}}')]).toEqual([false, true]);
-    expect(stack(layout).children.map((c) => c.id)).toEqual(["kanban", "files", "graph", "excalidraw", "prs", "usage", "side"]);
+    expect(stack(layout).active).toBe("files");
+    expect(stack(layout).children.map((c) => c.id)).toEqual(["kanban", "files", "graph", "excalidraw", "prs", "usage"]);
   });
 });
 
@@ -714,12 +718,14 @@ describe("the welcome page (mods/emergence-welcome)", () => {
 });
 
 describe("the Kanban panel (block kanban)", () => {
-  test("renders its button in the Agents group and opens at 860 px", async () => {
-    body.children = [{ id: "files" }, { id: "prs" }, { id: "kanban" }, { id: "graph" }, { id: "side" }];
+  test("the wide top bar renders all six panel buttons and Kanban opens at 860 px", async () => {
+    body.children = PANEL_IDS.map((id) => ({ id }));
     stand.herdr.keys = () => [{ action: "tabs-plus.kanban", keys: "alt-shift-b" }];
-    const drawn = view().render(cx);
+    const v = view();
+    v.barWidth = 1200;
+    const drawn = v.render(cx);
     const barIds = all(drawn).map((n) => val(n, "id")).filter((id) => typeof id === "string" && id.startsWith("panel-"));
-    expect(barIds).toEqual(["panel-files", "panel-prs", "panel-kanban", "panel-graph", "panel-side"]);
+    expect(barIds).toEqual(PANEL_IDS.map((id) => `panel-${id}`));
     expect(val(byId(drawn, "panel-kanban"), "tooltip")).toBe("Kanban (Alt+Shift+B)");
 
     const realWin = globalThis.window;
@@ -1032,14 +1038,19 @@ describe("minimizing the terminal area (main block)", () => {
     expect(keys["layout:emergence"]["alt-shift-m"]).toBe("tabs-plus.minimize");
   });
 
-  test("narrow barWidth dynamically overflows non-active panel buttons into panel-more", () => {
+  test("the narrow top bar keeps the active Files button and overflows only the five other panels", () => {
     panel.hidden = false;
     body.active = "files";
+    body.children = PANEL_IDS.map((id) => ({ id }));
+    const opened = [];
+    stand.herdr.openOverlay = (spec) => opened.push(spec);
+    stand.clicks = {};
     const v = view();
-    v.barWidth = 420;
+    v.barWidth = 300;
     const root = v.render(cx);
-    expect(byId(root, "panel-files")).toBeDefined();
-    expect(byId(root, "panel-more")).toBeDefined();
-    expect(byId(root, "panel-usage")).toBeUndefined();
+    const barIds = all(root).map((n) => val(n, "id")).filter((id) => typeof id === "string" && id.startsWith("panel-"));
+    expect(barIds).toEqual(["panel-files", "panel-more"]);
+    stand.clicks["panel-more"]();
+    expect(opened[0].props.items.map(([, action]) => action)).toEqual(PANEL_IDS.slice(1).map((id) => `tabs-plus.${id}`));
   });
 });

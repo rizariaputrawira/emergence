@@ -18,7 +18,6 @@ cut jump-c 2094x830+555+317 jump-commits
 cut jump-d 2094x740+555+317 jump-drawings
 cut drawings 1609x1513+798+246 drawings 1100
 cut settings 1324x1420+938+291 settings 900
-cut side 3200x1500+0+0 side 2000
 for v in cpu mem disk; do cut "system-$v" 1324x1516+938+243 "system-$v" 900; done
 cut context 1324x657+938+672 context 900
 # At 100%: 2 px each.

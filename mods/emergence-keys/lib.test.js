@@ -21,21 +21,20 @@ test("rows: an action bound in several sections shows the binding from the secti
   expect(all["Ports → Inbox"]).toBe("Ctrl+K");
 });
 
-test("rows over the repo's keys.json: every sidebar move and the side chat key show their key", async () => {
+test("rows over the repo's keys.json: every sidebar move shows its key", async () => {
   const keys = JSON.parse(await Bun.file(new URL("../../keys.json", import.meta.url)).text());
   const b = Object.entries(keys).flatMap(([section, map]) => Object.entries(map).map(([k, action]) => ({ section, action, keys: k })));
   const all = Object.fromEntries(rows(b).flatMap(([, list]) => list).map(([k, w]) => [w, k]));
   expect(all["Spaces → Inbox"]).toBe("Ctrl+J");
   expect(all["Inbox → Ports"]).toBe("Ctrl+J");
-  expect(all["Ports → Side chats"]).toBe("Ctrl+J");
-  expect(all["Side chats → Ports"]).toBe("Ctrl+K");
+  expect(all["Ports → Quota"]).toBe("Ctrl+J");
+  expect(all["Quota → Ports"]).toBe("Ctrl+K");
   expect(all["Ports → Inbox"]).toBe("Ctrl+K");
   expect(all["Inbox → Spaces"]).toBe("Ctrl+K");
-  expect(all["New side chat: ask the focused agent something, in a copy beside it"]).toBe("Alt+/");
   expect(all["Changes: what's changed in the repo, in the Git panel"]).toBe("Alt+Shift+G");
   expect(Object.keys(all).join()).not.toContain("thinner"); // ⌘⌥B is gone, with the narrow sizes
   expect(b.filter((x) => x.keys === "cmd-alt-b" || x.action === "tabs-plus.thinner")).toEqual([]);
-  expect(all["Inbox → Side chats"]).toBeUndefined(); // Side chats is last, after Ports
+  expect(rows(b, "side chat")).toEqual([]);
 });
 
 test("rows: Spaces' n, o and r, after the delete keys", () => {

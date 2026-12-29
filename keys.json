@@ -8,7 +8,6 @@
     "alt-shift-e": "tabs-plus.excalidraw",
     "alt-shift-f": "tabs-plus.files",
     "alt-shift-g": "tabs-plus.git-changes",
-    "alt-shift-s": "tabs-plus.side",
     "alt-shift-r": "tabs-plus.prs",
     "alt-shift-i": "tabs-plus.attention",
     "alt-shift-m": "tabs-plus.minimize",
@@ -16,8 +15,7 @@
     "alt-shift-u": "tabs-plus.usage",
     "ctrl-shift-b": "tabs-plus.rail",
     "alt-shift-/": "mod.open:emergence-keys",
-    "alt-shift-,": "mod.open:emergence-settings",
-    "alt-/": "side.chat"
+    "alt-shift-,": "mod.open:emergence-settings"
   },
   "mod:agent-graph": {
     "ctrl-h": "tabs-plus.back"
@@ -48,16 +46,11 @@
   },
   "mod:ports": {
     "ctrl-k": "inbox.focus",
-    "ctrl-j": "side-chats.down",
+    "ctrl-j": "quota.down",
     "ctrl-l": "ports.back"
   },
-  "mod:side-chats": {
-    "ctrl-k": "ports.up",
-    "ctrl-j": "quota.down",
-    "ctrl-l": "side-chats.back"
-  },
   "mod:quota": {
-    "ctrl-k": "side-chats.up",
+    "ctrl-k": "ports.up",
     "ctrl-l": "tabs-plus.back"
   },
   "mod:jump": {

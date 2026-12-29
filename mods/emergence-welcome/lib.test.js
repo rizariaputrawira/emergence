@@ -7,13 +7,13 @@ const bindings = [
   { action: "tabs-plus.graph", keys: "cmd-alt-a", section: "layout:emergence" }, // rebound: the card shows theirs
 ];
 
-test("six cards, in D's order, each with the person's own key or none", () => {
+test("five cards, each with the person's own key or none", () => {
   const c = cards(bindings, {});
-  expect(c.map((x) => x.id)).toEqual(["inbox", "jump", "agents", "side", "git", "usage"]);
-  expect(c.map((x) => x.key)).toEqual(["Win+Shift+I", "Win+E", "Win+Alt+A", null, null, null]);
+  expect(c.map((x) => x.id)).toEqual(["inbox", "jump", "agents", "git", "usage"]);
+  expect(c.map((x) => x.key)).toEqual(["Win+Shift+I", "Win+E", "Win+Alt+A", null, null]);
 });
 
-test("a card is done once its id is in tried; two of six done", () => {
+test("a card is done once its id is in tried; two of five done", () => {
   const tried = { inbox: true, usage: true, stray: true };
   expect(cards(bindings, tried).filter((x) => x.done).map((x) => x.id)).toEqual(["inbox", "usage"]);
   expect(cards([], tried).filter((c) => c.done).length).toBe(2);

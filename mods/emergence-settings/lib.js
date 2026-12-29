@@ -9,22 +9,6 @@
 
 const flip = (id, name, about, on, writes) => ({ id, name, about, on, writes });
 
-// The side mod's resident copy publishes {names, supported} (shared side.supported): mods can't import each other,
-// and the list grows as adapters land. A harness never switched is on; only supported ones are saved (side's
-// withoutStale drops the rest).
-function sideRows(get, known) {
-  const offer = get("side.supported");
-  if (!offer) return [];
-  const choices = get("side.harnesses") ?? {}, { names, supported } = offer;
-  return Object.entries(names).map(([h, name]) => {
-    const id = `side.${h}`, on = !!known?.[h] && choices[h] !== false;
-    const note = !known ? "checking…" : !supported.includes(h) ? "coming" : !known[h] ? "not installed" : null;
-    if (note) return { id, name, on, note };
-    const next = Object.fromEntries(Object.entries({ ...choices, [h]: !on }).filter(([k]) => supported.includes(k)));
-    return flip(id, name, null, on, [["side.harnesses", next]]);
-  });
-}
-
 function quotaRows(get, known) {
   const offer = get("quota.supported");
   if (!offer) return [];
@@ -70,15 +54,15 @@ const dotsRow = (get) => choice(get, "agent-graph.dots", "agents.dots", "Backgro
 // The sizes the person dragged sidebar sections to (shared sidebar.sized, kept by mods/inbox): off puts every
 // section back to fitting its content. Nothing dragged: a note, no switch.
 function sizedRow(get) {
-  const name = "Dragged sizes", about = "Drag the lines between Spaces, Inbox, Ports and Side chats to size them; switch off to fit them all to their content again.";
-  return Object.keys(get("sidebar.sized") ?? {}).length ? flip("sidebar.sized", name, about, true, [["sidebar.sized", null]])
+  const name = "Dragged sizes", about = "Drag the lines between Spaces, Inbox and Ports to size them; switch off to fit them all to their content again.";
+  const sized = get("sidebar.sized") ?? {};
+  return Object.hasOwn(sized, "spaces") || Object.hasOwn(sized, "ports") ? flip("sidebar.sized", name, about, true, [["sidebar.sized", null]])
     : { id: "sidebar.sized", name, about, on: false, note: "none: drag a line to set one" };
 }
 
-// Which of the sidebar's sections show (shared sidebar.off, {inbox?, ports?, "side-chats"?, quota?: true}; each reads its own).
+// Which of the sidebar's sections show (shared sidebar.off, {inbox?, ports?, quota?: true}; each reads its own).
 const SHOW = [["inbox", "Inbox", "The agents waiting on you. Off: Alt+Shift+I goes straight to the first one."],
   ["ports", "Ports", "The servers on this machine, checked every 5 seconds. Off: not checked at all."],
-  ["side-chats", "Side chats", "The open side chats. Off: only the list goes; chats keep running."],
   ["quota", "Quota", "Live 5h and 7d plan usage bars above Settings. Off: not checked at all."]];
 function showRows(get) {
   const off = get("sidebar.off") ?? {};
@@ -91,7 +75,6 @@ const TOP_PANELS = [
   ["prs", "Git", "Changes, Git log and pull requests. Off: moved to the ⋯ menu (Alt+Shift+R / G still work)."],
   ["kanban", "Kanban", "Agents in columns by status. Off: moved to the ⋯ menu (Alt+Shift+B still works)."],
   ["graph", "Agents", "Agent graph, sub-agents and shells. Off: moved to the ⋯ menu (Alt+Shift+A still works)."],
-  ["side", "Side chats", "Forked agent side chats. Off: moved to the ⋯ menu (Alt+Shift+S still works)."],
   ["excalidraw", "Excalidraw", "Shared whiteboard for you and agents. Off: moved to the ⋯ menu (Alt+Shift+E still works)."],
   ["usage", "Usage", "Agent cost, output and rhythm. Off: moved to the ⋯ menu (Alt+Shift+U still works)."],
 ];
@@ -115,8 +98,6 @@ export function sections(get, known) {
     { title: "Git", rows: [flip("prs.split", "Side by side diffs",
       "Old on the left, new on the right; in a panel, it needs about 800 px of diff.",
       split, [["pr-review.split", !split]])] },
-    { title: "Side chats", about: "The harnesses Alt+/ opens a side chat for.", rows: sideRows(get, known),
-      empty: "Shows once Side chats has loaded in the emergence layout." },
     { title: "Quota", about: "Harnesses shown in the sidebar quota bars.", rows: quotaRows(get, known),
       empty: "Shows once Quota has loaded in the emergence layout." },
     { title: "Welcome", about: "App-level preferences (theme, font, keymap) live in Herdr Settings.", rows: [{ id: "welcome", name: "Welcome page", about: "What Emergence adds, what to try first, and what's left to set up.",

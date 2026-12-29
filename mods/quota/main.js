@@ -61,7 +61,7 @@ export default class Quota extends View {
         const off = Boolean(shared("sidebar.off")?.quota);
         const hasRows = rowsOf(this.state, enabledHarnesses(shared("quota.harnesses"), this.knownMap, this.state?.available), Date.now()).length > 0;
         if (cmd === "down" || cmd === "focus") {
-          if (off || sidebarHidden() || !hasRows) run("side-chats.up");
+          if (off || sidebarHidden() || !hasRows) run("ports.up");
           else {
             if (isFolded(shared("sidebar.folds"), "quota")) setShared("sidebar.folds", withFold(shared("sidebar.folds"), "quota", false));
             this.fh.focus();
@@ -135,7 +135,7 @@ export default class Quota extends View {
 
   key(k, cx, rows) {
     k = listKey(k);
-    if (k === "ctrl-k") return run("side-chats.up");
+    if (k === "ctrl-k") return run("ports.up");
     if (k === "ctrl-l" || k === "escape") return run("tabs-plus.back");
     if (k === "r") { this.fetchQuota(cx); return; }
     const i = rows.findIndex((r) => r.rowKey === this.cur);

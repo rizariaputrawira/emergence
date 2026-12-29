@@ -48,7 +48,7 @@ preselects merged worktrees for review; inspect each before confirming. Closing 
 
 ### Make room for a panel
 
-The top bar groups **Code** (Files, Git), **Agents** (Kanban, Agents, Side), and **Tools** (Excalidraw, Usage).
+The top bar groups **Code** (Files, Git), **Agents** (Kanban, Agents), and **Tools** (Excalidraw, Usage).
 Panel selection is remembered per space. **Settings › Top bar panels** moves unpinned buttons into **⋯**;
 narrow windows also overflow automatically. The active panel's button remains visible even when unpinned.
 
@@ -87,17 +87,12 @@ Press global `Alt+E` for **Jump** even outside Emergence. Enter on the first rec
 Search for `needs you`, or narrow with `s:` for sessions, spaces, and worktrees, `c:` for commits,
 or `d:` for drawings. Pick a result to open its terminal, worktree, commit, or drawing.
 
-### Inspect work or ask a separate question
+### Inspect agent work
 
 **Agents** connects repos, worktrees, agents, and supported sub-agents in Graph or List view. Filter **Active** or
 **All**; select an agent to jump to it. Open a sub-agent for **Overview** (task and result), **Steps** (tool calls
 and failures), and **Files** (files read or edited, shown as they are now). Supported background shells show up
 under their agents; pi has none. Context and transcript details depend on the [adapter](../README.md#agent-support).
-
-Read [Data and permissions](#data-and-permissions) before starting a side chat. **Side** (`Alt+Shift+S`) only
-opens the panel or focuses a chat. `Alt+/` or **Start side chat** launches a separate agent with the focused
-agent's conversation context; your messages do not go back to the original. Hiding the panel leaves the chat
-running. End it with **×** in the chat controls.
 
 ### Compare history with current limits
 
@@ -154,7 +149,6 @@ These are the defaults from [keys.json](../keys.json). Check **Keys** in Herdr f
 | `Alt+Shift+E` | Layout | Toggle Excalidraw |
 | `Alt+Shift+F` | Layout | Toggle Files |
 | `Alt+Shift+G` | Layout | Open Git on Changes, or close it if already there |
-| `Alt+Shift+S` | Layout | Toggle Side without starting a chat |
 | `Alt+Shift+R` | Layout | Open Git on Pull requests, or close it if already there |
 | `Alt+Shift+I` | Layout | Focus Inbox (or jump to a waiting agent if Inbox is off) |
 | `Alt+Shift+M` | Layout | Hide or restore the terminal area |
@@ -163,11 +157,10 @@ These are the defaults from [keys.json](../keys.json). Check **Keys** in Herdr f
 | `Ctrl+Shift+B` | Layout | Toggle the sidebar |
 | `Alt+Shift+/` | Layout | Open Keys |
 | `Alt+Shift+,` | Layout | Open Emergence Settings |
-| `Alt+/` | Layout | Start a side chat for the focused agent |
 
 ### Focus keys inside mods
 
-`Ctrl+J` and `Ctrl+K` move down and up the sidebar sections (Spaces → Inbox → Ports → Side chats → Quota);
+`Ctrl+J` and `Ctrl+K` move down and up the sidebar sections (Spaces → Inbox → Ports → Quota);
 `Ctrl+L` returns to the terminal. In Jump, `Ctrl+J` and `Ctrl+K` move through results. In Files, Git, Kanban,
 Agents, Usage, and Excalidraw, `Ctrl+H` returns focus to the terminal. These are mod-local bindings.
 
@@ -202,18 +195,10 @@ metadata, metrics, skill usage, and commit/PR evidence, not prompts; it keeps re
 Drawings are files in the project's `.excalidraw`, your selected folder, or the app home's drawing store.
 Files edits the workspace when you request it. Herdr supplies live terminal state independently of transcript scans.
 
-Side supports **local agent sessions only**. Its adapters may copy conversation files into `data/side/chats/`
-or fork a session through the harness. pi and OpenCode may select the folder's newest session, which need not
-be the one you intended if several agents share a folder. The new agent uses that conversation as provider
-context and may incur charges. Claude Code and Antigravity start in plan mode; OpenCode uses its plan agent;
-Codex uses a read-only sandbox with approval controls; pi gets read-only tools; omp asks before writing.
-These are adapter-specific modes, not a universal read-only guarantee.
-
 ### Network actions and quota sources
 
 The Update check fetches Git refs; forge integrations use `gh` or `glab` to read forge data, and explicitly
-posted comments go to the forge. Local log scans are distinct from those actions and from a side chat's
-provider traffic.
+posted comments go to the forge. Local log scans do not send session logs over the network.
 
 | Quota adapter | Source |
 |---|---|

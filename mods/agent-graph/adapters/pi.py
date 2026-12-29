@@ -23,7 +23,7 @@ SLACK = 2000  # ms: a session file is created just after its pi starts; mtimes a
 
 
 def folder(env: Env, cwd: str) -> str:
-    """pi's own naming (session-manager.js), as mods/side/adapters/pi.py."""
+    """pi's own naming (session-manager.js)."""
     return os.path.join(env.home, ".pi", "agent", "sessions", "--" + re.sub(r"[/\\:]", "-", re.sub(r"^[/\\]", "", cwd)) + "--")
 
 

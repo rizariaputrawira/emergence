@@ -379,9 +379,7 @@ export function worktreeOwners(items, subs) {
   return out;
 }
 
-// The graph's terminals: live ones, minus the side chat slots (layout block side-slots, mods/side). A side chat is in
-// the sidebar's Side chats; here, a click on it would swap the panel the graph is in for the Side view.
-export const graphTerminals = (terminals, sideSlots) => terminals.filter((x) => x.state === "live" && !sideSlots.includes(x.name));
+export const graphTerminals = (terminals) => terminals.filter((x) => x.state === "live");
 
 // ---- A sub-agent's details (the dialog a sub-agent card opens: detail.js) ----
 

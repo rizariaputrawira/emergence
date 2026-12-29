@@ -129,11 +129,6 @@ SCREENS = {
                "  {b}1.{0} Never limit them\n  {b}2.{0} Give them their own, higher limit\n  {b}3.{0} Limit them like everything else\n"),
     "docs": ("{d}>{0} {b}Make the quick start work for someone who has never used the API.{0}\n\n"
              "It now goes from an empty folder to a first test payment in five steps.\n\n{g}●{0} Edited {b}guides/start.md{0}     {g}+38{0} {r}-61{0}\n\nReady when you are.\n"),
-    "side": ("{d}>{0} {b}Why check the postcode before payment, not when it's typed?{0}\n\n"
-             "Two reasons, both from the conversation:\n\n  {b}1.{0} Saved addresses skip the form, so a check there would miss them.\n"
-             "  {b}2.{0} Payment is the last step that can still stop the order.\n\n"
-             "Checking in the form as well would be kinder to people typing.\nIt's in {b}src/checkout/address.ts{0}, so the form can use the same function.\n\n"
-             "{d}>{0} {b}Would that slow the form down?{0}\n\nNo. It's one pattern on a short string, and nothing leaves the page.\n"),
     "plan": ("{d}>{0} {b}What would it take to add search to the shop?{0}\n\nThree pieces, smallest first:\n\n"
              "  {b}1.{0} An index of products, rebuilt when one changes\n  {b}2.{0} A search box that suggests as you type\n  {b}3.{0} A results page with filters\n\n"
              "The first is started on {b}feat/search{0}. I'd ship it behind a flag.\n"),

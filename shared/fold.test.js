@@ -5,7 +5,7 @@ const BAD = [null, undefined, "dots", "spaces", 7, true, [], ["spaces"], Object.
 
 test("isFolded: only true, in a plain object, is a fold", () => {
   expect(isFolded({ spaces: true }, "spaces")).toBe(true);
-  expect(isFolded({ "side-chats": true }, "side-chats")).toBe(true);
+  expect(isFolded({ ports: true }, "ports")).toBe(true);
   expect(isFolded({ spaces: true }, "inbox")).toBe(false);
   for (const value of ["yes", "true", 1, {}, [], null, false]) expect(isFolded({ spaces: value }, "spaces")).toBe(false);
   for (const saved of BAD) expect([saved, isFolded(saved, "spaces")]).toEqual([saved, false]);
@@ -22,7 +22,7 @@ test("withFold: folds or unfolds one section, and keeps the others' folds", () =
 });
 
 test("withFold: what isn't a fold goes, and a malformed value counts as none", () => {
-  expect(withFold({ spaces: "yes", inbox: 1, ports: true, "side-chats": null }, "inbox", true)).toEqual({ ports: true, inbox: true });
+  expect(withFold({ spaces: "yes", inbox: 1, ports: true, unknown: null }, "inbox", true)).toEqual({ ports: true, inbox: true });
   expect(withFold({ spaces: "yes" }, "spaces", false)).toEqual({});
   for (const saved of BAD) {
     expect(withFold(saved, "ports", true)).toEqual({ ports: true });

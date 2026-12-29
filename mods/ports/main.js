@@ -67,9 +67,9 @@ export default class Ports extends View {
     cx.spawn(async (cx) => {
       for (;;) {
         const c = await nextCommand();
-        if ((c === "focus" || c === "down" || c === "up") && this.rows.length) { this.cur ??= this.rows[0].key; this.takeKeys(); }
-        else if (c === "down") run("side-chats.down"); // no ports: on to the next section
-        else if (c === "up") run("inbox.focus");
+        if ((c === "focus" || c === "down" || c === "up") && !isOff() && this.rows.length) { this.cur ??= this.rows[0].key; this.takeKeys(); }
+        else if (c === "down") run("quota.down");
+        else if (c === "up") run(shared("sidebar.off")?.inbox ? "spaces-plus.focus" : "inbox.focus");
         else if (c === "back") back();
         cx.notify();
       }
@@ -232,7 +232,7 @@ export default class Ports extends View {
   key(k, cx, held = false) {
     if (k !== "h" && k !== "l") k = listKey(k); // j/k beside ↑/↓
     if (k === "ctrl-k") return run("inbox.focus");
-    if (k === "ctrl-j") return run("side-chats.down");
+    if (k === "ctrl-j") return run("quota.down");
     if (k === "ctrl-l" || k === "escape") return back();
     if (["up", "down", "enter", "backspace", "delete"].includes(k) && this.sectionFolded()) return this.takeKeys(); // the keys below: folded, with the keyboard still here, they only open it
     const rows = this.rows, i = rows.findIndex((r) => r.key === this.cur);

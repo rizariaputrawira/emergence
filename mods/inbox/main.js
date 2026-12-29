@@ -107,23 +107,22 @@ export default class Inbox extends View {
     else { run("agent.focus", { terminal: a.address }); run("pane.focus", { terminal: a.address }); }
   }
 
-  // The column is shared by Spaces, this inbox, Side chats and Ports (lib.js splitColumn): Side chats exactly what its
-  // rows need (side-chats.want); Spaces the height its rows ask for (spaces.want) while the inbox's content still fits;
+  // Spaces gets the height its rows ask for (spaces.want) while the inbox's content still fits (lib.js splitColumn).
   // Expanded Ports gets what its rows need (ports.want) plus spare room unless dragged.
   // Folded Ports gets its header and Working, or the layout minimum; the Inbox gets what's left.
   fitSpaces(cx, need) {
-    const ms = machines().length, sp = find(layout(), "spaces"), po = find(layout(), "ports"), sc = find(layout(), "side-chats");
+    const ms = machines().length, root = layout(), sp = find(root, "spaces"), po = find(root, "ports");
     if (!sp || sp.hidden) return;
     const spacesWant = shared("spaces.want") ?? 45 + (Math.max(spaces().length, 1) + (ms > 1 ? ms : 0)) * 28;
-    const portsWant = po ? shared("ports.want") ?? PORTS_FALLBACK : 0, sideAsks = sc ? shared("side-chats.want") ?? 0 : 0;
-    const inboxOff = isOff(), folds = foldsShown(shared("sidebar.folds"), { portsWant, sideWant: sideAsks, inboxOff });
-    const portsMin = folds.ports ? foldedPx(po, HEADER_H + FOOT_H) : portsWant, sideWant = folds["side-chats"] ? foldedPx(sc, sideAsks) : sideAsks;
-    // What they share: this block's height plus Spaces', Side chats' and Ports' as drawn (lib columnHeight); none while one
+    const portsWant = po ? shared("ports.want") ?? PORTS_FALLBACK : 0;
+    const inboxOff = isOff(), folds = foldsShown(shared("sidebar.folds"), { portsWant, inboxOff });
+    const portsMin = folds.ports ? foldedPx(po, HEADER_H + FOOT_H) : portsWant;
+    // What they share: this block's height plus Spaces' and Ports' as drawn (lib columnHeight); none while one
     // of them hasn't drawn its new size yet: the next pass fits. The same mismatch MISMATCH_MS on isn't on its way (the
     // column can't hold what was asked): it's taken as drawn. A look is booked then, as nothing else may redraw.
     // A section the person dragged keeps that size (shared sidebar.sized; lib dragsOf tells a drag from our own resize),
     // but not in a turn (lib nextTurn), nor one whose dragged size waits (lib heightWaits): those are put back.
-    const sections = [[sp, "spaces"], [sc, "side-chats"], [po, "ports"]].filter(([n]) => n && !n.hidden);
+    const sections = [[sp, "spaces"], [po, "ports"]].filter(([n]) => n && !n.hidden);
     let sized = shared("sidebar.sized") ?? {};
     const now = Date.now();
     this.turn = nextTurn(this.turn, folds, now);
@@ -132,7 +131,7 @@ export default class Inbox extends View {
     const drags = Object.entries(d.drags).filter(([id]) => this.turn.at === null && !heightWaits(id, folds, inboxOff));
     if (drags.length) setShared("sidebar.sized", (sized = { ...sized, ...Object.fromEntries(drags) })); // used below as is: shared() may lag
     const block = (n, key) => ({ px: n.size?.px ?? 0, shown: shared(key) ?? undefined });
-    const blocks = [[sp, "spaces.h"], [sc, "side-chats.h"], [po, "ports.h"]].filter(([n]) => n && !n.hidden).map(([n, k]) => block(n, k));
+    const blocks = sections.map(([n, id]) => block(n, `${id}.h`));
     const sig = JSON.stringify(blocks);
     if (this.mismatch?.sig !== sig) this.mismatch = null;
     const H = columnHeight(this.ownH, blocks, Boolean(this.mismatch) && Date.now() - this.mismatch.at >= MISMATCH_MS);
@@ -141,8 +140,8 @@ export default class Inbox extends View {
       return;
     }
     this.mismatch = null;
-    const { spaces: px, side, ports } = splitColumn({ H, spacesWant, need, portsMin, sideWant, sized, inboxOff, folds,
-      spacesFolded: foldedPx(sp, SPACES_FOLDED), inboxFolded: foldedPx(find(layout(), "inbox"), HEADER_H) });
+    const { spaces: px, ports } = splitColumn({ H, spacesWant, need, portsMin, sized, inboxOff, folds,
+      spacesFolded: foldedPx(sp, SPACES_FOLDED), inboxFolded: foldedPx(find(root, "inbox"), HEADER_H) });
     // Against the layout's own sizes, not the last ones sent: a size changed elsewhere is put back (a drag, saved above,
     // as itself), unless only a pixel off (lib resizeTo). Each send is noted for dragsOf. A folded section asks once: the
     // same ask as at the last fit, with nothing it depends on changed, is on its way or was refused (a min that layout()
@@ -163,7 +162,6 @@ export default class Inbox extends View {
     };
     resize(sp, "spaces", px);
     resize(po, "ports", ports);
-    resize(sc, "side-chats", side);
     this.tried = tried;
     this.turn = endTurn(this.turn, now);
     // Nothing else may draw as a turn runs out, so a look is booked to end it, one at a time (a mismatch above books its own).

@@ -1,5 +1,5 @@
-// Welcome to Emergence: tabs-plus opens it once after an install or update, and Settings › Welcome reopens it. Six cards
-// to try, each ticking on first real use (shared welcome.tried.<id>, written by tabs-plus, inbox, side and jump); what
+// Welcome to Emergence: tabs-plus opens it once after an install or update, and Settings › Welcome reopens it. Five cards
+// to try, each ticking on first real use (shared welcome.tried.<id>, written by tabs-plus, inbox and jump); what
 // the agent skills let your agents do; and the setup still missing. A card runs what its key runs. lib.js decides.
 
 import { View, div, svg } from "gpui-kit";
@@ -99,7 +99,11 @@ export default class EmergenceWelcome extends View {
   render(cx) {
     const t = theme(), tried = Object.fromEntries(CARDS.map((c) => [c.id, shared(`welcome.tried.${c.id}`)]));
     const list = cards(keys(), tried), n = list.filter((c) => c.done).length;
-    const pairs = [0, 2, 4].map((i) => h_flex().gap(12).child(this.card(t, list[i], i)).child(this.card(t, list[i + 1], i + 1)));
+    const pairs = [];
+    for (let i = 0; i < list.length; i += 2) {
+      pairs.push(h_flex().gap(12).child(this.card(t, list[i], i))
+        .child(i + 1 < list.length ? this.card(t, list[i + 1], i + 1) : div().flex_1()));
+    }
     return v_flex().id("emergence-welcome").track_focus(this.handle)
       .on_mouse_down("left", () => this.handle.focus()).on_key_down((e, cx) => {
         if (e.key === "escape") { this.dialog.dismiss(); return; }
@@ -120,9 +124,9 @@ export default class EmergenceWelcome extends View {
           .child(div().text_size(13).text_color(t.muted).child("Run many coding agents at once without losing track of them. Try each of these once; they tick off as you go.")))
         .child(v_flex().items_end().gap(8)
           .child(h_flex().items_center().gap(12)
-            .child(div().text_size(22).font_semibold().text_color(t.foreground).child(`${n} / 6`))
+            .child(div().text_size(22).font_semibold().text_color(t.foreground).child(`${n} / ${list.length}`))
             .child(this.dialog.escChip(t)))
-          .child(div().w(120).h(4).rounded(2).bg(t.border).child(div().h(4).rounded(2).bg(t.accent).w(Math.round(120 * n / 6))))))
+          .child(div().w(120).h(4).rounded(2).bg(t.border).child(div().h(4).rounded(2).bg(t.accent).w(Math.round(120 * n / list.length))))))
       .child(h_flex().id("ew-body").flex_1().min_h(0).overflow_y_scrollbar().gap(20).items_start() // a short window scrolls
         .child(v_flex().flex_1().min_w(0).gap(12).children(pairs))
         .child(v_flex().w(300).flex_none().gap(16).child(this.agents(t, cx)).child(this.setupBox(t))))

@@ -5,45 +5,37 @@ import { isFolded } from "./fold.js";
 // inbox under 90px; expanded Ports gets what its rows need (portsMin, from mods/ports), plus the slack under the
 // inbox's cards. Folded Ports leaves the slack to the Inbox. Before the first measure (H 0): Spaces at
 // most 285px.
-// Side chats (mods/side-chats, the last section, after Ports) is taken out first, all of what it wants (sideWant); a long
-// inbox never squeezes it (the cards scroll). A column that can't hold Spaces' 60, the inbox's 90 and Ports' minimum
-// besides shrinks it to what's left, down to nothing (its list scrolls): it never pushes a section past its floor.
 export const INBOX_MIN = 90, SPACES_MIN = 60, SPACES_FIRST = 285, SPACES_FOLDED = 31; // Spaces' heading is shorter than HEADER_H
-// A section the person dragged (sized: shared sidebar.sized, {spaces?, ports?, "side-chats"?: px}) keeps that size in
+// A section the person dragged (sized: shared sidebar.sized, {spaces?, ports?}) keeps that size in
 // place of its want, as far as the column holds it with Spaces' 60 and the inbox's 90 (the saved size stays, so room
 // coming back restores it); a dragged Ports keeps its header, footer and one row when space allows.
 // inboxOff: switched off in Emergence settings, it needs no room (it still sizes the rest).
 // folds: the sections folded to their headings (foldsShown). Their dragged sizes wait until they open (heightWaits). A
 // folded Spaces is exactly spacesFolded, and a folded inbox keeps inboxFolded instead of 90 (foldedPx: a heading, or
 // the layout's own min); the folded sections' wants and need are already that short.
-export function splitColumn({ H, spacesWant, need, portsMin, sideWant = 0, sized = {}, inboxOff = false,
+export function splitColumn({ H, spacesWant, need, portsMin, sized = {}, inboxOff = false,
   folds = {}, spacesFolded = SPACES_FOLDED, inboxFolded = HEADER_H }) {
-  const foldedSpaces = isFolded(folds, "spaces"), spacesMin = foldedSpaces ? spacesFolded : SPACES_MIN;
-  const foldedPorts = isFolded(folds, "ports");
+  const foldedSpaces = isFolded(folds, "spaces"), foldedPorts = isFolded(folds, "ports");
   const inboxMin = inboxOff ? 0 : isFolded(folds, "inbox") ? inboxFolded : INBOX_MIN;
   if (inboxOff) need = 0;
-  sized = Object.fromEntries(Object.entries(sized).filter(([id]) => !heightWaits(id, folds, inboxOff)));
+  const draggedSpaces = foldedSpaces ? undefined : sized.spaces;
   // With only Working, Ports ignores its saved height. An error needs no list viewport.
-  const { ports: draggedPorts, "side-chats": draggedSide, ...others } = sized;
-  sized = { ...others, ...(portsMin > FOOT_H && draggedPorts != null && { ports: draggedPorts }), ...(sideWant && draggedSide != null && { "side-chats": draggedSide }) };
-  if (sized.ports != null) sized.ports = Math.max(portsMin >= HEADER_H + FOOT_H ? HEADER_H + FOOT_H + ROW_H : EMPTY_H, sized.ports);
-  if (sized["side-chats"] != null) sized["side-chats"] = Math.max(EMPTY_H, sized["side-chats"]);
-  const min = sized.ports ?? portsMin, sideAsk = sized["side-chats"] ?? sideWant;
-  const side = !sideAsk ? 0
-    : H ? Math.max(0, Math.min(sideAsk, H - spacesMin - inboxMin - min)) : sideAsk;
-  const rest = H ? H - side : 0, pool = rest - min;
-  const spaces = foldedSpaces ? spacesFolded : Math.round(sized.spaces != null ? (rest ? Math.max(SPACES_MIN, Math.min(sized.spaces, pool - inboxMin)) : sized.spaces)
-    : rest ? Math.max(SPACES_MIN, Math.min(spacesWant, pool - inboxMin, Math.max(pool - need, pool / 2))) : Math.min(spacesWant, SPACES_FIRST));
+  const draggedPorts = portsMin > FOOT_H && sized.ports != null && !heightWaits("ports", folds, inboxOff)
+    ? Math.max(portsMin >= HEADER_H + FOOT_H ? HEADER_H + FOOT_H + ROW_H : EMPTY_H, sized.ports)
+    : undefined;
+  const min = draggedPorts ?? portsMin, pool = H - min;
+  const spaces = foldedSpaces ? spacesFolded : Math.round(draggedSpaces != null ? (H ? Math.max(SPACES_MIN, Math.min(draggedSpaces, pool - inboxMin)) : draggedSpaces)
+    : H ? Math.max(SPACES_MIN, Math.min(spacesWant, pool - inboxMin, Math.max(pool - need, pool / 2))) : Math.min(spacesWant, SPACES_FIRST));
   const ports = foldedPorts ? portsMin
-    : sized.ports != null ? (rest ? Math.max(0, Math.min(sized.ports, rest - spaces - inboxMin)) : sized.ports)
-    : rest ? Math.max(min, Math.round(rest - spaces - Math.max(need, inboxMin))) : min;
-  return { spaces, side, ports };
+    : draggedPorts != null ? (H ? Math.max(0, Math.min(draggedPorts, H - spaces - inboxMin)) : draggedPorts)
+    : H ? Math.max(min, Math.round(H - spaces - Math.max(need, inboxMin))) : min;
+  return { spaces, ports };
 }
 
-// The sections folded now, of those saved (shared sidebar.folds). One with no heading isn't (Ports with no rows or only
-// an error, Side chats with none), nor is a switched-off inbox: their saved folds wait.
-export function foldsShown(saved, { portsWant, sideWant, inboxOff }) {
-  const heading = { spaces: true, inbox: !inboxOff, ports: portsWant >= HEADER_H + FOOT_H, "side-chats": sideWant > 0 };
+// The sections folded now, of those saved (shared sidebar.folds). Ports with no heading and a switched-off inbox
+// don't fold: their saved folds wait.
+export function foldsShown(saved, { portsWant, inboxOff }) {
+  const heading = { spaces: true, inbox: !inboxOff, ports: portsWant >= HEADER_H + FOOT_H };
   return Object.fromEntries(Object.keys(heading).filter((id) => heading[id] && isFolded(saved, id)).map((id) => [id, true]));
 }
 

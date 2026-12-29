@@ -397,10 +397,9 @@ test("foldables: every card with something under it, inside folded ones too (exp
   expect(foldables(unfolded)).toEqual(["|/r/app", "t1", "t1#~earlier"]);
 });
 
-test("side chat slots stay out of the graph: clicking one would swap the panel to the Side view", () => {
-  const ts = [{ name: "side-1", state: "live" }, { name: null, state: "live", address: "t1" }, { name: "x", state: "finished" }];
-  expect(graphTerminals(ts, ["side-1", "side-2"])).toEqual([{ name: null, state: "live", address: "t1" }]);
-  expect(graphTerminals(ts, []).length).toBe(2); // a layout without the Side view: nothing to leave out
+test("the graph includes every live terminal regardless of name, but not finished terminals", () => {
+  const live = [{ name: "side-1", state: "live" }, { name: null, state: "live", address: "t1" }];
+  expect(graphTerminals([...live, { name: "x", state: "finished" }])).toEqual(live);
 });
 
 test("refold: earlier sub-agents fold again each time the panel opens; other choices stay", () => {

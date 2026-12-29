@@ -2,8 +2,8 @@
 
 `python3 context.py --json '{"harness", "pid", "cwd"}'` prints one line: {harness, model, name, effort, used, point,
 window, estimate, source, set_by} or {harness, error}. Claude Code, omp, Codex and pi (set_by: Claude Code and omp
-only). The session is found exactly or not at all: Claude Code's by ~/.claude/sessions/<pid>.json, omp's and pi's by
-side's adapters (mods/side), and Codex's by the rollout its process holds open. Its file is read backwards from the
+only). The session is found exactly or not at all: Claude Code's by ~/.claude/sessions/<pid>.json, omp's by its tty
+pointer, pi's by --session, and Codex's by the rollout its process holds open. Its file is read backwards from the
 end, at most LIMIT bytes. From it, the settings files and the agent's own environment (one variable, ENV_KEY) only
 numbers, the model id and name, the effort and the deciding key's name leave this file.
 `--sessions '[{address, harness, session, cwd, pid}]'`: the same for the Agents list (agent-graph), by the sessions its
@@ -20,10 +20,8 @@ import sqlite3
 import sys
 import urllib.request
 
+import session_lookup
 from claude_runtime import claude_dir, claude_glob, read_object, valid_session_id
-
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "side"))
-import side  # noqa: E402
 
 CHUNK = 256 << 10
 LIMIT = 4 << 20  # the last usage record has been seen 380 KB from the end; single lines run past 1 MB
@@ -332,7 +330,7 @@ def codex_main(path: str) -> bool:
 
 
 def codex_locate(req: dict, env) -> dict:
-    """The rollout file a Codex in this pane holds open, past its sub-agents' (side has no Codex adapter yet). lsof is
+    """The rollout file a Codex in this pane holds open, past its sub-agents'. lsof is
     asked only about processes an argument of which names codex: lsof -p fails whole when one pid has exited."""
     if not req.get("pid"):
         return {"error": {"code": "not-found", "message": "no process for this pane"}}
@@ -436,7 +434,7 @@ def claude_owner(pid, env) -> tuple:
 
 
 def claude_locate(req: dict, env) -> dict:
-    """The Claude Code session this pane shows, with the pid it belongs to (side's adapter has no owner)."""
+    """The Claude Code session this pane shows, with the pid it belongs to."""
     sid, owner = claude_owner(req["pid"], env) if req.get("pid") else (None, None)
     if not isinstance(sid, str):
         return {"error": {"code": "not-found", "message": "no ~/.claude/sessions/<pid>.json under this pane"}}
@@ -459,7 +457,7 @@ def agent_environ(pid, env) -> dict:
 def session_file(h: str, req: dict, env) -> tuple:
     """(the pane's session file, the pid it belongs to or None, None), or (None, None, why) when it isn't found exactly."""
     found = codex_locate(req, env) if h == "codex" else claude_locate(req, env) if h == "claude" else \
-        side.handle("locate", {"harness": h, "pid": req.get("pid"), "cwd": req.get("cwd")}, env)
+        session_lookup.locate(h, req, env)
     err = found.get("error")
     if err:
         return None, None, "couldn't look up its session" if err.get("code") == "internal" else err.get("message")
@@ -575,6 +573,6 @@ def batch(reqs, env) -> dict:
 
 if __name__ == "__main__":
     if "--sessions" in sys.argv:
-        print(json.dumps(batch(json.loads(sys.argv[sys.argv.index("--sessions") + 1]), side.real_env())))
+        print(json.dumps(batch(json.loads(sys.argv[sys.argv.index("--sessions") + 1]), session_lookup.real_env())))
     else:
-        print(json.dumps(read(json.loads(sys.argv[sys.argv.index("--json") + 1]), side.real_env())))
+        print(json.dumps(read(json.loads(sys.argv[sys.argv.index("--json") + 1]), session_lookup.real_env())))

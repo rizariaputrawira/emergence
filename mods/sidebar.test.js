@@ -5,15 +5,14 @@ import { stand, colors, initCx } from "./stand-ins.js";
 import { REPO, SECTIONS, OPENED, KEYS, herdrFor, live, calls, val, inside, all, byId, words, clickable, tick } from "./sidebar-setup.js";
 import * as spaces from "./spaces-plus/lib.js";
 import * as inbox from "./inbox/lib.js";
-import * as side from "./side-chats/lib.js";
 import * as ports from "./ports/lib.js";
 
 test("the sidebar's sections share a header, a row, an empty line, a foot and the room under a list", () => {
-  for (const m of [inbox, side, ports]) {
+  for (const m of [inbox, ports]) {
     expect(m.HEADER_H).toBe(41);
     expect(m.EMPTY_H).toBe(32);
   }
-  for (const m of [inbox, side, ports]) expect(m.ROW_H).toBe(30);
+  for (const m of [inbox, ports]) expect(m.ROW_H).toBe(30);
   expect(spaces.ROW_H).toBe(28); // Spaces' own: quieter rows, all one height
   expect(ports.FOOT_H).toBe(inbox.FOOT_H);
   expect(spaces.LIST_PAD).toBe(inbox.LIST_PAD);
@@ -25,8 +24,7 @@ test("the sidebar's sections share a header, a row, an empty line, a foot and th
 // it, with stand-ins for Herdr's modules (mods/stand-ins.js): the width must change nothing.
 async function drawn(name, px) {
   const { default: View } = await import(`./${name}/main.js`);
-  const saved = { "spaces.want": 300, "ports.want": 103, "side-chats.want": 71, "space.colors": { s1: "ansi6" },
-    "side.tabs": { "side-1": { label: "Claude Code · shop", from: "main", at: 1 } } };
+  const saved = { "spaces.want": 300, "ports.want": 103, "space.colors": { s1: "ansi6" } };
   const shares = {}, ran = [];
   stand.herdr = herdrFor(px, (k) => shares[k] ?? saved[k], (k, v) => { shares[k] = v; }, ran);
   globalThis.localStorage ??= { getItem: () => null, setItem() {} };
@@ -65,7 +63,6 @@ const HEADING = {
   "spaces-plus": { h: 31, name: "Spaces", weight: 0, words: ["Spaces"], clicks: ["spaces-fold", "space-new"], folded: { "spaces.want": 31 }, hint: "← fold" },
   inbox: { h: 41, name: "Inbox", weight: 1, count: "2", words: ["Inbox", "2", "1 needs you", "Win+Shift+I"], clicks: ["inbox-fold"], folded: {}, hint: "↵ go to" },
   ports: { h: 41, name: "Ports", weight: 1, count: "1", words: ["Ports", "1", "Working", "0"], clicks: ["ports-fold", "ports-working"], folded: { "ports.want": 41 + 32 }, hint: "↵ details  ⌫ stop" },
-  "side-chats": { h: 41, name: "Side chats", weight: 1, count: "1", words: ["Side chats", "1"], clicks: ["side-chats-fold"], folded: { "side-chats.want": 41 }, hint: "↵ open" },
 };
 
 describe.each(Object.keys(SECTIONS))("folding %s", (name) => {
@@ -184,7 +181,7 @@ describe.each(Object.keys(SECTIONS))("folding %s", (name) => {
     expect([s.backs(), s.folds(), s.took]).toEqual([[], [], []]);
   });
 
-  const commands = ["ports", "side-chats"].includes(name) ? ["focus", "down", "up"] : ["focus"];
+  const commands = name === "ports" ? ["focus", "down", "up"] : ["focus"];
   test.each(commands)("folded, asked to take the keyboard (%s): it unfolds, then takes it", async (command) => {
     const s = await live(name, { saved: { "sidebar.folds": { [id]: true, usage: true } } });
     s.draw();
@@ -252,17 +249,12 @@ describe.each(Object.keys(KEYS))("keys in %s, folded with the keyboard still in 
     git: { ...SECTIONS[name].has.git, [JSON.stringify([null, "/r/shop-x"])]: tree } });
   const LISTS = { "spaces-plus": [() => ({ ...SECTIONS[name].has, othersOpen: new Set(["s1"]) }), () => ({ ...SECTIONS[name].has, othersOpen: new Set() }), () => repo([]), () => repo(["s1"])],
     ports: [() => ({ rows: [row, { ...row, key: "2:80", port: 80 }] })] }[name] ?? [() => ({})];
-  const rowsOf = (view) => (view.cards ?? view.rows).map((r) => r.key ?? r.address ?? r.slot);
+  const rowsOf = (view) => (view.cards ?? view.rows).map((r) => r.key ?? r.address);
 
   // The cursor on row n. press(k) says what key k did: what it ran or opened, and what it changed.
   async function pressing({ list = LISTS[0], n, foldIt }) {
     const has = list(), s = await live(name, { has, focus: true }), [shop] = stand.herdr.spaces();
     if (has.seen) stand.herdr.spaces = () => [shop, { id: "s2", name: "x", folder: "/r/shop-x", tabs: [] }];
-    if (name === "side-chats") {
-      const root = stand.herdr.layout(), [chat] = stand.herdr.terminals();
-      root.children[1].children[1].children = [{ id: "side-1" }, { id: "side-2" }];
-      Object.assign(stand.herdr, { layout: () => root, terminals: () => [chat, { ...chat, name: "side-2" }] });
-    }
     Object.assign(stand.herdr, { focused: () => null, notify: (a) => s.ran.push(["notify", a.title]),
       exec: async (cmd, args) => { s.ran.push([cmd, args]); return { code: 0, stdout: "", stderr: "" }; } });
     s.draw();
@@ -414,12 +406,15 @@ describe("folded Ports", () => {
       expect(s.folds()).toEqual([]);
     }
   });
-  test("with no ports, down and up still pass the keyboard on", async () => {
-    const s = await live("ports", { has: { rows: [] }, saved: folded });
-    s.draw();
+  test.each(["empty", "off"])("Ports %s: down and up pass the keyboard on", async (mode) => {
+    const s = await live("ports", { has: { rows: mode === "off" ? rows : [] },
+      saved: { ...folded, "sidebar.off": { ports: mode === "off" }, "sidebar.keys": "spaces" } });
+    await s.give("focus");
     await s.give("down");
     await s.give("up");
-    expect([s.ran, s.took, s.folds()]).toEqual([[["side-chats.down"], ["inbox.focus"]], [], []]);
+    s.state["sidebar.off"].inbox = true;
+    await s.give("up");
+    expect([s.ran, s.took, s.folds()]).toEqual([[["quota.down"], ["inbox.focus"], ["spaces-plus.focus"]], [], []]);
   });
   test("it still looks for ports and shares them, and comes back folded when there are some", async () => {
     const s = await live("ports", { has: { rows: [] }, saved: folded });
@@ -450,25 +445,3 @@ describe("folded Ports", () => {
   });
 });
 
-describe("folded Side chats", () => {
-  const folded = { "sidebar.folds": { "side-chats": true } };
-  test("its last chat ends while it's folded: it goes; a chat later comes back to it folded", async () => {
-    const s = await live("side-chats", { saved: folded }), chats = stand.herdr.terminals;
-    expect([words(s.draw()), s.state["side-chats.want"]]).toEqual([["Side chats", "1"], 41]);
-    stand.herdr.terminals = () => [];
-    expect([words(s.draw()), inside(s.draw()), s.state["side-chats.want"]]).toEqual([[], [], 0]);
-    await s.give("down");
-    await s.give("up");
-    s.state["emergence.opened"] = { id: "side-chats", at: Date.now() };
-    s.draw();
-    s.fire();
-    expect([s.ran, s.folds()]).toEqual([[["ports.up"]], []]);
-    stand.herdr.terminals = chats;
-    s.cx.focus = false;
-    expect([words(s.draw()), s.state["side-chats.want"], s.view.rows.length]).toEqual([["Side chats", "1"], 41, 1]);
-  });
-  test("switched off, it's gone, and its fold is kept", async () => {
-    const s = await live("side-chats", { saved: { ...folded, "sidebar.off": { "side-chats": true } } });
-    expect([words(s.draw()), s.state["side-chats.want"], s.state["sidebar.folds"]]).toEqual([[], 0, { "side-chats": true }]);
-  });
-});

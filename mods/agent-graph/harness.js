@@ -1,6 +1,5 @@
-// Which harness an agent runs: one rule for Side sessions (mods/side), the Agents list's sub-agents (mods/agent-graph)
-// and the status bar's context (mods/status-plus). Source of truth: shared/; copies are made by scripts/sync-shared.sh
-// and checked in CI.
+// Harness detection for Agents and status, and installed-harness names for Welcome and Quota.
+// Source of truth: shared/; copies are made by scripts/sync-shared.sh and checked in CI.
 
 // What Herdr reports (an agent's OSC app name, or a program's key) -> the harness key.
 const KEYS = { "claude-code": "claude", claude: "claude", opencode: "opencode", codex: "codex", pi: "pi", omp: "omp", antigravity: "antigravity", agy: "antigravity" };

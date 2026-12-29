@@ -37,11 +37,7 @@ without an agent or a forge account.
    (`Alt+Shift+I`) for agents that need you. Select a card to jump to its terminal, then open
    **Agents** (`Alt+Shift+A`) to inspect available sub-agent steps and files.
    See [Working with agents](docs/user-guide.md#working-with-agents).
-4. **Side** (`Alt+Shift+S`) opens the panel without launching an agent. Starting a side chat
-   uses conversation context with a model provider and may incur charges; read
-   [Data and permissions](docs/user-guide.md#data-and-permissions) first. Press `Alt+/` or click
-   **Start side chat** only when you want to launch one for the focused agent.
-5. Look in **⋯** if a panel button is missing. Open **Keys** (`Alt+Shift+/`) for the actual
+4. Look in **⋯** if a panel button is missing. Open **Keys** (`Alt+Shift+/`) for the actual
    bindings and **Settings** (`Alt+Shift+,`) to show or hide buttons and sidebar sections.
    See [Workspace](docs/user-guide.md#workspace) for panel sizing and layout controls.
 
@@ -54,18 +50,17 @@ with your agent. None of these is required to try Files or Changes.
 A check means an adapter exists, not that every session supplies data or that costs are
 comparable across harnesses. Inbox, Kanban, and Jump use Herdr's live status separately.
 
-| Harness | Sub-agent details / context | Side | Usage | Quota |
-|---|---|---|---|---|
-| Claude Code | ✓ | ✓ | ✓ | ✓ |
-| Codex | ✓ | ✓ | ✓ | ✓ |
-| pi | ✓ | ✓ | ✓ | — |
-| omp | ✓ | ✓ | ✓ | ✓ |
-| OpenCode | — | ✓ | ✓ | — |
-| Antigravity (`agy`) | — | ✓ | ✓ | ✓ |
+| Harness | Sub-agent details / context | Usage | Quota |
+|---|---|---|---|
+| Claude Code | ✓ | ✓ | ✓ |
+| Codex | ✓ | ✓ | ✓ |
+| pi | ✓ | ✓ | — |
+| omp | ✓ | ✓ | ✓ |
+| OpenCode | — | ✓ | — |
+| Antigravity (`agy`) | — | ✓ | ✓ |
 
 Codex records tokens but no cost; pi has no background shells. See
-[Data and permissions](docs/user-guide.md#data-and-permissions) for quota sources and Side's
-harness-specific session and permission behavior.
+[Data and permissions](docs/user-guide.md#data-and-permissions) for quota sources.
 
 ## Guides
 

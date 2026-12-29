@@ -1,13 +1,9 @@
-"""Side sessions' helper: which session an agent pane runs, and what to run to open a copy of it.
-
-One call per invocation, JSON in and out, no state: `python3 side.py <op> --json '<request>'` prints one object with
-its answer, or {"error": {code, message}}; it always exits 0 so the mod reads one shape. Per-harness knowledge
-lives only in adapters/<harness>.py; see docs/superpowers/specs/2026-11-15-side-sessions-design.md (local).
-"""
+"""Locate the exact Pi or OMP session belonging to a pane."""
 from __future__ import annotations  # stock macOS python3 is 3.9: `str | None` must not evaluate at import
 
-import json
+import glob
 import os
+import re
 import subprocess
 import sys
 from collections import deque
@@ -77,33 +73,62 @@ def real_env() -> Env:
     return Env(home, run, lambda pid: procs_from(run(["ps", "-axo", "pid=,ppid=,tty=,args="])[1], pid))
 
 
-def error(code: str, message: str) -> dict:
+def _session_arg(args: list[str]) -> str | None:
+    for i, a in enumerate(args):
+        if a == "--session" and i + 1 < len(args):
+            return args[i + 1]
+        if a.startswith("--session="):
+            return a.split("=", 1)[1]
+    return None
+
+
+def _error(code: str, message: str) -> dict:
     return {"error": {"code": code, "message": message}}
 
 
-def handle(op: str, req: dict, env: Env) -> dict:
-    from adapters import ADAPTERS
-    if op not in ("locate", "copy"):
-        return error("unknown-op", f"unknown op {op!r}")
-    adapter = ADAPTERS.get(req.get("harness") or (req.get("session") or {}).get("harness"))
-    if adapter is None:
-        return error("unknown-harness", f"no adapter for {req.get('harness')!r}")
+def _exact(file: str) -> dict:
+    return {"session": {"file": file}, "confidence": "exact"}
+
+
+def _locate_pi(req: dict, env: Env) -> dict:
+    cwd = req.get("cwd") or ""
+    root = os.path.join(env.home, ".pi", "agent", "sessions")
+    for p in env.procs(int(req["pid"])):
+        s = _session_arg(p.args)
+        if not s:
+            continue
+        path = s if os.path.isabs(s) else os.path.join(cwd, s)
+        hits = [path] if os.path.isfile(path) else glob.glob(os.path.join(root, "*", f"*_{glob.escape(s)}*.jsonl"))
+        if len(hits) > 1:
+            return _error("not-found", "several pi sessions match its --session")
+        if hits:
+            return _exact(hits[0])
+    folder = "--" + re.sub(r"[/\\:]", "-", re.sub(r"^[/\\]", "", cwd)) + "--"  # Pi's session directory naming
+    if glob.glob(os.path.join(root, glob.escape(folder), "*.jsonl")):
+        return {"confidence": "guess"}
+    return _error("not-found", f"no pi session in {cwd}")
+
+
+def _locate_omp(req: dict, env: Env) -> dict:
+    for p in env.procs(int(req["pid"])):
+        ptr = os.path.join(env.home, ".omp", "agent", "terminal-sessions", (p.tty or "").replace("/", "-"))
+        if not p.tty or not os.path.isfile(ptr):
+            continue
+        with open(ptr, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+        if len(lines) > 1 and os.path.isfile(lines[1]):
+            return _exact(lines[1])
+    return _error("not-found", "no ~/.omp/agent/terminal-sessions/<tty> for this pane")
+
+
+_LOCATORS = {"pi": _locate_pi, "omp": _locate_omp}
+
+
+def locate(harness: str, req: dict, env: Env) -> dict:
+    locator = _LOCATORS.get(harness)
+    if locator is None:
+        return _error("unknown-harness", f"no adapter for {harness!r}")
     try:
-        return getattr(adapter, op)(req, env)
-    except Exception as e:  # an adapter's bug is one error answer, never a traceback the mod can't read
-        return error("internal", f"{type(e).__name__}: {e}")
-
-
-def main(argv: list[str]) -> None:
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    op = argv[1] if len(argv) > 1 else ""
-    try:
-        req = json.loads(argv[argv.index("--json") + 1]) if "--json" in argv else {}
-    except (ValueError, IndexError) as e:
-        print(json.dumps(error("bad-request", str(e))))
-        return
-    print(json.dumps(handle(op, req, real_env())))
-
-
-if __name__ == "__main__":
-    main(sys.argv)
+        return locator(req, env)
+    except Exception as e:
+        return _error("internal", f"{type(e).__name__}: {e}")

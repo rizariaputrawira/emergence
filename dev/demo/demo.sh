@@ -47,7 +47,7 @@ space() { safe herdr-app ls | python3 -c "import json,sys; print(next(s['id'] fo
 term() { safe hc ls --json | python3 -c "
 import json,sys
 d=json.load(sys.stdin); d=d if isinstance(d,list) else d.get('terminals',[])
-print(next(t['address'] for t in d if (t.get('cwd') or '').endswith(sys.argv[1]) and not str(t.get('name') or '').startswith('side')))" "$1"; }
+print(next(t['address'] for t in d if (t.get('cwd') or '').endswith(sys.argv[1])))" "$1"; }
 drive() { python3 -c 'import json,sys; json.loads(sys.argv[1]); open(sys.argv[2],"w").write(sys.argv[1])' "$1" "$H/data/demo.json" && h demo-driver.go; }
 windows() { local p; for p in $(pgrep -f "$bin" || true); do lsof -p "$p" 2>/dev/null | grep -q "$D/" && echo "$p"; done; return 0; }
 agent() { # agent <space> <place> <app> <state> <title> <screen> [session] (DEMO_PORT: a web server for it)
@@ -122,10 +122,6 @@ shoot() {
   h spaces-plus.focus; sleep 1.5; shot sidebar-open; h pane.focus --terminal "$(term acme-shop-checkout)"; sleep 1
   h tabs-plus.hide; nap 2.5; shot sidebar-hidden; h tabs-plus.show; nap 2
   h pane.focus --terminal "$(term acme-shop-checkout)"
-  safe python3 -B "$C/mods/side/host.py" send side-1 "$H/data/side/slots" "$(python3 -c 'import json,sys; print(json.dumps({"argv": sys.argv[2:], "cwd": sys.argv[1], "intro": ""}))' "$(place checkout)" "$D/bin/demo-agent" claude idle "Side chat" "$D/screens/side")"
-  drive "[[\"shared\",\"side.tabs\",{\"side-1\":{\"harness\":\"claude\",\"label\":\"Claude Code · acme-shop-checkout\",\"from\":\"feat/checkout\",\"agent\":\"$(term acme-shop-checkout)\",\"at\":$(date +%s)000}}]]"
-  nap 3; panel side 640 1; h layout.select --stack side-slots --child side-1; h layout.show --id side-slots; h pane.focus --terminal side-1; nap 15; shot side
-  h pane.focus --terminal "$(term acme-shop-checkout)"; safe python3 -B "$C/mods/side/host.py" stop side-1 "$H/data/side/slots"; sleep 3
   h app.zoom_reset; sleep 1 # these hold more: at 100%
   for v in overview compare output harnesses skills rhythm; do drive "[[\"shared\",\"demo.usage\",\"$v\"]]"; panel usage 1020; shot "usage-$v"; done
   drive '[["shared","demo.usage",null]]'

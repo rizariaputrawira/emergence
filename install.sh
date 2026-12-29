@@ -424,7 +424,11 @@ RETIRED = {"keys.json": [("global", k, "tabs-plus." + a) for k, a in (
     + [("mod:inbox", "ctrl-j", "ports.focus")]  # Side chats sat between the inbox and Ports for a while
     + [("mod:inbox", "ctrl-j", "side-chats.down"), ("mod:ports", "ctrl-k", "side-chats.up"),  # then moved after Ports
        ("mod:side-chats", "ctrl-k", "inbox.focus"), ("mod:side-chats", "ctrl-j", "ports.focus")]
-    + [("layout:emergence", "alt-shift-y", "tabs-plus.skills"), ("mod:skills", "ctrl-h", "tabs-plus.back")]}
+    + [("layout:emergence", "alt-shift-y", "tabs-plus.skills"), ("mod:skills", "ctrl-h", "tabs-plus.back")]
+    + [("layout:emergence", "alt-shift-s", "tabs-plus.side"), ("layout:emergence", "alt-/", "side.chat"),
+       ("mod:ports", "ctrl-j", "side-chats.down"), ("mod:quota", "ctrl-k", "side-chats.up"),
+       ("mod:side-chats", "ctrl-k", "ports.up"), ("mod:side-chats", "ctrl-j", "quota.down"),
+       ("mod:side-chats", "ctrl-l", "side-chats.back")]}
 for name in ("keys.json", "programs.json"):
     ours = json.load(open(os.path.join(sys.argv[1], name)))
     path = os.path.realpath(os.path.join(sys.argv[2], name))  # may be a dotfiles symlink: write through it
@@ -438,10 +442,12 @@ for name in ("keys.json", "programs.json"):
         held = theirs.get("global", {}).get(key) if section.startswith("layout:") else None
         return theirs.get(section, {}).get(key, value) == value and held in (None, value, SHADOWS.get(key))
     # Again until nothing goes: one going can free another's new key (old ⌘⇧U -> prs holds usage's). An action ours no
-    # longer binds anywhere goes at once: there's no key of ours to wait for.
+    # longer binds anywhere goes at once: there's no key of ours to wait for. Likewise, a binding in the
+    # removed Side chats section can't be used even when its replacement is blocked by a custom binding.
     bound = {v2 for e in ours.values() for v2 in e.values() if isinstance(v2, str)}  # programs.json values are objects
     while gone := [(s, k, v) for s, k, v in retired if theirs.get(s, {}).get(k) == v and ours.get(s, {}).get(k) != v
-                   and (v not in bound or any(free(s2, k2, v) for s2, e in ours.items() for k2, v2 in e.items() if v2 == v))]:
+                   and (s == "mod:side-chats" or v not in bound
+                        or any(free(s2, k2, v) for s2, e in ours.items() for k2, v2 in e.items() if v2 == v))]:
         for section, key, value in gone:
             del theirs[section][key]; changed = True
             print(f"removed {section} {key} -> {value}")

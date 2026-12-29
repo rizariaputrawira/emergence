@@ -9,6 +9,30 @@ t="$(cd "$t" && pwd -P)"
 fail() { echo "FAIL: $*" >&2; exit 1; }
 val() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get(sys.argv[2], {}).get(sys.argv[3], "-"))' "$@"; }
 is() { [ "$(val "$1" "$2" "$3")" = "$4" ] || fail "$(basename "$1") $2 $3 is $(val "$1" "$2" "$3"), not $4"; }
+side_mods_absent() {
+    for mod in side side-chats; do
+        [ ! -e "$1/mods/$mod" ] && [ ! -L "$1/mods/$mod" ] || fail "mods/$mod present in $1"
+    done
+}
+seed_side_keys() {
+    cat > "$1" <<'JSON'
+{
+  "layout:emergence": { "alt-shift-s": "tabs-plus.side", "alt-/": "side.chat" },
+  "mod:ports": { "ctrl-j": "side-chats.down" },
+  "mod:quota": { "ctrl-k": "side-chats.up" },
+  "mod:side-chats": { "ctrl-k": "ports.up", "ctrl-j": "quota.down", "ctrl-l": "side-chats.back" }
+}
+JSON
+}
+side_keys_retired() {
+    is "$1" layout:emergence alt-shift-s -
+    is "$1" layout:emergence alt-/ -
+    is "$1" mod:side-chats ctrl-k -
+    is "$1" mod:side-chats ctrl-j -
+    is "$1" mod:side-chats ctrl-l -
+    is "$1" mod:ports ctrl-j quota.down
+    is "$1" mod:quota ctrl-k ports.up
+}
 
 # A stub herdr-app that logs its calls and says emergence shows; git with no user config, and GitHub's URL
 # pointed at a local origin holding this working tree.
@@ -54,6 +78,25 @@ python3 -c 'import json, sys; sys.exit("theme" in json.load(open(sys.argv[1])))'
 is "$keys" global alt-e mod.open:jump
 is "$keys" layout:emergence ctrl-shift-b tabs-plus.rail
 [ "$(val "$home/programs.json" programs omp)" != - ] || fail "omp not in programs.json"
+side_mods_absent "$home"
+side_keys_retired "$keys"
+python3 - "$home/layouts/emergence.json" "$keys" <<'PY'
+import json, sys
+
+def nodes(value):
+    if isinstance(value, dict):
+        yield value
+        for child in value.values():
+            yield from nodes(child)
+    elif isinstance(value, list):
+        for child in value:
+            yield from nodes(child)
+
+for node in nodes(json.load(open(sys.argv[1]))):
+    assert node.get("id") not in ("side", "side-chats", "side-keys"), node
+    assert node.get("mod") not in ("side", "side-chats"), node
+assert "mod:side-chats" not in json.load(open(sys.argv[2]))
+PY
 
 # 2. Again: nothing changes. Also by a path that is a link to the clone (the Update chip runs the real path).
 before="$(cat "$keys")"; out="$(install)"
@@ -78,6 +121,31 @@ out="$(install)"; echo "$out" | grep 'kept .*themes/emergence.json' >/dev/null |
 [ ! -L "$home/themes/gone.json" ] || fail "link to a removed theme stays"
 rm "$home/themes/emergence.json"; install >/dev/null
 
+# 3b. Upgrade a previous Side install, keeping its data. An outside link and custom keys are not ours to retire.
+seed_side_keys "$keys"
+mkdir -p "$home/data/side"
+echo transcript > "$home/data/side/keep"
+for mod in side side-chats; do
+    ln -s "$clone/mods/$mod" "$home/mods/$mod"
+    [ "$(readlink "$home/mods/$mod")" = "$clone/mods/$mod" ] && [ ! -e "$home/mods/$mod" ] || fail "expected a dangling owned $mod link"
+done
+install >/dev/null
+side_mods_absent "$home"
+side_keys_retired "$keys"
+[ "$(cat "$home/data/side/keep")" = transcript ] || fail "Side data lost in link upgrade"
+
+ln -s "$t/other/mods/side" "$home/mods/side"
+cat > "$keys" <<'JSON'
+{
+  "layout:emergence": { "alt-shift-s": "space.next" },
+  "mod:side-chats": { "ctrl-l": "pane.focus" }
+}
+JSON
+install >/dev/null
+[ "$(readlink "$home/mods/side")" = "$t/other/mods/side" ] || fail "an outside Side link was removed"
+is "$keys" layout:emergence alt-shift-s space.next
+is "$keys" mod:side-chats ctrl-l pane.focus
+
 # 4. Their keys stay; old keys of ours move; keys.json may be a link into dotfiles.
 mkdir "$t/dotfiles"; rm "$keys"; ln -s "$t/dotfiles/keys.json" "$keys"
 cat > "$t/dotfiles/keys.json" <<'JSON'
@@ -96,8 +164,8 @@ is "$keys" global cmd-shift-g -;                  is "$keys" layout:emergence al
 is "$keys" global cmd-shift-u -;                  is "$keys" layout:emergence alt-shift-r tabs-plus.prs
 is "$keys" global cmd-shift-m -;                  is "$keys" layout:emergence alt-shift-u tabs-plus.usage
 is "$keys" layout:emergence cmd-shift-j -;        is "$keys" layout:emergence alt-shift-i tabs-plus.attention
-is "$keys" mod:ports ctrl-k inbox.focus;          is "$keys" mod:side-chats ctrl-k ports.up        # Side chats moved after Ports
-is "$keys" mod:side-chats ctrl-j quota.down                                                            # Side chats navigates down into Quota
+is "$keys" mod:ports ctrl-k inbox.focus
+side_keys_retired "$keys"
 echo "$out" | grep -q 'skip .*alt-e' || fail "a skipped key isn't reported"
 
 # 4b. cmd-alt-b (it went with the sidebar's narrow sizes) goes while it's still ours; a cmd-alt-b of their own stays.
@@ -155,7 +223,7 @@ mkdir "$t/src/mods/newmod"; echo x > "$t/src/mods/newmod/main.js"; push "a new m
 : > "$t/herdr.log"; update >/dev/null || fail "update failed"
 same || fail "update didn't pull"
 [ -L "$home/mods/newmod" ] || fail "update didn't link the new mod"
-[ "$(grep -c 'layout.switch' "$t/herdr.log")" = 2 ] || fail "update didn't reload the layout"
+[ "$(grep '^do ' "$t/herdr.log" | tr '\n' ';')" = "do layout.switch --name main;do layout.switch --name emergence;" ] || fail "update didn't reload via main: $(cat "$t/herdr.log")"
 echo more >> "$t/src/README.md"; push "docs only"
 : > "$t/herdr.log"; update >/dev/null || fail "docs-only update failed"
 same || fail "docs-only update didn't pull"
@@ -237,5 +305,38 @@ out2="$(EMERGENCE_UPDATE=1 HERDR_COPY_MODE=1 HERDR_APP_HOME="$win_home" bash "$c
 grep -q '^0\.1\.21:check ' "$t/manual.log" || fail "HerdrManual 0.1.21 not auto-discovered for check: $(cat "$t/manual.log")"
 ! grep -q '^0\.1\.9:' "$t/manual.log" || fail "HerdrManual 0.1.9 was chosen over 0.1.21"
 grep -q '^0\.1\.21:do layout\.switch --name emergence' "$t/manual.log" || fail "HerdrManual 0.1.21 did not switch layout"
+
+# Copy-mode Side upgrades clean up only directories marked as ours.
+seed_side_keys "$win_home/keys.json"
+mkdir -p "$win_home/data/side"
+echo transcript > "$win_home/data/side/keep"
+for mod in side side-chats; do
+    mkdir "$win_home/mods/$mod"
+    printf '%s\n' "$clone/mods/$mod" > "$win_home/mods/$mod/.emergence-source"
+    echo old > "$win_home/mods/$mod/mod.json"
+    [ "$(cat "$win_home/mods/$mod/.emergence-source")" = "$clone/mods/$mod" ] &&
+        [ -f "$win_home/mods/$mod/mod.json" ] || fail "expected an owned $mod copy"
+done
+HERDR_COPY_MODE=1 HERDR_APP_HOME="$win_home" bash "$clone/install.sh" >/dev/null
+side_mods_absent "$win_home"
+side_keys_retired "$win_home/keys.json"
+[ "$(cat "$win_home/data/side/keep")" = transcript ] || fail "Side data lost in copy upgrade"
+
+mkdir "$win_home/mods/side" "$win_home/mods/side-chats"
+echo mine > "$win_home/mods/side/mod.json"
+printf '%s\n' "$t/other/mods/side-chats" > "$win_home/mods/side-chats/.emergence-source"
+echo other > "$win_home/mods/side-chats/mod.json"
+cat > "$win_home/keys.json" <<'JSON'
+{
+  "mod:ports": { "ctrl-j": "pane.focus" },
+  "mod:side-chats": { "ctrl-j": "quota.down" }
+}
+JSON
+HERDR_COPY_MODE=1 HERDR_APP_HOME="$win_home" bash "$clone/install.sh" >/dev/null
+[ "$(cat "$win_home/mods/side/mod.json")" = mine ] || fail "an unmarked Side copy was removed"
+[ "$(cat "$win_home/mods/side-chats/mod.json")" = other ] &&
+    [ "$(cat "$win_home/mods/side-chats/.emergence-source")" = "$t/other/mods/side-chats" ] || fail "another clone's Side chats copy was removed"
+is "$win_home/keys.json" mod:ports ctrl-j pane.focus
+is "$win_home/keys.json" mod:side-chats ctrl-j -
 
 echo "install.test.sh: ok"

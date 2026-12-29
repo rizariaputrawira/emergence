@@ -122,8 +122,7 @@ export default class AgentGraph extends View {
     const ag = new Map(agents().map((a) => [a.address, a]));
     const pane = new Map(panes().filter((p) => p.terminal).map((p) => [p.terminal, p]));
     const tabs = new Map(spaces().flatMap((s) => s.tabs.map((t) => [t.id, { label: `${s.name} / ${t.name}`, space: s.id }])));
-    const sideSlots = (find(layout(), "side-slots")?.children ?? []).map((c) => c.id);
-    return graphTerminals(terminals(), sideSlots).map((x) => {
+    return graphTerminals(terminals()).map((x) => {
       const a = ag.get(x.address), machine = x.address.includes("/") ? x.address.split("/")[0] : null;
       const lbl = x.labels?.["herdr.tab"];
       // A sub-agent without a pane reports to its parent: its done is the parent's news.

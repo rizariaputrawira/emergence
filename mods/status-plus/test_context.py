@@ -10,7 +10,7 @@ import unittest.mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import context  # noqa: E402
-import side  # noqa: E402 (context puts mods/side on the path)
+from session_lookup import Env, Proc  # noqa: E402
 
 SECRET = "MARKER-never-in-the-answer"
 
@@ -156,7 +156,7 @@ class PointTest(unittest.TestCase):
         with open(os.path.join(self.home, ".omp", "agent", "config.yml"), "w") as f:
             f.write("compaction:\n  thresholdTokens: 900000\n")
         jl(os.path.join(self.home, "s.jsonl"), [omp_turn(9000)])
-        out = context.numbers({"harness": "omp"}, os.path.join(self.home, "s.jsonl"), side.Env(home=self.home, run=None, procs=None))
+        out = context.numbers({"harness": "omp"}, os.path.join(self.home, "s.jsonl"), Env(home=self.home, run=None, procs=None))
         self.assertEqual((out["point"], out["set_by"]), (872000 - 130800, "omp's default"))  # 900k is past the window: not what set it
 
 
@@ -306,11 +306,11 @@ class CodexTest(unittest.TestCase):
         codex_rollout(sub, source={"subagent": {"thread_spawn": {}}})
         lsof = f"p300\nfcwd\nn{self.cwd}\nf23\nn{sub}\np301\nf24\nn{self.f}\nf25\nn/dev/ttys009\n"
         calls = []
-        env = side.Env(home=self.home, run=lambda argv: calls.append(argv) or (0, lsof),
-                       procs=lambda pid: [side.Proc(300, ["codex"]), side.Proc(301, ["codex"])])
+        env = Env(home=self.home, run=lambda argv: calls.append(argv) or (0, lsof),
+                       procs=lambda pid: [Proc(300, ["codex"]), Proc(301, ["codex"])])
         self.assertEqual(context.codex_locate({"pid": 300}, env)["session"]["file"], self.f)
         self.assertEqual(calls, [["lsof", "-nP", "-Fn", "-p", "300,301"]])
-        env = side.Env(home=self.home, run=lambda argv: (0, "p300\nfcwd\nn/\n"), procs=lambda pid: [side.Proc(300, ["codex"])])
+        env = Env(home=self.home, run=lambda argv: (0, "p300\nfcwd\nn/\n"), procs=lambda pid: [Proc(300, ["codex"])])
         self.assertEqual(context.codex_locate({"pid": 300}, env), {"error": {"code": "not-found", "message": "no Codex session file open in this pane"}})
 
     def test_locate_asks_lsof_only_about_codex_processes(self):
@@ -318,17 +318,17 @@ class CodexTest(unittest.TestCase):
         codex_rollout(self.f)
         calls = []
         run = lambda argv: calls.append(argv) or ((1, "lsof: no process 302") if "302" in argv[-1] else (0, f"p301\nf9\nn{self.f}\n"))
-        tree = [side.Proc(300, ["-zsh"]), side.Proc(301, ["node", "/opt/homebrew/bin/codex"]), side.Proc(302, ["sh", "-c", "make"]),
-                side.Proc(303, ["python3", "agent.py", "codex", "done"])]
-        env = side.Env(home=self.home, run=run, procs=lambda pid: tree)
+        tree = [Proc(300, ["-zsh"]), Proc(301, ["node", "/opt/homebrew/bin/codex"]), Proc(302, ["sh", "-c", "make"]),
+                Proc(303, ["python3", "agent.py", "codex", "done"])]
+        env = Env(home=self.home, run=run, procs=lambda pid: tree)
         self.assertEqual(context.codex_locate({"pid": 300}, env)["session"]["file"], self.f)
         self.assertEqual(calls, [["lsof", "-nP", "-Fn", "-p", "301,303"]])
 
     def test_locate_needs_a_pid_and_a_rollout_under_codex_sessions(self):
         calls, outside = [], os.path.join(self.cwd, "rollout-elsewhere.jsonl")
         codex_rollout(outside)
-        env = side.Env(home=self.home, run=lambda argv: calls.append(argv) or (0, f"p300\nf9\nn{outside}\n"),
-                       procs=lambda pid: [side.Proc(300, ["codex"])] if pid == 300 else [side.Proc(1, ["codex"])])
+        env = Env(home=self.home, run=lambda argv: calls.append(argv) or (0, f"p300\nf9\nn{outside}\n"),
+                       procs=lambda pid: [Proc(300, ["codex"])] if pid == 300 else [Proc(1, ["codex"])])
         missing = {"error": {"code": "not-found", "message": "no process for this pane"}}
         self.assertEqual([context.codex_locate({}, env), context.codex_locate({"pid": None}, env)], [missing, missing])
         self.assertEqual(calls, [])  # never a walk from pid 0, which is every process here
@@ -337,7 +337,7 @@ class CodexTest(unittest.TestCase):
     def test_read_end_to_end_prints_only_numbers_and_names(self):
         codex_rollout(self.f)
         self.config(self.home, f'token = "{SECRET}"\n')
-        env = side.Env(home=self.home, run=lambda argv: (0, f"p300\nf9\nn{self.f}\n"), procs=lambda pid: [side.Proc(300, ["codex"])])
+        env = Env(home=self.home, run=lambda argv: (0, f"p300\nf9\nn{self.f}\n"), procs=lambda pid: [Proc(300, ["codex"])])
         out = context.read({"harness": "codex", "pid": 300, "cwd": self.cwd}, env)
         self.assertEqual(out, {"harness": "codex", "model": "gpt-6.2-sol", "name": "gpt-6.2-sol", "effort": None, "used": 305713,
                                "point": 427500, "window": 475000,
@@ -390,22 +390,27 @@ class PiTest(unittest.TestCase):
 
     def test_read_needs_the_exact_session_never_the_newest_in_its_folder(self):
         folder = os.path.join(self.home, ".pi", "agent", "sessions", "--" + self.cwd.strip("/").replace("/", "-") + "--")
-        jl(os.path.join(folder, "2026-12-03_abc.jsonl"), [pi_turn(71347)])
-        env = side.Env(home=self.home, run=lambda argv: (1, ""), procs=lambda pid: [side.Proc(300, ["pi"])])
+        path = os.path.join(folder, "2026-12-03_abc.jsonl")
+        jl(path, [pi_turn(71347)])
+        env = Env(home=self.home, run=lambda argv: (1, ""), procs=lambda pid: [Proc(300, ["pi"])])
         self.assertEqual(context.read({"harness": "pi", "pid": 300, "cwd": self.cwd}, env),
                          {"harness": "pi", "error": "its session isn't certain (newest in folder): pi names it only when started with --session"})
-        env = side.Env(home=self.home, run=lambda argv: (1, ""), procs=lambda pid: [side.Proc(300, ["pi", "--session", "abc"])])
+        env = Env(home=self.home, run=lambda argv: (1, ""), procs=lambda pid: [Proc(300, ["pi", "--session", "abc"])])
         self.settings(os.path.join(self.home, ".pi", "agent", "settings.json"), {})
-        out = context.read({"harness": "pi", "pid": 300, "cwd": self.cwd}, env)
+        req = {"harness": "pi", "pid": 300, "cwd": self.cwd}
+        self.assertEqual(context.session_file("pi", req, env), (path, None, None))
+        out = context.read(req, env)
         self.assertEqual({k: out[k] for k in ("harness", "model", "name", "effort", "used", "estimate")},
                          {"harness": "pi", "model": "openai-codex/gpt-5.5", "name": "gpt-5.5", "effort": None, "used": 71347, "estimate": False})
         self.assertNotIn(SECRET, json.dumps(out))
+        jl(os.path.join(folder, "2026-12-04_abcdef.jsonl"), [pi_turn(100)])
+        self.assertEqual(context.read(req, env), {"harness": "pi", "error": "several pi sessions match its --session"})
 
 
 class ReadTest(unittest.TestCase):
     def setUp(self):
         self.home = tempfile.mkdtemp()
-        self.env = side.Env(home=self.home, run=lambda argv: (1, ""), procs=lambda pid: [side.Proc(300, ["claude"], "ttys009")])
+        self.env = Env(home=self.home, run=lambda argv: (1, ""), procs=lambda pid: [Proc(300, ["claude"], "ttys009")])
 
     def test_claude_end_to_end_prints_only_numbers_and_names(self):
         jl(os.path.join(self.home, ".claude", "sessions", "300.json"), [{"sessionId": "abc", "cwd": SECRET}])
@@ -427,7 +432,7 @@ class ReadTest(unittest.TestCase):
         claude_files(self.home, {"autoCompactWindow": 400000}, 1000000)
         calls = []
         ps = f"/usr/bin/claude --x TERM=xterm {context.ENV_KEY}=300k API_TOKEN={SECRET} HOME=/h"
-        env = side.Env(home=self.home, run=lambda argv: calls.append(argv) or (0, ps), procs=self.env.procs)
+        env = Env(home=self.home, run=lambda argv: calls.append(argv) or (0, ps), procs=self.env.procs)
         with unittest.mock.patch.dict(os.environ, {context.ENV_KEY: "500000"}):
             out = context.read({"harness": "claude", "pid": 1}, env)
             self.assertEqual((out["point"], out["set_by"]), (267000, context.ENV_KEY))
@@ -444,8 +449,8 @@ class ReadTest(unittest.TestCase):
         jl(os.path.join(self.home, ".claude", "projects", "p", "bgs.jsonl"), [claude_turn(50000)])
         claude_files(self.home, {}, 1000000)
         calls, live = [], {300, 310}
-        env = side.Env(home=self.home, run=lambda argv: calls.append(argv) or (1, ""),
-                       procs=lambda pid: [side.Proc(pid, ["claude"])] if pid in live else [])
+        env = Env(home=self.home, run=lambda argv: calls.append(argv) or (1, ""),
+                       procs=lambda pid: [Proc(pid, ["claude"])] if pid in live else [])
         self.assertEqual(context.read({"harness": "claude", "pid": 300}, env)["used"], 50000)
         self.assertEqual(calls[-1][-1], "310")  # its env var is the background session's process's
         listed = context.batch([{"address": "t1", "harness": "claude", "session": "bgs", "pid": 300}], env)["t1"]
@@ -454,16 +459,25 @@ class ReadTest(unittest.TestCase):
         self.assertEqual(context.read({"harness": "claude", "pid": 300}, env)["used"], 182000)
 
     def test_omp_name_is_the_id_without_its_provider(self):
-        self.env = side.Env(home=self.home, run=lambda argv: (1, ""), procs=lambda pid: [side.Proc(300, ["omp"], "ttys009")])
-        jl(os.path.join(self.home, "s.jsonl"), [omp_turn(9000)])
-        found = {"session": {"file": os.path.join(self.home, "s.jsonl")}, "confidence": "exact"}
-        real = side.handle
-        side.handle = lambda *a: found
-        try:
-            out = context.read({"harness": "omp", "pid": 1}, self.env)
-        finally:
-            side.handle = real
-        self.assertEqual((out["model"], out["name"], out["effort"]), ("anthropic/claude-opus-5-5", "claude-opus-5-5", None))
+        self.env = Env(home=self.home, run=lambda argv: (1, ""), procs=lambda pid: [Proc(300, ["omp"], "ttys009")])
+        path = os.path.join(self.home, "s.jsonl")
+        jl(path, [omp_turn(9000)])
+        pointer = os.path.join(self.home, ".omp", "agent", "terminal-sessions", "ttys009")
+        os.makedirs(os.path.dirname(pointer))
+        with open(pointer, "w") as f:
+            f.write(f"{self.home}\n{path}\n")
+        req = {"harness": "omp", "pid": 1}
+        self.assertEqual(context.session_file("omp", req, self.env), (path, None, None))
+        out = context.read(req, self.env)
+        self.assertEqual((out["model"], out["name"], out["effort"], out["used"]),
+                         ("anthropic/claude-opus-5-5", "claude-opus-5-5", None, 9000))
+
+    def test_pane_process_errors_are_reported_without_internal_details(self):
+        env = Env(home=self.home, run=self.env.run, procs=unittest.mock.Mock(side_effect=OSError(SECRET)))
+        for harness in ("pi", "omp"):
+            with self.subTest(harness=harness):
+                self.assertEqual(context.read({"harness": harness, "pid": 1}, env),
+                                 {"harness": harness, "error": "couldn't look up its session"})
 
     def test_not_found_gives_the_adapters_reason(self):
         out = context.read({"harness": "omp", "pid": 1}, self.env)
@@ -499,7 +513,7 @@ class BatchTest(unittest.TestCase):
     """The Agents list's: every agent at once, by the session agent-graph's scan found."""
     def setUp(self):
         self.home = os.path.realpath(tempfile.mkdtemp())
-        self.env = side.Env(home=self.home, run=lambda argv: (1, ""), procs=lambda pid: [])
+        self.env = Env(home=self.home, run=lambda argv: (1, ""), procs=lambda pid: [])
         jl(os.path.join(self.home, ".claude", "projects", "p", "abc.jsonl"), [claude_turn(182000)])
         claude_files(self.home, {"modelSettings": {"claude-opus-5-5": {"autoCompactWindow": 400000}}, "env": {"KEY": SECRET}}, 1000000)
         self.omp = os.path.join(self.home, ".omp", "agent", "sessions", "s.jsonl")
@@ -515,8 +529,8 @@ class BatchTest(unittest.TestCase):
         jl(os.path.join(proj, ".claude", "settings.json"), [{"modelSettings": {"claude-opus-5-5": {"autoCompactWindow": 500000}}}])
         jl(os.path.join(self.home, ".claude", "sessions", "300.json"), [{"sessionId": "abc"}])
         ps = f"claude {context.ENV_KEY}=300k"
-        env = side.Env(home=self.home, run=lambda argv: (0, ps) if argv[-1] == "300" else (1, ""),
-                       procs=lambda pid: [side.Proc(300, ["claude"])] if pid == 300 else [])
+        env = Env(home=self.home, run=lambda argv: (0, ps) if argv[-1] == "300" else (1, ""),
+                       procs=lambda pid: [Proc(300, ["claude"])] if pid == 300 else [])
         req = {"address": "t1", "harness": "claude", "session": "abc", "cwd": proj, "pid": None}
         self.assertEqual(context.batch([req], env)["t1"]["set_by"], "modelSettings.claude-opus-5-5.autoCompactWindow in the project's .claude/settings.json")
         for pid in (300, "300"):

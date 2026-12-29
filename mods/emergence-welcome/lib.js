@@ -1,13 +1,12 @@
-// What the welcome page shows, kept pure for bun test. The six things worth trying first (README "Welcome"):
+// What the welcome page shows, kept pure for bun test. The five things worth trying first (README "Welcome"):
 // each card's key is the person's own binding from keys() (none: no chip), and it's done once its id is in the shared
-// `welcome.tried.<id>` that tabs-plus, inbox, side and jump write on first use (one key each: shared() lags).
+// `welcome.tried.<id>` that tabs-plus, inbox and jump write on first use (one key each: shared() lags).
 import { glyphs } from "./glyphs.js";
 
 export const CARDS = [
   { id: "inbox", name: "Inbox", what: "Every agent waiting on you, newest first.", action: "tabs-plus.attention", icon: "mods/emergence-welcome/inbox.svg" },
   { id: "jump", name: "Jump", what: "Any tab, agent or worktree. Type “needs you”.", action: "mod.open:jump", icon: "mods/emergence-welcome/jump.svg" },
   { id: "agents", name: "Agents", what: "Every agent and sub-agent, with each step it took.", action: "tabs-plus.graph", icon: "mods/tabs-plus/graph.svg" },
-  { id: "side", name: "Side chat", what: "Ask about an agent’s work while it keeps going.", action: "tabs-plus.side", icon: "mods/tabs-plus/side.svg" },
   { id: "git", name: "Review a PR", what: "Diffs and inline comments beside the agent.", action: "tabs-plus.prs", icon: "mods/tabs-plus/git-graph.svg" },
   { id: "usage", name: "Usage", what: "Cost and commits by harness, model and skill.", action: "tabs-plus.usage", icon: "mods/tabs-plus/usage.svg" },
 ];
