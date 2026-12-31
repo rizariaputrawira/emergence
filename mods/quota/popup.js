@@ -5,18 +5,14 @@ import { div, image } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import { props, theme, shared, setShared, run } from "herdr";
 import { holdKeyboard, DIALOG, dialogButton } from "./dialog.js";
-import { ORDER, enabledHarnesses, rowsOf, levelOf, formatReset, barFillPx } from "./lib.js";
-
-const TRACK_W = 360;
+import { ORDER, enabledHarnesses, checkedLabel, rowsOf, levelOf, formatReset } from "./lib.js";
 
 const inkFor = (t, level) => ({ ok: t.done, warn: t.working, crit: t.blocked }[level] ?? t.muted);
 
-function updatedLabel(fetchedAt, now) {
-  if (!fetchedAt) return "Not yet fetched";
-  const mins = Math.round((now - fetchedAt) / 60000);
-  if (mins < 1) return "Updated just now";
-  if (mins < 60) return `Updated ${mins}m ago`;
-  return `Updated ${Math.round(mins / 60)}h ago`;
+function requestRefresh(cx) {
+  if (shared("quota.fetching")) return;
+  setShared("quota.refreshAt", Math.max(Date.now(), (shared("quota.refreshAt") ?? 0) + 1));
+  cx.notify();
 }
 
 export class QuotaPopup {
@@ -42,7 +38,7 @@ export class QuotaPopup {
       return;
     }
     if (e.key === "enter") {
-      if (this.sel === "refresh") { setShared("quota.refreshAt", Date.now()); cx.notify(); }
+      if (this.sel === "refresh") requestRefresh(cx);
       else { this.dialog.dismiss(true); run("mod.open", { name: "emergence-settings" }); }
       cx.stop_propagation();
     }
@@ -74,6 +70,8 @@ export class QuotaPopup {
           .child(image(row.icon).w(14).h(14).flex_none().rounded(4))
           .child(div().text_size(13).font_semibold().text_color(t.foreground).child(row.name)))
         .when(row.stale, (el) => el.child(div().text_size(11).text_color(t.working).child(`Stale${row.error ? ` · ${row.error}` : ""}`))))
+      .child(div().text_size(11).text_color(t.dim).child(checkedLabel(row.checkedAt)))
+      .when(row.id === "codex", (el) => el.child(div().text_size(11).text_color(t.dim).child("Saved session limits")))
       .children(row.groups.map((g, i) => v_flex().gap(8)
         .when(i > 0, (el) => el.pt(8).border_t_1().border_color(t.border))
         .when(row.groups.length > 1 || g.name !== row.name, (el) =>
@@ -91,19 +89,17 @@ export class QuotaPopup {
       list.sort((a, b) => (a.id === this.focusId ? -1 : b.id === this.focusId ? 1 : ORDER.indexOf(a.id) - ORDER.indexOf(b.id)));
     }
     const refreshing = Boolean(shared("quota.fetching"));
+    const stale = !refreshing && list.some((row) => row.stale);
     return v_flex().id("quota-popup").track_focus(this.handle).on_key_down((e, cx) => this.key(e, cx))
       .size_full().min_h(0).p(DIALOG.pad).gap(DIALOG.gap).rounded(DIALOG.radius).bg(t.popover).text_size(12)
       .child(h_flex().h(DIALOG.title).flex_none().gap(10).items_center()
         .child(div().text_size(15).font_semibold().text_color(t.foreground).child("Quota"))
-        .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(refreshing ? "Refreshing…" : updatedLabel(state?.fetchedAt, now)))
+        .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(refreshing ? "Refreshing…" : stale ? "Stale data" : ""))
         .child(this.dialog.escChip(t)))
       .child(v_flex().id("qp-list").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).gap(12)
         .children(list.length ? list.map((r) => this.card(t, r, now)) : [div().py(12).text_color(t.dim).child("No active harness quota data")]))
       .child(h_flex().flex_none().gap(8).justify_end()
-        .child(dialogButton(t, "qp-refresh", "Refresh", this.sel === "refresh", false, (_e, cx) => {
-          setShared("quota.refreshAt", Date.now());
-          cx.notify();
-        }))
+        .child(dialogButton(t, "qp-refresh", stale ? "Retry" : "Refresh", this.sel === "refresh", false, (_e, cx) => requestRefresh(cx)))
         .child(dialogButton(t, "qp-settings", "Settings", this.sel === "settings", false, () => {
           this.dialog.dismiss(true);
           run("mod.open", { name: "emergence-settings" });

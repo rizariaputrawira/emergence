@@ -42,6 +42,15 @@ export function formatReset(resetsAt, now = Date.now()) {
   return remH ? `${days}d ${remH}h` : `${days}d`;
 }
 
+export function checkedLabel(checkedAt, timeOnly = false) {
+  if (checkedAt == null) return "Last check unknown";
+  const date = new Date(checkedAt);
+  const pad = (n) => String(n).padStart(2, "0");
+  const time = `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+  if (timeOnly) return `Checked ${time}`;
+  return `Checked ${String(date.getFullYear()).padStart(4, "0")}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${time}`;
+}
+
 const maxUsed = (group) => Math.max(0, ...(group?.windows ?? []).map((w) => w.usedPct ?? 0));
 
 const findWin = (group, id) => (group?.windows ?? []).find((w) => w.id === id) ?? null;
@@ -68,6 +77,7 @@ export function summarizeHarness(h, entry, now = Date.now()) {
     });
     if (parts.length) lines.push(`${g.name}: ${parts.join(" · ")}`);
   }
+  lines.push(checkedLabel(entry.checkedAt));
   if (entry.stale && entry.error) lines.push(`Stale (${entry.error})`);
   return {
     id: h,
@@ -77,6 +87,7 @@ export function summarizeHarness(h, entry, now = Date.now()) {
     tint: meta.tint,
     stale: Boolean(entry.stale),
     error: entry.error ?? null,
+    checkedAt: entry.checkedAt,
     worstGroup,
     w5h,
     w7d,
@@ -93,19 +104,14 @@ export function mergeQuota(prev, next, now = Date.now()) {
   for (const h of ORDER) {
     const cur = nextHarnesses[h];
     const old = prevHarnesses[h];
-    if (!cur) {
-      if (old) merged[h] = old;
-      continue;
-    }
-    if (cur.status === "ok" && cur.groups?.length) {
-      merged[h] = { status: "ok", error: null, stale: false, groups: cur.groups };
+    if (cur?.status === "ok" && cur.groups?.length) {
+      merged[h] = { status: "ok", error: null, stale: false, checkedAt: now, groups: cur.groups };
       available[h] = true;
-    } else if (cur.status === "unavailable") {
+    } else if (old?.groups?.length) {
+      const error = cur?.error || (cur?.status === "unavailable" ? "Source unavailable" : "Refresh failed");
+      merged[h] = { ...old, stale: true, error };
+    } else if (!available[h]) {
       available[h] = false;
-    } else if (cur.status === "error") {
-      if (old?.groups?.length) {
-        merged[h] = { ...old, stale: true, error: cur.error || "Refresh failed" };
-      }
     }
   }
   return {
@@ -139,6 +145,7 @@ export function sidebarItemsOf(state, enabled, now = Date.now()) {
         label: h.short,
         icon: h.icon,
         stale: h.stale,
+        checkedAt: h.checkedAt,
         sub: false,
         w5h: h.w5h,
         w7d: h.w7d,
@@ -151,7 +158,7 @@ export function sidebarItemsOf(state, enabled, now = Date.now()) {
         const rst = formatReset(w.resetsAt, now);
         return `${w.label}: ${Math.round(w.usedPct)}% used${rst ? ` (resets in ${rst})` : ""}`;
       });
-      const lines = [`${h.name} · ${g.name}`, ...parts];
+      const lines = [`${h.name} · ${g.name}`, ...parts, checkedLabel(h.checkedAt)];
       if (h.stale && h.error) lines.push(`Stale (${h.error})`);
       return {
         rowKey: `${h.id}:${g.id}`,
@@ -172,6 +179,7 @@ export function sidebarItemsOf(state, enabled, now = Date.now()) {
       short: h.short,
       icon: h.icon,
       stale: h.stale,
+      checkedAt: h.checkedAt,
       tooltip: h.tooltip,
       rows,
     });
