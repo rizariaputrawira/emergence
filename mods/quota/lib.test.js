@@ -1,7 +1,7 @@
 import { describe, test, expect } from "bun:test";
 import {
   ORDER, HEADER_H, GROUP_HEADER_H, ROW_H, PAD_B,
-  enabledHarnesses, levelOf, formatReset, summarizeHarness, mergeQuota, rowsOf, shortGroupLabel, sidebarItemsOf, sidebarRowsOf, blockHeight, barFillPx,
+  enabledHarnesses, levelOf, formatReset, checkedLabel, summarizeHarness, mergeQuota, rowsOf, shortGroupLabel, sidebarItemsOf, sidebarRowsOf, blockHeight, barFillPx,
 } from "./lib.js";
 
 describe("enabledHarnesses", () => {
@@ -60,9 +60,14 @@ describe("summarizeHarness & mergeQuota & rowsOf", () => {
     expect(s.w7d.usedPct).toBe(45);
     expect(s.tooltip).toContain("Antigravity");
     expect(s.tooltip).toContain("Gemini: 5h: 12% used (resets in 1h) · 7d: 45% used (resets in 1d)");
+    expect(s.tooltip).toContain("Last check unknown");
+    const legacy = { fetchedAt: now, harnesses: { antigravity: entry } };
+    const [group] = sidebarItemsOf(legacy, ["antigravity"], now);
+    expect(group.rows[0].tooltip).toContain("Last check unknown");
+    expect(checkedLabel(new Date(2026, 0, 2, 3, 4, 5).getTime())).toBe("Checked 2026-01-02 03:04:05");
   });
 
-  test("mergeQuota preserves previous ok data as stale on error and drops unavailable", () => {
+  test("failed checks retain readings and only a successful source advances its check time", () => {
     const prev = mergeQuota(null, {
       fetchedAt: 100,
       harnesses: {
@@ -75,14 +80,23 @@ describe("summarizeHarness & mergeQuota & rowsOf", () => {
       harnesses: {
         omp: { status: "error", error: "timed out" },
         claude: { status: "unavailable" },
+        codex: { status: "unavailable" },
       },
     }, 200);
-    expect(next.harnesses.omp.stale).toBe(true);
-    expect(next.harnesses.omp.error).toBe("timed out");
-    expect(next.harnesses.omp.groups[0].windows[0].usedPct).toBe(20);
-    expect(next.harnesses.claude).toBeUndefined();
-    expect(next.available).toEqual({ omp: true, claude: false });
-    expect(rowsOf(next, ["omp", "claude"], 200).map((r) => r.id)).toEqual(["omp"]);
+    const [omp, claude] = rowsOf(next, ["omp", "claude", "codex"], 200);
+    expect(omp).toMatchObject({ checkedAt: 100, stale: true, error: "timed out", w5h: { usedPct: 20 } });
+    expect(claude).toMatchObject({ checkedAt: 100, stale: true, error: "Source unavailable", w5h: { usedPct: 10 } });
+    expect(next.harnesses.codex).toBeUndefined();
+    expect(next.available).toMatchObject({ omp: true, claude: true, codex: false });
+
+    const later = mergeQuota(next, { fetchedAt: 200, harnesses: { omp: prev.harnesses.omp } }, 300);
+    const [checked, omitted] = rowsOf(later, ["omp", "claude"], 300);
+    expect(checked).toMatchObject({ checkedAt: 300, stale: false, error: null, w5h: { usedPct: 20 } });
+    expect(omitted).toMatchObject({ checkedAt: 100, stale: true, error: "Refresh failed", w5h: { usedPct: 10 } });
+    expect(later.fetchedAt).toBe(200);
+
+    const empty = mergeQuota(later, { harnesses: { omp: { status: "ok", groups: [] } } }, 400);
+    expect(rowsOf(empty, ["omp"], 400)[0]).toMatchObject({ checkedAt: 300, stale: true, error: "Refresh failed", w5h: { usedPct: 20 } });
   });
 
   test("shortGroupLabel & sidebarRowsOf expand multi-group harnesses into one row per group", () => {

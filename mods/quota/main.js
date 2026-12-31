@@ -12,14 +12,21 @@ import { foldTitle } from "./fold-title.js";
 import { zoom, fitWindow } from "./window-fit.js";
 import { QuotaPopup } from "./popup.js";
 import {
-  NAMES, SUPPORTED, HEADER_H, GROUP_HEADER_H, ROW_H, PAD_B, POLL_MS,
-  enabledHarnesses, levelOf, mergeQuota, rowsOf, sidebarItemsOf, blockHeight, barFillPx,
+  NAMES, ORDER, SUPPORTED, HEADER_H, GROUP_HEADER_H, ROW_H, PAD_B, POLL_MS,
+  enabledHarnesses, checkedLabel, levelOf, mergeQuota, rowsOf, sidebarItemsOf, blockHeight, barFillPx,
 } from "./lib.js";
 
 
 const find = (n, id) => (n?.id === id ? n : (n?.children ?? []).map((c) => find(c, id)).find(Boolean));
 const sidebarHidden = () => { const s = find(layout(), "sidebar"); return !s || s.hidden; };
 const inkFor = (t, level) => ({ ok: t.muted, warn: t.working, crit: t.blocked }[level] ?? t.muted);
+const canRefresh = () => !sidebarHidden() && !shared("sidebar.off")?.quota;
+const canPoll = () => canRefresh() && !isFolded(shared("sidebar.folds"), "quota");
+
+const CHECK_MS = 20000;
+const OWNER = "quota.sidebarGeneration";
+const TIMED_OUT = "Refresh timed out";
+const FAILED = "Refresh failed";
 
 export default class Quota extends View {
   init(_props, cx) {
@@ -28,9 +35,14 @@ export default class Quota extends View {
       return;
     }
     this.face = null;
-    this.fetching = false;
-    this.lastFetchAt = 0;
+    // Layout reloads can replace a sidebar without closing the previous view.
+    this.generation = (shared(OWNER) ?? 0) + 1;
+    setShared(OWNER, this.generation);
+    this.activeCheck = null;
+    this.scheduledFetch = null;
+    this.lastFetchAt = null;
     this.lastRefreshReq = shared("quota.refreshAt") ?? 0;
+    this.lastShownAt = shared("sidebar.shown");
     this.knownMap = null;
     this.state = shared("quota.data") ?? null;
     this.lastPx = null;
@@ -47,13 +59,12 @@ export default class Quota extends View {
     });
 
     cx.timer.every(POLL_MS, (cx) => {
-      const off = Boolean(shared("sidebar.off")?.quota);
-      const folded = isFolded(shared("sidebar.folds"), "quota");
-      if (sidebarHidden() || off || folded) return;
-      this.fetchQuota(cx);
+      if (canPoll()) this.fetchQuota(cx);
     });
 
-    if (!sidebarHidden() && !shared("sidebar.off")?.quota) this.fetchQuota(cx);
+    this.wasVisible = canPoll();
+    if (this.wasVisible) this.fetchQuota(cx);
+    else this.publish("quota.fetching", false);
     cx.spawn(async (cx2) => {
       for (;;) {
         const cmd = await nextCommand();
@@ -73,7 +84,18 @@ export default class Quota extends View {
   }
 
   async close(cx) {
-    await this.face?.close?.(cx);
+    if (this.face) return this.face.close(cx);
+    this.scheduledFetch = null;
+    const owned = this.ownsSidebar();
+    this.generation = null;
+    const check = this.activeCheck;
+    if (!check) return;
+    this.activeCheck = null;
+    try {
+      check.timer?.cancel();
+    } finally {
+      if (owned) this.publish("quota.fetching", false);
+    }
   }
 
   publish(key, value) {
@@ -90,27 +112,72 @@ export default class Quota extends View {
     run("layout.resize", { id: "quota", px });
   }
 
+  ownsSidebar() {
+    return this.generation != null && this.generation === shared(OWNER);
+  }
+
+  checkDue() {
+    return this.lastFetchAt == null || Date.now() - this.lastFetchAt >= POLL_MS;
+  }
+
+  scheduleFetch(cx, manual) {
+    if (this.activeCheck) return;
+    if (this.scheduledFetch) {
+      if (manual) this.scheduledFetch.manual = true;
+      return;
+    }
+    const pending = { manual };
+    this.scheduledFetch = pending;
+    cx.timer.after(0, (cx2) => {
+      if (this.scheduledFetch !== pending) return;
+      this.scheduledFetch = null;
+      if (pending.manual ? canRefresh() : canPoll() && this.checkDue()) this.fetchQuota(cx2);
+    });
+  }
+
   async fetchQuota(cx) {
-    if (this.fetching) return;
-    this.fetching = true;
+    if (this.activeCheck || !this.ownsSidebar()) return;
+    this.scheduledFetch = null;
+    const check = { timer: null };
+    this.activeCheck = check;
     this.lastFetchAt = Date.now();
+    check.timer = cx.timer.after(CHECK_MS, (cx2) => {
+      if (this.activeCheck !== check || !this.ownsSidebar()) return;
+      check.timer = null; // The deadline is already executing.
+      this.finishCheck(cx2, check, null, TIMED_OUT);
+    });
     this.publish("quota.fetching", true);
     cx.notify();
+
+    let batch = null;
     try {
-      const r = await exec(pythonCmd(), [execPath("mods/quota/quota.py")], { timeout: 20000 }).catch(() => null);
+      const r = await exec(pythonCmd(), [execPath("mods/quota/quota.py")], { timeout: CHECK_MS });
+      if (this.activeCheck !== check || !this.ownsSidebar()) return;
       if (r?.code === 0 && r.stdout) {
         const parsed = JSON.parse(r.stdout);
-        this.state = mergeQuota(this.state, parsed, Date.now());
-        this.lastError = null;
-        this.publish("quota.data", this.state);
-        this.publish("quota.available", this.state.available);
-      } else {
-        this.lastError = (r?.stderr || "Could not read quota").trim().split("\n").pop();
+        const map = parsed?.harnesses;
+        if (map && typeof map === "object" && !Array.isArray(map) && Object.keys(map).length) batch = parsed;
       }
-    } catch (err) {
-      this.lastError = String(err?.message ?? err ?? "Could not read quota");
+    } catch {
+      // Collector failures share one UI reason; don't display command output.
+    }
+    this.finishCheck(cx, check, batch, batch ? null : FAILED);
+  }
+
+  finishCheck(cx, check, batch, error) {
+    if (this.activeCheck !== check || !this.ownsSidebar()) return;
+    this.activeCheck = null;
+    try {
+      check.timer?.cancel();
+      if (error) batch = { harnesses: Object.fromEntries(ORDER.map((h) => [h, { status: "error", error }])) };
+      const previousBatch = this.state?.fetchedAt;
+      this.state = mergeQuota(this.state, batch);
+      if (error) this.state.fetchedAt = previousBatch;
+      this.lastError = error;
+      this.sourceErrors = error ? null : ORDER.filter((h) => batch.harnesses[h]?.status === "error");
+      this.publish("quota.data", this.state);
+      this.publish("quota.available", this.state.available);
     } finally {
-      this.fetching = false;
       this.publish("quota.fetching", false);
       cx.notify();
     }
@@ -158,7 +225,7 @@ export default class Quota extends View {
       .when(r.stale, (el) => el.opacity(0.55))
       .on_click(() => openOverlay({ mod: "quota", props: { popup: true, harness: r.harnessId, snapshot: this.state }, kind: "dialog", ...fitWindow(440, 420) }))
       .child(image(r.icon).w(14).h(14).flex_none().rounded(4))
-      .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.foreground).child(r.label))
+      .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(r.stale ? t.working : t.foreground).child(r.stale ? `! ${r.label}` : r.label))
       .child(this.bar(t, r.w5h, "5h", trackW))
       .child(this.bar(t, r.w7d, "7d", trackW));
   }
@@ -184,7 +251,7 @@ export default class Quota extends View {
         .when(g.stale, (el) => el.opacity(0.55))
         .on_click(() => openOverlay({ mod: "quota", props: { popup: true, harness: g.harnessId, snapshot: this.state }, kind: "dialog", ...fitWindow(440, 420) }))
         .child(image(g.icon).w(14).h(14).flex_none().rounded(4))
-        .child(div().flex_1().min_w(0).truncate().text_size(11.5).font_medium().text_color(t.muted).child(g.name)))
+        .child(div().flex_1().min_w(0).truncate().text_size(11.5).font_medium().text_color(g.stale ? t.working : t.muted).child(g.stale ? `! ${g.name}` : g.name)))
       .child(v_flex().ml(compact ? 12 : 16).pl(compact ? 6 : 8).border_l_1().border_color(t.border)
         .children(g.rows.map((r) => this.childRow(t, r, trackW, compact, ringed))));
   }
@@ -200,23 +267,23 @@ export default class Quota extends View {
     const reqAt = shared("quota.refreshAt") ?? 0;
     if (reqAt > this.lastRefreshReq) {
       this.lastRefreshReq = reqAt;
-      if (!off && !hidden && !this.scheduledFetch) {
-        this.scheduledFetch = true;
-        cx.timer.after(0, (cx2) => { this.scheduledFetch = false; this.fetchQuota(cx2); });
-      }
+      if (!off && !hidden) this.scheduleFetch(cx, true);
     }
-    if (visible && this.wasVisible === false && !this.fetching && !this.scheduledFetch) {
-      this.scheduledFetch = true;
-      cx.timer.after(0, (cx2) => { this.scheduledFetch = false; this.fetchQuota(cx2); });
-    }
+    const shownAt = shared("sidebar.shown");
+    if (visible && (!this.wasVisible || shownAt !== this.lastShownAt) && this.checkDue()) this.scheduleFetch(cx, false);
     this.wasVisible = visible;
+    this.lastShownAt = shownAt;
 
     const enabled = enabledHarnesses(shared("quota.harnesses"), this.knownMap, this.state?.available);
     const items = off || hidden ? [] : sidebarItemsOf(this.state, enabled, Date.now());
     const rows = items.flatMap((it) => (it.kind === "group" ? it.rows : [it]));
     const groupCount = items.filter((it) => it.kind === "group").length;
-    const hasError = !off && !hidden && !rows.length && Boolean(this.lastError);
-    const px = blockHeight({ off, hidden, folded, rowCount: hasError ? 1 : rows.length, groupCount: hasError ? 0 : groupCount });
+    const noRowError = this.lastError ?? (enabled.some((h) => this.sourceErrors?.includes(h)) ? FAILED : null);
+    const hasError = !off && !hidden && !rows.length && Boolean(noRowError);
+    const checking = Boolean(this.activeCheck);
+    const headerOnly = folded || (checking && !rows.length && !hasError);
+    const px = headerOnly && !off && !hidden ? HEADER_H
+      : blockHeight({ off, hidden, folded, rowCount: hasError ? 1 : rows.length, groupCount });
     this.resizeTo(px);
 
     const ringed = this.fh.is_focused();
@@ -228,6 +295,14 @@ export default class Quota extends View {
     const sidePx = Math.round(find(layout(), "sidebar")?.size?.px ?? 268);
     const compact = sidePx < 240;
     const trackW = Math.max(18, Math.min(80, Math.floor((sidePx - (compact ? 196 : 228)) / 2)));
+
+    const stale = items.some((it) => it.stale);
+    let latest;
+    for (const { checkedAt } of items) {
+      if (checkedAt != null && (latest == null || checkedAt > latest)) latest = checkedAt;
+    }
+    const status = checking ? "Checking…" : stale ? "Stale · Retry" : checkedLabel(latest, true);
+    const refreshLabel = !checking && (stale || hasError) ? "Retry quota check" : "Refresh quota";
 
     const header = h_flex().h(HEADER_H).px(16).flex_none().items_center().border_t_1().border_color(t.border)
       .child(foldTitle(t, {
@@ -241,17 +316,19 @@ export default class Quota extends View {
         },
       }))
       .child(div().flex_1())
-      .child(div().id("quota-refresh").p(4).rounded(4).cursor_pointer().tooltip("Refresh quota").role("button").accessibility_label("Refresh quota")
+      .child(h_flex().id("quota-refresh").min_w(0).items_center().gap(4).p(4).rounded(4).cursor_pointer()
+        .tooltip(refreshLabel).role("button").accessibility_label(refreshLabel)
         .hover((s) => s.bg(t.hover))
         .on_click(() => this.fetchQuota(cx))
-        .child(svg("mods/quota/refresh.svg").size(12).text_color(t.dim).when(this.fetching, (el) => el.spin(900))));
+        .child(div().min_w(0).truncate().text_size(10).text_color(stale && !checking ? t.working : t.dim).child(status))
+        .child(svg("mods/quota/refresh.svg").size(12).flex_none().text_color(t.dim).when(checking, (el) => el.spin(900))));
 
-    if (folded) return root.child(header);
+    if (headerOnly) return root.child(header);
 
     if (hasError) {
       return root.child(header)
         .child(h_flex().id("quota-error").h(ROW_H).px(16).gap(6).flex_none().items_center().cursor_pointer()
-          .tooltip(this.lastError).on_click(() => this.fetchQuota(cx))
+          .tooltip(noRowError).on_click(() => this.fetchQuota(cx))
           .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.blocked).child("Quota unavailable"))
           .child(div().flex_none().text_size(11).text_color(t.muted).child("Retry")));
     }
