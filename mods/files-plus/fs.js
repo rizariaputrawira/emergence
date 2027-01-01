@@ -19,6 +19,7 @@ import {
 } from "./lib.js";
 import { pythonCmd, toExecPath } from "./exec-path.js";
 import { NOTEBOOK_LIMIT, notebookTooLarge, parseNotebook, prepareNotebookPlots } from "./notebook.js";
+import { WINDOWS_FILE_ID } from "./windows-clipboard.js";
 
 export const PICTURES_FOLDER = "data/files-plus/pictures";
 export const TRASH_FOLDER = "data/files-plus/trash";
@@ -626,6 +627,187 @@ async function ensureParentDir(fullPath, { platform, wsl, exec }) {
   }
 }
 
+const WINDOWS_CROSS_MOVE = `${WINDOWS_FILE_ID}
+function Id($p) {
+  if ([IO.File]::Exists($p) -or [IO.Directory]::Exists($p)) { [ClipFs]::Id($p) }
+}
+function Reserve($p) {
+  if (![ClipFs]::CreateDirectory($p,[IntPtr]::Zero)) { throw "Cannot reserve $p" }
+}
+function RenameExact($from,$to) {
+  if ([IO.Directory]::Exists($from)) { [IO.Directory]::Move($from,$to) } else { [IO.File]::Move($from,$to) }
+}
+function CopyExact($from,$to) {
+  $attrs = [IO.File]::GetAttributes($from)
+  if ($attrs -band [IO.FileAttributes]::ReparsePoint) { throw "Cannot move a reparse point across volumes: $from" }
+  if ($attrs -band [IO.FileAttributes]::Directory) {
+    Reserve $to
+    foreach ($child in [IO.Directory]::EnumerateFileSystemEntries($from)) {
+      CopyExact $child ([IO.Path]::Combine($to,[IO.Path]::GetFileName($child)))
+    }
+  } else { [IO.File]::Copy($from,$to,$false) }
+}
+function VerifyExact($from,$to,$hash) {
+  $a = [IO.File]::GetAttributes($from); $b = [IO.File]::GetAttributes($to)
+  $dir = [IO.FileAttributes]::Directory; $link = [IO.FileAttributes]::ReparsePoint
+  if (($a -band $link) -or ($b -band $link) -or ($a -band $dir) -ne ($b -band $dir)) { throw 'Move source changed while staging' }
+  if ($a -band $dir) {
+    $children = [IO.Directory]::GetFileSystemEntries($from)
+    if ($children.Length -ne [IO.Directory]::GetFileSystemEntries($to).Length) { throw 'Move source changed while staging' }
+    foreach ($child in $children) { VerifyExact $child ([IO.Path]::Combine($to,[IO.Path]::GetFileName($child))) $hash }
+  } else {
+    $left = [IO.File]::Open($from,'Open','Read','Read')
+    try {
+      $right = [IO.File]::Open($to,'Open','Read','Read')
+      try {
+        if ($left.Length -ne $right.Length -or
+            [Convert]::ToBase64String($hash.ComputeHash($left)) -cne [Convert]::ToBase64String($hash.ComputeHash($right))) {
+          throw 'Move source changed while staging'
+        }
+      } finally { $right.Dispose() }
+    } finally { $left.Dispose() }
+  }
+}
+$s = [IO.Path]::GetFullPath($s); $d = [IO.Path]::GetFullPath($d)
+$holding = [IO.Path]::Combine([IO.Path]::GetDirectoryName($s), '.files-move-source-' + $id)
+$writing = [IO.Path]::Combine([IO.Path]::GetDirectoryName($d), '.files-move-dest-' + $id)
+$original = [IO.Path]::Combine($holding,'entry')
+$staged = [IO.Path]::Combine($writing,'entry')
+if ($action -eq 'prepare') {
+  $sourceId = [ClipFs]::Id($s)
+  Reserve $writing
+  try {
+    CopyExact $s $staged
+    if ((Id $s) -cne $sourceId) { throw 'Move source changed while copying' }
+    $proof = $sourceId + '|' + [ClipFs]::Id($writing) + '|' + [ClipFs]::Id($staged)
+    Write-Output $proof
+  } catch {
+    try { [IO.Directory]::Delete($writing,$true) } catch {}
+    throw
+  }
+  return
+}
+$sourceId,$stageId,$entryId = $proof.Split('|')
+if ((Id $writing) -cne $stageId) { throw 'Move staging identity changed' }
+if ($action -eq 'publish') {
+  if ((Id $s) -cne $sourceId -or (Id $staged) -cne $entryId) { throw 'Move source or staged entry changed' }
+  Reserve $holding
+  RenameExact $s $original
+  # The source stayed writable during the long copy. Check the parked bytes
+  # before publication so an in-place save or new child can't be lost.
+  $hash = [Security.Cryptography.SHA256]::Create()
+  try { VerifyExact $original $staged $hash } finally { $hash.Dispose() }
+  RenameExact $staged $d
+  Write-Output 'published'
+  return
+}
+if ($action -eq 'recover') {
+  $stagedId = Id $staged
+  if ($stagedId -ceq $entryId) {
+    if ((Id $original) -ceq $sourceId -and !(Id $s)) { RenameExact $original $s }
+    if ((Id $s) -cne $sourceId -or (Id $original)) { throw 'Could not restore original move source' }
+    Write-Output 'unpublished'
+  } elseif (!$stagedId -and (Id $d) -ceq $entryId -and (Id $original) -ceq $sourceId) {
+    Write-Output 'published'
+  } else { throw 'Could not verify move outcome' }
+  return
+}
+if ($action -eq 'cleanup-published') {
+  if ((Id $d) -cne $entryId -or (Id $original) -cne $sourceId -or (Id $staged)) { throw 'Temporary move ownership changed' }
+  [IO.Directory]::Delete($writing,$false)
+  [IO.Directory]::Delete($holding,$true)
+} else {
+  if ((Id $s) -cne $sourceId -or (Id $original) -or (Id $staged) -cne $entryId) { throw 'Temporary move ownership changed' }
+  [IO.Directory]::Delete($writing,$true)
+  if (Id $holding) { [IO.Directory]::Delete($holding,$false) }
+}
+`;
+
+async function crossVolumeWindowsMove(src, dst, exec) {
+  // Copy while the original is still visible. Publication and retirement are
+  // separate processes: loss of the latter cannot turn a move into a failure.
+  const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+  const places = [
+    `${src.slice(0, Math.max(src.lastIndexOf("/"), src.lastIndexOf("\\")) + 1)}.files-move-source-${id}`,
+    `${dst.slice(0, Math.max(dst.lastIndexOf("/"), dst.lastIndexOf("\\")) + 1)}.files-move-dest-${id}`,
+  ].join(" and ");
+  const call = async (action, proof = "") => {
+    const inputs = [src, dst, id, action, proof].map((arg) => `'${psQuote(arg)}'`).join(" ");
+    const cmd = `& { param($s,$d,$id,$action,$proof) $ErrorActionPreference='Stop'\n${WINDOWS_CROSS_MOVE}\n} ${inputs}`;
+    const res = await exec("powershell", ["-NoProfile", "-NonInteractive", "-Command", cmd], { timeout: 300000 });
+    if (res.code !== 0) throw new Error(res.stderr || "Windows move helper did not respond");
+    return res.stdout?.trim();
+  };
+  let proof;
+  try {
+    proof = await call("prepare");
+    if (!/^(?:[0-9a-f]{8}:[0-9a-f]{16}\|){2}[0-9a-f]{8}:[0-9a-f]{16}$/.test(proof)) throw new Error("Unverified move staging identity");
+  } catch (error) {
+    return { code: 1, stderr: `${error.message}; original not moved. Temporary data, if any: ${places}` };
+  }
+  let state, problem;
+  try {
+    state = await call("publish", proof);
+    if (state !== "published") throw new Error("No publication receipt");
+  } catch (error) {
+    problem = error;
+    try { state = await call("recover", proof); }
+    catch (recovery) {
+      return { code: 1, stderr: `Move outcome uncertain: ${recovery.message}. Inspect ${places} before retrying.` };
+    }
+  }
+  if (state !== "published" && state !== "unpublished") {
+    return { code: 1, stderr: `Move outcome uncertain. Inspect ${places} before retrying.` };
+  }
+  let warning;
+  try { await call(state === "published" ? "cleanup-published" : "cleanup-unpublished", proof); }
+  catch (error) { warning = `${places}: ${error.message}`; }
+  if (state === "published") return { code: 0, stdout: warning };
+  return { code: 1, stderr: warning ? `${problem.message}; couldn't clean ${warning}` : problem.message };
+}
+
+function windowsVolumeRoot(path) {
+  const normalized = path.replaceAll("/", "\\")
+    .replace(/^\\\\\?\\UNC\\/i, "\\\\")
+    .replace(/^\\\\\?\\(?=[a-z]:)/i, "");
+  return /^(?:[a-z]:|\\\\[^\\]+\\[^\\]+)/i.exec(normalized)?.[0].toLowerCase();
+}
+
+// A destination directory is a conflict, not a container into which to move.
+async function moveWithoutReplace(src, dst, { platform, wsl, exec }) {
+  if (platform === "windows" && !wsl) {
+    if (windowsVolumeRoot(src) !== windowsVolumeRoot(dst)) {
+      return crossVolumeWindowsMove(src, dst, exec);
+    }
+    const cmd = `& { param($s,$d)
+      $ErrorActionPreference = 'Stop'
+      if ([IO.Directory]::Exists($s)) { [IO.Directory]::Move($s,$d) } else { [IO.File]::Move($s,$d) }
+    } '${psQuote(src)}' '${psQuote(dst)}'`;
+    return exec("powershell", ["-NoProfile", "-NonInteractive", "-Command", cmd], T);
+  }
+  if (platform === "macos" && !wsl) {
+    const script = `ObjC.import('Foundation');
+function run([source, destination]) {
+  const error = Ref();
+  if (!$.NSFileManager.defaultManager.moveItemAtPathToPathError($(source), $(destination), error)) {
+    throw new Error(ObjC.unwrap(error[0].localizedDescription));
+  }
+}`;
+    return exec("/usr/bin/osascript", ["-l", "JavaScript", "-e", script, src, dst], T);
+  }
+  const result = await exec("mv", ["-nT", "--", src, dst], T);
+  if (result.code === 0 && (await statFile(src, null, { platform, wsl }, exec)).exists) {
+    return { code: 1, stderr: "An entry with that name already exists" };
+  }
+  return result;
+}
+
+function completedMove(result, effect, failure) {
+  if (result.code !== 0) return { error: result.stderr || failure };
+  const cleanupWarning = result.stdout?.trim();
+  return cleanupWarning ? { ...effect, cleanupWarning } : effect;
+}
+
 export async function moveEntry(root, oldRel, newRel, { platform, wsl, exec }) {
   if (!isInsideRoot(root, oldRel) || !isInsideRoot(root, newRel)) return { error: "Invalid path" };
   if (oldRel === newRel) return { path: newRel, noop: true };
@@ -637,18 +819,8 @@ export async function moveEntry(root, oldRel, newRel, { platform, wsl, exec }) {
   const dstSt = await statFile(dst, null, { platform, wsl }, exec);
   if (dstSt.exists) return { error: "An entry with that name already exists" };
   await ensureParentDir(dst, { platform, wsl, exec });
-  if (platform === "windows" && !wsl) {
-    const r = await exec(
-      "powershell",
-      ["-NoProfile", "-Command", `& { param($s,$d) Move-Item -LiteralPath $s -Destination $d -ErrorAction Stop } '${psQuote(src)}' '${psQuote(dst)}'`],
-      T
-    );
-    if (r.code !== 0) return { error: r.stderr || "Could not move entry" };
-  } else {
-    const r = await exec("mv", ["--", src, dst], T);
-    if (r.code !== 0) return { error: r.stderr || "Could not move entry" };
-  }
-  return { path: newRel };
+  const result = await moveWithoutReplace(src, dst, { platform, wsl, exec });
+  return completedMove(result, { path: newRel }, "Could not move entry");
 }
 
 export async function copyEntry(root, srcRel, dstRel, { platform, wsl, exec }) {
@@ -684,16 +856,9 @@ export async function stashEntry(root, relPath, stashId, { platform, wsl, exec, 
   const homeDir = toExecPath(appHome(), { wsl, platform });
   const trashDir = joinPath(homeDir, TRASH_FOLDER);
   const stashPath = joinPath(trashDir, stashId);
-  if (platform === "windows" && !wsl) {
-    const cmd = `& { param($s,$d,$dir) New-Item -ItemType Directory -Force -Path $dir | Out-Null; try { Move-Item -LiteralPath $s -Destination $d -ErrorAction Stop } catch { Copy-Item -LiteralPath $s -Destination $d -Recurse -ErrorAction Stop; Remove-Item -LiteralPath $s -Recurse -Force -ErrorAction Stop } } '${psQuote(fullPath)}' '${psQuote(stashPath)}' '${psQuote(trashDir)}'`;
-    const r = await exec("powershell", ["-NoProfile", "-Command", cmd], T);
-    if (r.code !== 0) return { error: r.stderr || "Could not trash entry" };
-  } else {
-    await exec("mkdir", ["-p", "--", trashDir], T).catch(() => {});
-    const r = await exec("mv", ["--", fullPath, stashPath], T);
-    if (r.code !== 0) return { error: r.stderr || "Could not trash entry" };
-  }
-  return { stashPath };
+  await ensureParentDir(stashPath, { platform, wsl, exec });
+  const result = await moveWithoutReplace(fullPath, stashPath, { platform, wsl, exec });
+  return completedMove(result, { stashPath }, "Could not trash entry");
 }
 
 export async function restoreStash(stashPath, root, relPath, { platform, wsl, exec }) {
@@ -702,15 +867,8 @@ export async function restoreStash(stashPath, root, relPath, { platform, wsl, ex
   const dstSt = await statFile(dst, null, { platform, wsl }, exec);
   if (dstSt.exists) return { error: "An entry with that name already exists" };
   await ensureParentDir(dst, { platform, wsl, exec });
-  if (platform === "windows" && !wsl) {
-    const cmd = `& { param($s,$d) try { Move-Item -LiteralPath $s -Destination $d -ErrorAction Stop } catch { Copy-Item -LiteralPath $s -Destination $d -Recurse -ErrorAction Stop; Remove-Item -LiteralPath $s -Recurse -Force -ErrorAction Stop } } '${psQuote(stashPath)}' '${psQuote(dst)}'`;
-    const r = await exec("powershell", ["-NoProfile", "-Command", cmd], T);
-    if (r.code !== 0) return { error: r.stderr || "Could not restore entry" };
-  } else {
-    const r = await exec("mv", ["--", stashPath, dst], T);
-    if (r.code !== 0) return { error: r.stderr || "Could not restore entry" };
-  }
-  return { path: relPath };
+  const result = await moveWithoutReplace(stashPath, dst, { platform, wsl, exec });
+  return completedMove(result, { path: relPath }, "Could not restore entry");
 }
 
 export async function dropTrashStashes(exec, stashPaths, { platform, wsl } = {}) {

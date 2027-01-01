@@ -2,6 +2,7 @@
 // and nothing runs: run and closeOverlay are stand-ins.
 import { test, expect, mock } from "bun:test";
 import { stand, colors } from "../stand-ins.js";
+import { byId, val, words } from "../sidebar-setup.js";
 
 // The stand-ins keep only text, so this mod's own copy of dialog.js keeps each button's on_click, by its id. No other
 // mod loads that copy, so nothing has to be put back.
@@ -11,6 +12,29 @@ mock.module("./dialog.js", () => ({ ...real, dialogButton(t, id, label, on, dang
   return real.dialogButton(t, id, label, on, danger, onClick);
 } }));
 const { default: ConfirmSafe } = await import("./main.js");
+
+test("group confirmation lists literal paths and Enter cancels first", () => {
+  const did = [];
+  const paths = ["/repo/src", "/repo/雪 & spaces.js", "/repo/last.js"];
+  stand.herdr = {
+    props: () => ({ paths, action: "Delete", command: { name: "files-plus.confirm-trash-group-1" } }),
+    theme: () => colors,
+    home: () => "/home/me",
+    setShared() {},
+    closeOverlay: () => did.push("closed"),
+    run: (name) => did.push(name),
+  };
+  const view = new ConfirmSafe();
+  const cx = { focus_handle: () => ({ focus() {} }), timer: { after() {} }, stop_propagation() {} };
+  view.init({}, cx);
+  const tree = view.render();
+  const list = byId(tree, "cs-paths");
+  expect(words(list)).toEqual(paths);
+  expect(list.calls.some(([name]) => name === "overflow_y_scrollbar")).toBe(true);
+  expect(val(byId(tree, "cs-what"), "id")).toBeUndefined();
+  view.key({ key: "enter" }, cx);
+  expect(did).toEqual(["closed"]);
+});
 
 test("a double-click never confirms: each button ignores a click counted above 1; a first, late or uncounted click works", () => {
   const command = { name: "spaces-plus.delete" }, extra = { action: "Delete permanently", warn: "It loses changes.", command: { name: "spaces-plus.force-delete" } };
