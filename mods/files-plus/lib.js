@@ -329,6 +329,22 @@ export function flattenTree(entriesMap, expandedSet, marks, root, query = "", to
   return out;
 }
 
+export function operationTargets(rows, markedPaths, lead) {
+  if (!markedPaths.size) {
+    const row = lead && rows.find((item) => !item.isRoot && item.path === lead);
+    return row ? [row] : [];
+  }
+  const selected = rows.filter((row) => row.path && !row.isRoot && markedPaths.has(row.path));
+  const folders = new Set(selected.filter((row) => row.dir).map((row) => row.path));
+  if (!folders.size) return selected;
+  return selected.filter((row) => {
+    for (let parent = parentDir(row.path); parent; parent = parentDir(parent)) {
+      if (folders.has(parent)) return false;
+    }
+    return true;
+  });
+}
+
 // ── OS External Open / Reveal Commands ───────────────────────────────────────
 
 const psEscape = (s) => String(s ?? "").replace(/['‘’‚‛]/g, "$&$&");
@@ -502,7 +518,8 @@ export function historyLabel(entry) {
     case "create-folder": return "New Folder";
     case "rename": return "Rename";
     case "move": return "Move";
-    case "copy": return entry.label || "Copy";
+    case "import": return entry.label || "Copy";
+    case "batch": return entry.label;
     case "trash": return "Trash";
     default: return "";
   }

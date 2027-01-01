@@ -140,6 +140,8 @@ beforeEach(() => {
       if (cmd === "mv" && args?.length >= 3) {
         const srcRaw = args[args.length - 2], dstRaw = args[args.length - 1];
         const toRel = (p) => p.replace(/^\/(?:repo|remote)\//, "");
+        const dstRel = toRel(dstRaw);
+        if (args[0] === "-nT" && (dstRel in filesOnDisk || dirsOnDisk.has(dstRel))) return { code: 0, stdout: "", stderr: "" };
         if (dstRaw.startsWith("/app/")) {
           const src = toRel(srcRaw);
           const snap = { files: {}, dirs: [] };
@@ -205,6 +207,7 @@ beforeEach(() => {
       }
       if (cmd === "python3" && args?.[1]?.includes("os.stat")) {
         const p = args[2], rel = p.replace(/^\/(?:repo|remote)\//, "");
+        if (p in trashOnDisk) return { code: 0, stdout: "file|0|100\n", stderr: "" };
         if (rel in filesOnDisk) return { code: 0, stdout: `file|${filesOnDisk[rel].length}|100\n`, stderr: "" };
         if (dirsOnDisk.has(rel)) return { code: 0, stdout: "dir|0|100\n", stderr: "" };
         return { code: 0, stdout: "missing\n", stderr: "" };
@@ -217,6 +220,1155 @@ beforeEach(() => {
 
 afterEach(() => {
   globalThis.window = realWindow;
+});
+
+describe("in-tree naming and reveal", () => {
+  function drawHarness() {
+    const timers = [], scrolled = [], ranges = [];
+    cx.timer.after = booking(() => timers);
+    view = makeView();
+    view.treeScroll.scroll_to_item = (index) => scrolled.push(index);
+    view.inlineBox.set_selected_range = (range) => ranges.push(range);
+    const draw = () => {
+      stand.clicks = {};
+      const tree = view.render(cx);
+      timers.splice(0).forEach(({ fn }) => fn(cx));
+      return tree;
+    };
+    return { scrolled, ranges, draw };
+  }
+
+  const click = (id, clicks = 1) => stand.clicks[id]({ click_count: clicks }, cx);
+  const key = (tree, keystroke) => byId(tree, "files").calls.find(([k]) => k === "on_key_down")[1]({ keystroke, key: keystroke }, cx);
+  const rightClick = (tree, id) => byId(tree, id).calls.find(([k]) => k === "on_mouse_down")[2]({}, cx);
+  const treeIds = (tree) => inside(byId(tree, "files-tree")).map((row) => val(row, "id")).filter(Boolean);
+
+  test("root and collapsed-folder create drafts appear at their insertion points and Escape writes nothing", async () => {
+    dirsOnDisk.add("src");
+    const { draw, scrolled } = drawHarness();
+    await flush();
+    draw();
+    click("files-new-file");
+    let tree = draw();
+    expect(treeIds(tree).slice(0, 2)).toEqual(["files-inline-edit", "file-src"]);
+    expect(scrolled).toEqual([0]);
+    view.inlineBox.set_value("not-saved.js");
+    key(tree, "escape");
+    expect(treeIds(draw())).not.toContain("files-inline-edit");
+    expect(filesOnDisk["not-saved.js"]).toBeUndefined();
+
+    rightClick(draw(), "file-src");
+    nextCmd("menu-new-folder");
+    await flush();
+    tree = draw();
+    expect(treeIds(tree).slice(0, 2)).toEqual(["file-src", "files-inline-edit"]);
+    expect(val(byId(tree, "files-inline-edit"), "pl")).toBeGreaterThan(val(byId(tree, "file-src"), "pl"));
+    expect(scrolled.at(-1)).toBe(1);
+    click("file-a.js");
+    expect(treeIds(draw())).not.toContain("files-inline-edit");
+    expect([...dirsOnDisk]).toEqual(["src"]);
+  });
+
+  test("creation from a file uses its parent and retries invalid and duplicate drafts before revealing a nested file", async () => {
+    filesOnDisk["src/current.js"] = "keep";
+    const { draw, scrolled } = drawHarness();
+    await flush();
+    draw();
+    click("file-src");
+    await flush();
+    draw();
+    click("file-src/current.js", 2);
+    await flush();
+    draw();
+    click("files-filter-btn");
+    view.filterBox.type("current");
+    draw();
+    click("files-new-file");
+    expect(view.filterBox.value()).toBe("");
+    expect(treeIds(draw()).slice(0, 3)).toEqual(["file-src", "files-inline-edit", "file-src/current.js"]);
+
+    for (const [draft, error] of [["/bad.js", "Cannot start with /"], ["current.js", "already exists"]]) {
+      view.inlineBox.set_value(draft);
+      view.inlineBox.submit();
+      await flush();
+      expect(words(byId(draw(), "files-inline-edit")).join(" ")).toContain(error);
+      expect(view.inlineBox.value()).toBe(draft);
+      expect(view.inlineBox.held).toBe(true);
+    }
+    expect(filesOnDisk["src/current.js"]).toBe("keep");
+    view.inlineBox.set_value("deep/new.js");
+    view.inlineBox.submit();
+    view.inlineBox.submit();
+    await flush();
+    const tree = draw();
+    expect(filesOnDisk["src/deep/new.js"]).toBe("");
+    expect(treeIds(tree)).toContain("file-src/deep/new.js");
+    expect(scrolled.at(-1)).toBe(treeIds(tree).indexOf("file-src/deep/new.js"));
+    expect(inside(byId(tree, "tab-src/deep/new.js")).some((child) => child.calls?.some(([k]) => k === "italic"))).toBe(false);
+    view.undo(cx);
+    await flush();
+    expect(filesOnDisk["src/deep/new.js"]).toBeUndefined();
+    expect(view.getHistory().undo).toEqual([]);
+  });
+
+  test("F2 replaces the row, selects the stem or whole dotfile, and rejects the same nested name allowed by creation", async () => {
+    filesOnDisk[".env"] = "value";
+    const { draw, ranges } = drawHarness();
+    await flush();
+    draw();
+    click("file-a.js", 2);
+    await flush();
+    cx.focus = true;
+    key(draw(), "f2");
+    let tree = draw();
+    expect(treeIds(tree)).not.toContain("file-a.js");
+    expect(treeIds(tree)).toContain("files-inline-edit");
+    expect(ranges.at(-1)).toEqual({ start: 0, end: 1 });
+    view.inlineBox.set_value("deep/new.js");
+    view.inlineBox.submit();
+    expect(words(byId(draw(), "files-inline-edit")).join(" ")).toContain("Slashes are not allowed");
+    expect(filesOnDisk["deep/new.js"]).toBeUndefined();
+    click("file-.env", 2);
+    cx.focus = true;
+    key(draw(), "f2");
+    tree = draw();
+    expect(ranges.at(-1)).toEqual({ start: 0, end: 4 });
+    key(tree, "escape");
+    expect(filesOnDisk[".env"]).toBe("value");
+  });
+
+  test("a nested folder stays expanded and a capped result is reported without editing another row", async () => {
+    for (let i = 0; i < 500; i++) filesOnDisk[`item-${String(i).padStart(3, "0")}.js`] = "";
+    const { draw, scrolled } = drawHarness();
+    await flush();
+    draw();
+    click("files-new-folder");
+    view.inlineBox.set_value("nested/leaf");
+    view.inlineBox.submit();
+    await flush();
+    const created = draw();
+    expect(dirsOnDisk.has("nested/leaf")).toBe(true);
+    const folder = byId(created, "file-nested/leaf");
+    expect(all(folder).some((el) => el?.calls?.[0]?.[1] === "mods/files-plus/chevron-down.svg")).toBe(true);
+    const lastScroll = scrolled.at(-1);
+
+    rightClick(created, "files-tree");
+    nextCmd("menu-new-file");
+    await tick();
+    draw();
+    view.inlineBox.set_value("zz-hidden.js");
+    view.inlineBox.submit();
+    await flush();
+    const capped = draw();
+    expect(filesOnDisk["zz-hidden.js"]).toBe("");
+    expect(treeIds(capped)).not.toContain("file-zz-hidden.js");
+    expect(treeIds(capped)).not.toContain("files-inline-edit");
+    expect(notifications.at(-1)?.title).toBe("File tree limit");
+    expect(scrolled.at(-1)).toBe(0); // The root naming row, not a substitute reveal.
+    expect(lastScroll).toBe(1);
+  });
+
+  test("a delayed tab reveal cannot supersede a newer tab or scroll a hidden or filtered-out row", async () => {
+    filesOnDisk["src/nested/leaf.js"] = "leaf";
+    const { draw, scrolled } = drawHarness();
+    await flush();
+    draw();
+    click("file-src");
+    await flush();
+    draw();
+    click("file-src/nested");
+    await flush();
+    draw();
+    click("file-src/nested/leaf.js", 2);
+    await flush();
+    draw();
+    click("file-a.js", 2);
+    click("files-collapse-all");
+    await flush();
+    draw();
+    const exec = stand.herdr.exec;
+    let finish;
+    stand.herdr.exec = async (cmd, args) => {
+      if (cmd === "sh" && args[3] === "/repo/src") await new Promise((resolve) => { finish = resolve; });
+      return exec(cmd, args);
+    };
+    click("tab-src/nested/leaf.js");
+    await tick();
+    click("tab-a.js");
+    finish();
+    await flush();
+    draw();
+    expect(scrolled).toEqual([treeIds(draw()).indexOf("file-a.js")]);
+    expect(treeIds(draw())).not.toContain("file-src/nested/leaf.js");
+
+    stand.herdr.exec = exec;
+    click("files-filter-btn");
+    view.filterBox.type("a.js");
+    draw();
+    click("tab-src/nested/leaf.js");
+    await flush();
+    draw();
+    expect(view.filterBox.value()).toBe("a.js");
+    expect(scrolled).toHaveLength(1);
+    click("files-filter-clear");
+    draw();
+
+    click("files-toggle-tree");
+    draw();
+    click("tab-src/nested/leaf.js");
+    await flush();
+    expect(byId(draw(), "files-tree")).toBeUndefined();
+    expect(scrolled).toHaveLength(1);
+    click("files-toggle-tree");
+    const shown = draw();
+    expect(scrolled.at(-1)).toBe(treeIds(shown).indexOf("file-src/nested/leaf.js"));
+  });
+});
+
+describe("grouped file operations", () => {
+  const draw = () => { stand.clicks = {}; return view.render(cx); };
+  const click = (path, modifiers, click_count = 1) => stand.clicks[`file-${path}`]({ modifiers, click_count }, cx);
+  const right = (tree, path) => byId(tree, path === "" ? "files-tree" : `file-${path}`).calls.find(([k]) => k === "on_mouse_down")[2]({}, cx);
+  const key = (keystroke) => {
+    cx.focus = true;
+    byId(draw(), "files").calls.find(([k]) => k === "on_key_down")[1]({ keystroke }, cx);
+  };
+  const command = async (name) => { nextCmd(name.replace(/^files-plus\./, "")); await flush(); };
+
+  test("modified selection does not open entries; a context group deduplicates descendants", async () => {
+    dirsOnDisk.add("src");
+    filesOnDisk["src/child.js"] = "child";
+    view = makeView();
+    await flush();
+    draw();
+    click("src");
+    await flush();
+    draw();
+    click("src/child.js", { control: true }, 2);
+    expect(byId(draw(), "tab-src/child.js")).toBeUndefined();
+    key("shift-up");
+    right(draw(), "src");
+    const options = overlays.at(-1).props.items;
+    expect(options.find((it) => it[1] === "files-plus.menu-rename")?.[7]?.disabled).toBe(true);
+    expect(options.find((it) => it[1] === "files-plus.menu-delete")?.[7]?.disabled).toBe(true);
+    key("shift-delete");
+    expect(overlays.at(-1).mod).toBe("row-menu");
+    await command("menu-duplicate");
+    expect(filesOnDisk["src copy/child.js"]).toBe("child");
+    expect(filesOnDisk["src/child copy.js"]).toBeUndefined();
+    expect(filesOnDisk["src copy/child copy.js"]).toBeUndefined();
+  });
+
+  test("a failed middle cut does not block the next entry and remains first on retry", async () => {
+    dirsOnDisk.add("dest");
+    filesOnDisk["dest/b.js"] = "reserved";
+    view = makeView();
+    await flush();
+    draw();
+    click("a.js", undefined, 2);
+    await flush();
+    view.tabData.get("a.js").editor.type("unsaved cut draft", cx);
+    draw();
+    click("b.js", { platform: true });
+    click("doc.pdf", { control: true });
+    key("ctrl-x");
+    right(draw(), "dest");
+    await command("menu-paste");
+
+    expect(filesOnDisk["dest/a.js"]).toBe("console.log('a');\n");
+    expect(filesOnDisk["dest/b.js"]).toBe("reserved");
+    expect(filesOnDisk["dest/doc.pdf"]).toBe("%PDF-1.4\0binary");
+    expect(notifications.at(-1)?.body).toContain("b.js");
+    expect(view.tabData.get("dest/a.js").editor.value()).toBe("unsaved cut draft");
+
+    await command("menu-undo");
+    expect(filesOnDisk["a.js"]).toBe("console.log('a');\n");
+    expect(filesOnDisk["doc.pdf"]).toBe("%PDF-1.4\0binary");
+    expect(view.tabData.get("a.js").editor.value()).toBe("unsaved cut draft");
+    await command("menu-redo");
+    delete filesOnDisk["dest/b.js"];
+    await command("menu-paste");
+    expect(filesOnDisk["dest/b.js"]).toBe("console.log('b');\n");
+    expect(filesOnDisk["b.js"]).toBeUndefined();
+  });
+
+  test("a macOS destination directory appearing during Cut is not used as a container", async () => {
+    dirsOnDisk.add("dest");
+    stand.herdr.window = () => ({ platform: "macos", active: true });
+    const exec = stand.herdr.exec;
+    stand.herdr.exec = async (cmd, args, opts) => {
+      if (cmd === "/usr/bin/osascript") {
+        const [, destination] = args.slice(-2);
+        dirsOnDisk.add(destination.slice("/repo/".length));
+        return { code: 1, stdout: "", stderr: "A file with the same name already exists" };
+      }
+      return exec(cmd, args, opts);
+    };
+    view = makeView();
+    await flush();
+    draw();
+    click("a.js");
+    key("cmd-x");
+    right(draw(), "dest");
+    await command("menu-paste");
+    expect(filesOnDisk["a.js"]).toBeDefined();
+    expect(filesOnDisk["dest/a.js/a.js"]).toBeUndefined();
+    expect(notifications.at(-1)?.body).toContain("same name already exists");
+    expect(view.getHistory().undo).toEqual([]);
+  });
+
+  test("hidden and toggled-off marks do not leak into a root paste or an operation", async () => {
+    filesOnDisk["src/child.js"] = "child";
+    view = makeView();
+    await flush();
+    draw();
+    click("src");
+    await flush();
+    draw();
+    click("src/child.js", { control: true });
+    draw();
+    click("a.js", { control: true });
+    right(draw(), "src");
+    await command("menu-toggle-folder");
+    draw();
+    click("a.js", { control: true });
+    click("src", { control: true });
+    key("ctrl-d");
+    await flush();
+    expect(filesOnDisk["a copy.js"]).toBeUndefined();
+    expect(filesOnDisk["src copy/child.js"]).toBeUndefined();
+
+    draw();
+    click("a.js");
+    key("ctrl-c");
+    draw();
+    click("a.js", { control: true });
+    key("ctrl-v");
+    await flush();
+    const tree = draw();
+    expect(byId(tree, "files-inline-edit")).toBeDefined();
+    key("escape");
+    expect(filesOnDisk["a copy.js"]).toBe("console.log('a');\n");
+  });
+
+  test("a stale workspace stops a pending batch and late confirmation cannot authorize the new workspace", async () => {
+    view = makeView();
+    await flush();
+    draw();
+    click("a.js");
+    click("b.js", { shift: true });
+    key("delete");
+    const confirmation = overlays.at(-1).props.command.name;
+    const originalPanes = stand.herdr.panes;
+    stand.herdr.panes = () => [{ pane: "p1", cwd: "/other" }];
+    draw();
+    await flush();
+    await command(confirmation);
+    expect(filesOnDisk["a.js"]).toBeDefined();
+
+    stand.herdr.panes = originalPanes;
+    draw();
+    await flush();
+    draw();
+    click("a.js");
+    click("b.js", { shift: true });
+    const exec = stand.herdr.exec;
+    let release;
+    stand.herdr.exec = async (cmd, args) => {
+      if (cmd === "cp" && args.at(-1) === "/repo/a copy.js") await new Promise((resolve) => { release = resolve; });
+      return exec(cmd, args);
+    };
+    key("ctrl-d");
+    await tick();
+    stand.herdr.panes = () => [{ pane: "p1", cwd: "/other" }];
+    draw();
+    release();
+    await flush();
+    expect(filesOnDisk["a copy.js"]).toBeDefined();
+    expect(filesOnDisk["b copy.js"]).toBeUndefined();
+    expect(view.getHistory().undo).toEqual([]);
+
+    stand.herdr.panes = originalPanes;
+    draw();
+    await flush();
+    key("ctrl-z");
+    await flush();
+    expect(filesOnDisk["a copy.js"]).toBeUndefined();
+    await view.close();
+  });
+
+  test("close drains an already-started stash and does not start the next deletion", async () => {
+    view = makeView();
+    await flush();
+    draw();
+    click("a.js");
+    click("b.js", { shift: true });
+    key("delete");
+    const exec = stand.herdr.exec;
+    let release;
+    stand.herdr.exec = async (cmd, args) => {
+      if (cmd === "mv" && args.at(-2) === "/repo/a.js") await new Promise((resolve) => { release = resolve; });
+      return exec(cmd, args);
+    };
+    nextCmd(overlays.at(-1).props.command.name.replace(/^files-plus\./, ""));
+    await tick();
+    const closed = view.close();
+    key("ctrl-d");
+    release();
+    await closed;
+    expect(filesOnDisk["a.js"]).toBeUndefined();
+    expect(filesOnDisk["b.js"]).toBeDefined();
+    expect(filesOnDisk["b copy.js"]).toBeUndefined();
+    expect(Object.keys(trashOnDisk)).toEqual([]);
+  });
+
+  test("group imports undo as one and redo preserved bytes independently, with retryable conflicts", async () => {
+    view = makeView();
+    await flush();
+    draw();
+    click("a.js");
+    click("b.js", { shift: true });
+    key("ctrl-c");
+    key("escape");
+    key("ctrl-v");
+    await flush();
+    expect(filesOnDisk["a copy.js"]).toBe("console.log('a');\n");
+    expect(filesOnDisk["b copy.js"]).toBe("console.log('b');\n");
+    expect(byId(draw(), "files-inline-edit")).toBeUndefined();
+
+    key("ctrl-z");
+    await flush();
+    expect(filesOnDisk["a copy.js"]).toBeUndefined();
+    expect(filesOnDisk["b copy.js"]).toBeUndefined();
+    delete filesOnDisk["a.js"];
+    const exec = stand.herdr.exec;
+    stand.herdr.exec = async (cmd, args) => {
+      if (cmd === "mv" && args.at(-1) === "/repo/b copy.js") filesOnDisk["b copy.js"] = "do not overwrite";
+      return exec(cmd, args);
+    };
+    key("ctrl-y");
+    await flush();
+    expect(filesOnDisk["a copy.js"]).toBe("console.log('a');\n");
+    expect(filesOnDisk["b copy.js"]).toBe("do not overwrite");
+    expect(notifications.at(-1)?.body).toContain("b copy.js");
+    stand.herdr.exec = exec;
+    delete filesOnDisk["b copy.js"];
+    key("ctrl-y");
+    await flush();
+    expect(filesOnDisk["b copy.js"]).toBe("console.log('b');\n");
+    key("ctrl-z");
+    await flush();
+    expect(filesOnDisk["a copy.js"]).toBeUndefined();
+    expect(filesOnDisk["b copy.js"]).toBeUndefined();
+    expect(Object.keys(trashOnDisk).length).toBe(2);
+    draw();
+    stand.clicks["files-new-file"]({}, cx);
+    view.inlineBox.set_value("invalidate-redo.js");
+    view.inlineBox.submit();
+    await flush();
+    expect(Object.keys(trashOnDisk)).toEqual([]);
+    await view.close();
+  });
+
+  test("a group delete uses a replacement-safe single-use confirmation and restores dirty tabs", async () => {
+    view = makeView();
+    await flush();
+    draw();
+    click("a.js", undefined, 2);
+    await flush();
+    view.tabData.get("a.js").editor.type("unsaved deleted draft", cx);
+    draw();
+    click("b.js", { shift: true });
+    key("delete");
+    const stale = overlays.at(-1);
+    expect(stale).toMatchObject({ mod: "confirm-safe", width: 560, height: 360, props: { paths: ["/repo/a.js", "/repo/b.js"] } });
+    expect(stale.props.warn).toMatch(/session/i);
+    expect(stale.props.note).toMatch(/unsaved/i);
+    expect(filesOnDisk["a.js"]).toBeDefined(); // Cancel doesn't issue a command.
+    key("delete");
+    const confirmed = overlays.at(-1).props.command.name;
+    await command(stale.props.command.name);
+    expect(filesOnDisk["a.js"]).toBeDefined();
+    await command(confirmed);
+    expect(filesOnDisk["a.js"]).toBeUndefined();
+    expect(filesOnDisk["b.js"]).toBeUndefined();
+    await command("menu-undo");
+    expect(view.tabData.get("a.js").editor.value()).toBe("unsaved deleted draft");
+    await command(confirmed);
+    expect(filesOnDisk["a.js"]).toBeDefined();
+    expect(filesOnDisk["b.js"]).toBeDefined();
+  });
+});
+
+describe("Windows clipboard in the Files tree", () => {
+  const draw = () => { stand.clicks = {}; return view.render(cx); };
+  const key = (keystroke) => {
+    cx.focus = true;
+    byId(draw(), "files").calls.find(([name]) => name === "on_key_down")[1]({ keystroke }, cx);
+  };
+  const click = (path) => {
+    draw();
+    stand.clicks[`file-${path}`]({ click_count: 1 }, cx);
+  };
+  const menu = (path = "") => {
+    const id = path ? `file-${path}` : "files-tree";
+    byId(draw(), id).calls.find(([name]) => name === "on_mouse_down")[2]({}, cx);
+    return overlays.at(-1).props.items;
+  };
+  const command = async (name) => { nextCmd(`menu-${name}`); await flush(); };
+  const noticeText = () => notifications.map(({ title, body }) => `${title} ${body}`).join("\n");
+  const pixelBytes = "\x89PNG\r\n\x1a\nfake screenshot";
+
+  async function mountWindows({ wsl = true, machine = null } = {}) {
+    const root = machine ? "/remote" : wsl ? "/repo" : "C:/repo";
+    const winRoot = wsl ? "\\\\wsl.localhost\\TestDistro\\repo" : "C:\\repo";
+    let active = true, space = "s1", sequence = 17, kind = "empty", descriptors = [], pixels;
+    let sequenceReply, readError, cleanupFailure, moveCleanupWarning, exportedPaths = [];
+    const pauses = new Map(), manifests = new Map(), staged = new Map(), external = new Map(), images = new Map();
+    const timers = [], ranges = [], scrolled = [];
+    const ok = (stdout = "") => ({ code: 0, stdout, stderr: "" });
+    const json = (value) => ok(JSON.stringify(value));
+    const fail = (error) => json({ error });
+    const pauseAt = async (action) => {
+      const gate = pauses.get(action);
+      if (!gate) return;
+      pauses.delete(action);
+      gate.started = true;
+      await gate.pending;
+    };
+    const relative = (path) => path.replace(/\\/g, "/").slice(winRoot.length + 1);
+    const publish = (nextKind, nextDescriptors = []) => {
+      sequence++;
+      kind = nextKind;
+      descriptors = nextDescriptors;
+    };
+    const descriptor = ({ path, isDir = false }, index) => ({ index, path, name: path.split("\\").at(-1), isDir });
+    const listing = (dir) => {
+      const prefix = dir ? `${dir}/` : "", entries = new Map();
+      for (const path of [...Object.keys(filesOnDisk), ...dirsOnDisk]) {
+        if (!path.startsWith(prefix) || path === dir) continue;
+        const [name, child] = path.slice(prefix.length).split("/");
+        entries.set(name, Boolean(child || dirsOnDisk.has(path) || entries.get(name)));
+      }
+      return [...entries].map(([name, dir]) => ({ name, dir }));
+    };
+    cx.timer.after = booking(() => timers);
+    stand.herdr.window = () => ({ platform: "windows", active });
+    stand.herdr.settings = () => ({ zoom: 1, font_family: "Geist Mono", font_size: 12, wsl });
+    if (!wsl) stand.herdr.appHome = () => "D:/fixture-app";
+    stand.herdr.spaces = () => [{ id: space, folder: root, machine, active: true, tabs: [] }];
+    stand.herdr.panes = () => [{ pane: "p1", cwd: root }];
+    stand.herdr.focused = () => ({ space, pane: "p1", cwd: root });
+    stand.herdr.readTextFile = async (path) => filesOnDisk[path.slice(root.length + 1)] ?? null;
+
+    const fs = stand.herdr.exec;
+    stand.herdr.exec = async (cmd, args, opts) => {
+      if (cmd === "wslpath") {
+        expect(wsl).toBe(true);
+        expect(args).toContain("-w");
+        if (args.at(-1) === "/") return ok("\\\\wsl.localhost\\TestDistro\\\n");
+        expect(args.at(-1)).toBe(root);
+        return ok(`${winRoot}\n`);
+      }
+      const encoded = args.indexOf("-EncodedCommand");
+      const linuxHelper = wsl && cmd === "python3" && args[0] === "-c" && /^ey[A-Za-z0-9+/]+=*$/.test(args[2] ?? "");
+      if (encoded < 0 && !linuxHelper) {
+        if (cmd !== "powershell" || wsl) return fs(cmd, args, opts);
+        // Native Files listing and stat use ordinary PowerShell commands, not clipboard helpers.
+        const script = args.at(-1);
+        const path = /'((?:[^']|'')*)'$/.exec(script)?.[1]?.replace(/''/g, "'");
+        const rel = path?.slice(root.length + 1);
+        if (script.includes("Get-ChildItem -LiteralPath")) return json(listing(rel));
+        if (script.includes("Test-Path -LiteralPath")) {
+          if (dirsOnDisk.has(rel)) return ok("dir|0|100");
+          return ok(rel in filesOnDisk ? `file|${filesOnDisk[rel].length}|100` : "missing");
+        }
+        if (script.includes("New-Item -ItemType Directory")) return ok();
+        const asDisk = (target) => target.replaceAll("\\", "/").replace(/^D:\/fixture-app\//, "/app/").replace(/^C:\/repo\//, "/repo/");
+        const quoted = () => [...script.slice(script.lastIndexOf("\n") + 1).matchAll(/'((?:[^']|'')*)'/g)].map((m) => m[1].replace(/''/g, "'"));
+        if (script.includes("param($s,$d,$id,$action,$proof)")) {
+          const [source, destination, , action] = quoted().slice(-5);
+          if (action === "prepare") return ok(Array(3).fill("00000001:0000000000000001").join("|"));
+          if (action === "publish") {
+            await fs("mv", ["-nT", "--", asDisk(source), asDisk(destination)], opts);
+            return ok("published");
+          }
+          if (action === "cleanup-published") {
+            return moveCleanupWarning ? { code: 1, stdout: "", stderr: moveCleanupWarning } : ok();
+          }
+        }
+        if (script.includes("[IO.Directory]::Move($s,$d)")) {
+          return fs("mv", ["-nT", "--", ...quoted().slice(-2).map(asDisk)], opts);
+        }
+        throw new Error("Unexpected native Files command");
+      }
+      if (!linuxHelper) {
+        expect(cmd).toBe(wsl ? "powershell.exe" : "powershell");
+        expect(args).toContain("-STA");
+        expect(args).toContain("-NoProfile");
+        expect(args).toContain("-NonInteractive");
+      }
+      execLog.push([cmd, ...args]);
+      const script = linuxHelper ? "" : Buffer.from(args[encoded + 1], "base64").toString("utf16le");
+      const embedded = (variable) => new RegExp(`\\$${variable}\\s*=\\s*'([A-Za-z0-9+/=]+)'`).exec(script)?.[1];
+      const p = JSON.parse(Buffer.from(linuxHelper ? args[2] : embedded("payload"), "base64").toString("utf8"));
+      expect(linuxHelper).toBe(wsl && ["stage", "commit", "discard", "inspect"].includes(p.action));
+      switch (p.action) {
+        case "sequence": {
+          const sample = sequenceReply ?? sequence;
+          sequenceReply = undefined;
+          await pauseAt("sequence");
+          return sample instanceof Error ? fail(sample.message) : json({ sequence: sample });
+        }
+        case "read": {
+          if (readError) return fail(readError);
+          const content = kind === "files" ? Buffer.from(JSON.stringify(descriptors)) : Buffer.alloc(0);
+          const chunks = [];
+          for (let i = 0; i < content.length; i += 8192) {
+            chunks.push({ index: chunks.length, data: content.subarray(i, i + 8192).toString("base64") });
+          }
+          return ok([
+            { sequence, kind, count: descriptors.length, bytes: content.length, chunks: chunks.length },
+            ...chunks, { sequence },
+          ].map((line) => JSON.stringify(line)).join("\n") + "\n");
+        }
+        case "copyBegin":
+          manifests.set(p.id, []);
+          return json({ ok: true });
+        case "copyChunk": {
+          const chunks = manifests.get(p.id);
+          expect(p.index).toBe(chunks.length);
+          chunks.push(Buffer.from(embedded("chunk"), "base64"));
+          return json({ ok: true });
+        }
+        case "copy": {
+          await pauseAt("copyFinish");
+          const chunks = manifests.get(p.id), content = Buffer.concat(chunks);
+          expect(content.length).toBe(p.bytes);
+          expect(chunks.length).toBe(p.chunks);
+          exportedPaths = JSON.parse(content.toString("utf8"));
+          expect(exportedPaths.length).toBe(p.count);
+          publish("files", exportedPaths.map((path, index) => descriptor({ path, isDir: dirsOnDisk.has(relative(path)) }, index)));
+          return json({ ok: true });
+        }
+        case "copyDiscard":
+          if (cleanupFailure) return fail(cleanupFailure);
+          manifests.delete(p.id);
+          return json({ ok: true });
+        case "sourceGuard":
+          return json({ identity: "fake:external-source" });
+        case "image": {
+          if (kind !== "image" || p.sequence !== sequence) return fail("Clipboard has changed");
+          const path = `C:\\Temp\\fake-${p.id}.png`;
+          images.set(path, pixels);
+          return json({ path });
+        }
+        case "imageDiscard":
+          images.delete(`C:\\Temp\\fake-${p.id}.png`);
+          return json({ ok: true });
+        case "stage": {
+          expect(p.root).toBe(winRoot);
+          await pauseAt("stage");
+          if (p.sequence !== sequence) return fail("Clipboard has changed");
+          let entries, isDir = false;
+          if (kind === "image" && p.item.kind === "image") {
+            const bytes = linuxHelper ? images.get(p.imagePath) : pixels;
+            if (bytes === undefined) return fail("Staged screenshot no longer exists");
+            entries = { "": bytes };
+          } else {
+            const source = descriptors[p.item.index];
+            if (kind !== "files" || !source || source.path !== p.item.path || p.item.kind !== "file") return fail("Clipboard file has changed");
+            isDir = source.isDir;
+            entries = external.get(source.path)?.entries;
+            if (!entries && source.path.startsWith(`${winRoot}\\`)) {
+              const rel = relative(source.path);
+              if (rel in filesOnDisk) entries = { "": filesOnDisk[rel] };
+            }
+            if (!entries) return fail("Source no longer exists");
+          }
+          const receipt = { id: p.id, root: p.root, path: p.path, identities: { stage: `fake:${p.id}`, object: `object:${p.id}` } };
+          staged.set(p.id, { receipt, entries: { ...entries }, isDir, sequence });
+          await pauseAt("stageReply");
+          return json(receipt);
+        }
+        case "commit": {
+          const stage = staged.get(p.id);
+          if (!stage || stage.sequence !== sequence || p.sequence !== sequence) return fail("Clipboard has changed");
+          expect([p.root, p.path]).toEqual([stage.receipt.root, stage.receipt.path]);
+          const { path } = stage.receipt;
+          if (path in filesOnDisk || dirsOnDisk.has(path)) return fail("Destination already exists");
+          if (stage.isDir) dirsOnDisk.add(path);
+          for (const [sub, bytes] of Object.entries(stage.entries)) filesOnDisk[sub ? `${path}/${sub}` : path] = bytes;
+          staged.delete(stage.receipt.id);
+          return json({ committed: true });
+        }
+        case "discard": {
+          if (cleanupFailure) return fail(cleanupFailure);
+          const stage = staged.get(p.id);
+          if (stage) expect([p.root, p.path]).toEqual([stage.receipt.root, stage.receipt.path]);
+          staged.delete(p.id);
+          return json({ ok: true });
+        }
+        case "inspect": {
+          const stage = staged.get(p.id);
+          return json(stage ? { state: "staged", receipt: stage.receipt } : { state: "missing" });
+        }
+        default: throw new Error(`Unexpected clipboard action: ${p.action}`);
+      }
+    };
+
+    view = makeView();
+    view.inlineBox.set_selected_range = (range) => ranges.push(range);
+    view.treeScroll.scroll_to_item = (index) => scrolled.push(index);
+    const render = view.render.bind(view);
+    view.render = (cx) => {
+      const tree = render(cx);
+      timers.splice(0).forEach(({ fn }) => fn(cx));
+      return tree;
+    };
+    await flush();
+    return {
+      external, staged, images, ranges, scrolled,
+      active: (value) => { active = value; },
+      space: (value) => { space = value; },
+      get paths() { return exportedPaths; },
+      get sequence() { return sequence; },
+      nextSequence: (value) => { sequenceReply = value; },
+      failRead: (value) => { readError = value; },
+      failCleanup: (value) => { cleanupFailure = value; },
+      moveCleanupWarning: (value) => { moveCleanupWarning = value; },
+      text: () => publish("empty"),
+      image: (value) => { pixels = value; publish("image"); },
+      files: (items, { explorerCut = false } = {}) => {
+        for (const item of items) external.set(item.path, { ...item, explorerCut });
+        publish("files", items.map(descriptor));
+      },
+      pause(action) {
+        const gate = { started: false };
+        gate.pending = new Promise((release) => { gate.release = release; });
+        pauses.set(action, gate);
+        return gate;
+      },
+    };
+  }
+
+  test("temporary clipboard cleanup failure does not suppress a queued Paste or its Undo", async () => {
+    dirsOnDisk.add("dest");
+    const os = await mountWindows();
+    os.failCleanup("temporary file is busy");
+    click("a.js");
+    key("ctrl-c");
+    click("dest");
+    key("ctrl-v");
+    await flush();
+    expect(filesOnDisk["dest/a.js"]).toBe(filesOnDisk["a.js"]);
+    expect(noticeText()).toContain("temporary file is busy");
+    key("ctrl-z");
+    await flush();
+    expect(filesOnDisk["dest/a.js"]).toBeUndefined();
+    expect(filesOnDisk["a.js"]).toBeDefined();
+  });
+
+  test("native Copy reaches Explorer before immediate Paste and never falls back after outside text", async () => {
+    dirsOnDisk.add("dest");
+    dirsOnDisk.add("other");
+    const source = "雪's file.txt";
+    filesOnDisk[source] = "source bytes";
+    const os = await mountWindows({ wsl: false });
+    click(source);
+    const held = os.pause("copyFinish");
+    key("ctrl-c");
+    click("dest");
+    key("ctrl-v");
+    await flush();
+    expect(held.started).toBe(true);
+    expect(filesOnDisk[`dest/${source}`]).toBeUndefined();
+    held.release();
+    await flush();
+    expect(os.paths).toEqual([`C:\\repo\\${source}`]);
+    expect(filesOnDisk[`dest/${source}`]).toBe("source bytes");
+    expect(filesOnDisk[source]).toBe("source bytes");
+
+    os.text();
+    menu("other");
+    await command("paste");
+    expect(filesOnDisk[`other/${source}`]).toBeUndefined();
+  });
+
+  test("WSL Paste is available with no private clipboard and copies Explorer cut files and folders as one undoable group", async () => {
+    dirsOnDisk.add("dest");
+    const os = await mountWindows();
+    const p = "D:\\Explorer\\雪's file.bin", d = "D:\\Explorer\\photos";
+    os.files([
+      { path: p, entries: { "": "\0binary\xff" } },
+      { path: d, isDir: true, entries: { "child.txt": "photo folder" } },
+    ], { explorerCut: true });
+
+    expect(menu("dest").find((it) => it[0] === "Paste")?.[7]?.disabled).toBe(false);
+    await command("paste");
+    expect(filesOnDisk["dest/雪's file.bin"]).toBe("\0binary\xff");
+    expect(filesOnDisk["dest/photos/child.txt"]).toBe("photo folder");
+    expect(os.external.get(p).entries[""]).toBe("\0binary\xff");
+    expect(os.external.get(d).entries["child.txt"]).toBe("photo folder");
+    expect(byId(draw(), "file-dest/雪's file.bin")).toBeDefined();
+
+    os.text();
+    key("ctrl-z");
+    await flush();
+    expect(filesOnDisk["dest/雪's file.bin"]).toBeUndefined();
+    expect(filesOnDisk["dest/photos/child.txt"]).toBeUndefined();
+    key("ctrl-y");
+    await flush();
+    expect(filesOnDisk["dest/雪's file.bin"]).toBe("\0binary\xff");
+    expect(filesOnDisk["dest/photos/child.txt"]).toBe("photo folder");
+  });
+
+  test("Paste waits while Cut samples a sequence, then moves only after the sample succeeds", async () => {
+    dirsOnDisk.add("dest");
+    const os = await mountWindows();
+    const held = os.pause("sequence");
+    click("a.js");
+    key("ctrl-x");
+    menu("dest");
+    await command("paste");
+    expect(held.started).toBe(true);
+    expect(byId(draw(), "files-preparing-cut")).toBeDefined();
+    expect(noticeText()).toMatch(/preparing cut|wait/i);
+    expect(filesOnDisk["dest/a.js"]).toBeUndefined();
+    expect(filesOnDisk["a.js"]).toBeDefined();
+
+    held.release();
+    await flush();
+    menu("dest");
+    await command("paste");
+    expect(filesOnDisk["a.js"]).toBeUndefined();
+    expect(filesOnDisk["dest/a.js"]).toBe("console.log('a');\n");
+    key("ctrl-z");
+    await flush();
+    expect(filesOnDisk["a.js"]).toBe("console.log('a');\n");
+    expect(filesOnDisk["dest/a.js"]).toBeUndefined();
+  });
+
+  for (const [label, reply] of [["zero", 0], ["failed", new Error("Clipboard unavailable")]]) {
+    test(`${label} sequence cancels Cut preparation without reusing an earlier Cut`, async () => {
+      dirsOnDisk.add("dest");
+      const os = await mountWindows();
+      click("a.js");
+      key("ctrl-x");
+      await flush();
+
+      os.nextSequence(reply);
+      click("b.js");
+      key("ctrl-x");
+      await flush();
+      expect(notifications.length).toBeGreaterThan(0);
+      menu("dest");
+      await command("paste");
+      expect(filesOnDisk["a.js"]).toBeDefined();
+      expect(filesOnDisk["b.js"]).toBeDefined();
+      expect(filesOnDisk["dest/a.js"]).toBeUndefined();
+      expect(filesOnDisk["dest/b.js"]).toBeUndefined();
+    });
+  }
+
+  test("pending Cut follows a rename without moving a replacement at the old path", async () => {
+    dirsOnDisk.add("dest");
+    const os = await mountWindows();
+    const held = os.pause("sequence");
+    click("a.js");
+    key("ctrl-x");
+    key("f2");
+    expect(byId(draw(), "files-inline-edit")).toBeDefined();
+    view.inlineBox.set_value("renamed.js");
+    view.inlineBox.submit();
+    await flush();
+    expect(filesOnDisk["renamed.js"]).toBe("console.log('a');\n");
+    filesOnDisk["a.js"] = "replacement";
+    held.release();
+    await flush();
+    menu("dest");
+    await command("paste");
+    expect(filesOnDisk["dest/renamed.js"]).toBe("console.log('a');\n");
+    expect(filesOnDisk["a.js"]).toBe("replacement");
+    expect(filesOnDisk["dest/a.js"]).toBeUndefined();
+  });
+
+  test("deleting a pending Cut item does not let Paste move its replacement", async () => {
+    dirsOnDisk.add("dest");
+    const os = await mountWindows();
+    const held = os.pause("sequence");
+    click("a.js");
+    key("ctrl-x");
+    key("delete");
+    await flush();
+    expect(filesOnDisk["a.js"]).toBeUndefined();
+    filesOnDisk["a.js"] = "replacement";
+    held.release();
+    await flush();
+    menu("dest");
+    await command("paste");
+    expect(filesOnDisk["a.js"]).toBe("replacement");
+    expect(filesOnDisk["dest/a.js"]).toBeUndefined();
+  });
+
+  test("a Copy queued in another workspace cannot block an Explorer Paste here", async () => {
+    dirsOnDisk.add("dest");
+    const os = await mountWindows();
+    const old = os.pause("copyFinish");
+    click("a.js");
+    key("ctrl-c");
+    await flush();
+    expect(old.started).toBe(true);
+    os.space("new-workspace");
+    draw();
+    await flush();
+    os.files([{ path: "D:\\Explorer\\outside.txt", entries: { "": "outside" } }]);
+    menu("dest");
+    await command("paste");
+    expect(filesOnDisk["dest/outside.txt"]).toBe("outside");
+    old.release();
+    await flush();
+    expect(filesOnDisk["dest/a.js"]).toBeUndefined();
+  });
+
+  test("a published native directory stash remains undoable despite retired-copy cleanup failure", async () => {
+    dirsOnDisk.add("folder");
+    filesOnDisk["folder/child"] = "keep";
+    const os = await mountWindows({ wsl: false });
+    os.moveCleanupWarning("C:\\temp\\retired: entry is busy");
+    click("folder");
+    key("delete");
+    await flush();
+    expect(filesOnDisk["folder/child"]).toBeUndefined();
+    expect(noticeText()).toContain("entry is busy");
+    os.moveCleanupWarning(null);
+    key("ctrl-z");
+    await flush();
+    expect(filesOnDisk["folder/child"]).toBe("keep");
+  });
+
+  test("a failed Paste sequence sample stops before consuming a newer Explorer clipboard", async () => {
+    dirsOnDisk.add("dest");
+    const os = await mountWindows();
+    click("a.js");
+    key("ctrl-x");
+    await flush();
+
+    os.files([{ path: "D:\\Explorer\\later.txt", entries: { "": "new clipboard" } }]);
+    os.nextSequence(new Error("Cannot sample clipboard"));
+    menu("dest");
+    await command("paste");
+    expect(noticeText()).toContain("Cannot sample clipboard");
+    expect(filesOnDisk["a.js"]).toBeDefined();
+    expect(filesOnDisk["dest/a.js"]).toBeUndefined();
+    expect(filesOnDisk["dest/later.txt"]).toBeUndefined();
+
+    menu("dest");
+    await command("paste");
+    expect(filesOnDisk["dest/later.txt"]).toBe("new clipboard");
+    expect(filesOnDisk["a.js"]).toBeDefined();
+  });
+
+  test("a newer Cut replaces a delayed Cut", async () => {
+    dirsOnDisk.add("dest");
+    const os = await mountWindows();
+    const held = os.pause("sequence");
+    click("a.js");
+    key("ctrl-x");
+    await flush();
+    expect(held.started).toBe(true);
+    click("b.js");
+    key("ctrl-x");
+    held.release();
+    await flush();
+    menu("dest");
+    await command("paste");
+    expect(filesOnDisk["a.js"]).toBeDefined();
+    expect(filesOnDisk["dest/a.js"]).toBeUndefined();
+    expect(filesOnDisk["b.js"]).toBeUndefined();
+    expect(filesOnDisk["dest/b.js"]).toBe("console.log('b');\n");
+  });
+
+  test("deactivation invalidates a pending Cut even when it resolves after reactivation", async () => {
+    dirsOnDisk.add("dest");
+    const os = await mountWindows();
+    const held = os.pause("sequence");
+    click("a.js");
+    key("ctrl-x");
+    await flush();
+    expect(held.started).toBe(true);
+    os.active(false);
+    draw();
+    os.active(true);
+    draw();
+    held.release();
+    await flush();
+    menu("dest");
+    await command("paste");
+    expect(filesOnDisk["a.js"]).toBeDefined();
+    expect(filesOnDisk["dest/a.js"]).toBeUndefined();
+  });
+
+  test("outside text clears an effective Cut rather than moving it now or on a later paste", async () => {
+    dirsOnDisk.add("dest");
+    const os = await mountWindows();
+    click("a.js");
+    key("ctrl-x");
+    await flush();
+    const cutSequence = os.sequence;
+    os.text();
+    menu("dest");
+    await command("paste");
+    expect(filesOnDisk["dest/a.js"]).toBeUndefined();
+    expect(noticeText()).toMatch(/nothing to paste|clipboard/i);
+
+    // A still-cached Cut would move on this matching sample.
+    os.nextSequence(cutSequence);
+    menu("dest");
+    await command("paste");
+    expect(filesOnDisk["a.js"]).toBeDefined();
+    expect(filesOnDisk["dest/a.js"]).toBeUndefined();
+  });
+
+  test("pixels override Cut, get independent suffixed PNGs and select their rename stems; Escape keeps the import", async () => {
+    const os = await mountWindows({ wsl: false });
+    click("a.js");
+    key("ctrl-x");
+    await flush();
+    os.image(pixelBytes);
+    menu();
+    await command("paste");
+    expect(filesOnDisk["a.js"]).toBeDefined();
+    expect(filesOnDisk["Screenshot.png"]).toBe(pixelBytes);
+    expect(byId(draw(), "files-inline-edit")).toBeDefined();
+    expect(view.inlineBox.value()).toBe("Screenshot.png");
+    expect(os.ranges.at(-1)).toEqual({ start: 0, end: "Screenshot".length });
+    key("escape");
+    expect(byId(draw(), "files-inline-edit")).toBeUndefined();
+
+    os.image(`${pixelBytes} second`);
+    menu();
+    await command("paste");
+    const tree = draw();
+    expect(byId(tree, "files-inline-edit")).toBeDefined();
+    expect(view.inlineBox.value()).toBe("Screenshot copy.png");
+    expect(os.ranges.at(-1)).toEqual({ start: 0, end: "Screenshot copy".length });
+    const rows = inside(byId(tree, "files-tree"));
+    expect(val(rows[os.scrolled.at(-1)], "id")).toBe("files-inline-edit");
+    key("escape");
+    expect(filesOnDisk["Screenshot copy.png"]).toBe(`${pixelBytes} second`);
+
+    os.text();
+    key("ctrl-z");
+    await flush();
+    expect(filesOnDisk["Screenshot copy.png"]).toBeUndefined();
+    expect(filesOnDisk["Screenshot.png"]).toBe(pixelBytes);
+    key("ctrl-z");
+    await flush();
+    expect(filesOnDisk["Screenshot.png"]).toBeUndefined();
+    expect(filesOnDisk["a.js"]).toBeDefined();
+  });
+
+  test("WSL imports screenshot pixels via a temporary file and leaves no Windows temp image", async () => {
+    const os = await mountWindows();
+    os.image(pixelBytes);
+    key("ctrl-v");
+    await flush();
+    expect(filesOnDisk["Screenshot.png"]).toBe(pixelBytes);
+    expect(byId(draw(), "files-inline-edit")).toBeDefined();
+    expect(os.images.size).toBe(0);
+  });
+
+  test("clipboard access failure leaves disk and undo untouched", async () => {
+    const os = await mountWindows();
+    os.files([{ path: "D:\\Explorer\\valid.txt", entries: { "": "valid bytes" } }]);
+    os.failRead("Clipboard is locked");
+    const before = { ...filesOnDisk };
+    menu();
+    await command("paste");
+    expect(noticeText()).toContain("Clipboard is locked");
+    expect(filesOnDisk).toEqual(before);
+    expect(menu().find((it) => it[1] === "files-plus.menu-undo")?.[7]?.disabled).toBe(true);
+  });
+
+  test("an external source disappearing during stage does not block the next entry", async () => {
+    const os = await mountWindows();
+    const missing = "D:\\Explorer\\gone.txt", valid = "D:\\Explorer\\valid.txt";
+    os.files([
+      { path: missing, entries: { "": "gone" } },
+      { path: valid, entries: { "": "valid bytes" } },
+    ]);
+    const held = os.pause("stage");
+    menu();
+    nextCmd("menu-paste");
+    await flush();
+    expect(held.started).toBe(true);
+    os.external.delete(missing);
+    held.release();
+    await flush();
+    expect(filesOnDisk["gone.txt"]).toBeUndefined();
+    expect(filesOnDisk["valid.txt"]).toBe("valid bytes");
+    expect(noticeText()).toMatch(/gone\.txt/i);
+    expect(noticeText()).toMatch(/no longer exists/i);
+    key("ctrl-z");
+    await flush();
+    expect(filesOnDisk["valid.txt"]).toBeUndefined();
+    expect(os.external.get(valid).entries[""]).toBe("valid bytes");
+  });
+
+  test("switching workspace after staging starts prevents publication and discards the owned stage", async () => {
+    const os = await mountWindows();
+    os.files([{ path: "D:\\Explorer\\late.txt", entries: { "": "staged bytes" } }]);
+    const held = os.pause("stageReply");
+    menu();
+    nextCmd("menu-paste");
+    await flush();
+    expect(held.started).toBe(true);
+    expect(os.staged.size).toBe(1);
+    os.space("s2");
+    draw();
+    held.release();
+    await flush();
+    expect(os.staged.size).toBe(0);
+    expect(filesOnDisk["late.txt"]).toBeUndefined();
+    expect(byId(draw(), "file-late.txt")).toBeUndefined();
+    expect(menu().find((it) => it[1] === "files-plus.menu-undo")?.[7]?.disabled).toBe(true);
+    os.space("s1");
+    draw();
+    await flush();
+    expect(menu().find((it) => it[1] === "files-plus.menu-undo")?.[7]?.disabled).toBe(true);
+  });
+
+  test("replacing clipboard content while a file is staged leaves no import or undo", async () => {
+    const os = await mountWindows();
+    os.files([{ path: "D:\\Explorer\\old.txt", entries: { "": "old clipboard" } }]);
+    const held = os.pause("stageReply");
+    menu();
+    nextCmd("menu-paste");
+    await flush();
+    expect(held.started).toBe(true);
+    expect(os.staged.size).toBe(1);
+    os.text();
+    held.release();
+    await flush();
+    expect(os.staged.size).toBe(0);
+    expect(filesOnDisk["old.txt"]).toBeUndefined();
+    expect(menu().find((it) => it[1] === "files-plus.menu-undo")?.[7]?.disabled).toBe(true);
+  });
+
+  test("SSH remains read-only even with a populated Windows clipboard", async () => {
+    const os = await mountWindows({ machine: "devbox" });
+    os.files([{ path: "D:\\Explorer\\outside.txt", entries: { "": "outside" } }]);
+    click("a.js");
+    key("ctrl-c");
+    key("ctrl-x");
+    key("ctrl-v");
+    await flush();
+    expect(menu("a.js").some((it) => ["Paste", "Copy", "Cut"].includes(it[0]))).toBe(false);
+    expect(filesOnDisk["outside.txt"]).toBeUndefined();
+    expect(filesOnDisk["a.js"]).toBeDefined();
+    expect(execLog.some(([cmd]) => ["powershell", "powershell.exe", "wslpath"].includes(cmd))).toBe(false);
+  });
 });
 
 describe("FilesPlus Zed behavior", () => {
@@ -1019,6 +2171,7 @@ describe("FilesPlus Zed behavior", () => {
     stand.clicks["file-a.js"]({ click_count: 2 }, cx);
     await flush();
 
+    view.tabData.get("a.js").editor.type("unsaved before rename", cx);
     view.startInlineEdit("rename", { path: "a.js", dir: false }, cx);
     view.inlineBox.set_value("renamed.js");
     view.submitInlineEdit(cx);
@@ -1027,6 +2180,8 @@ describe("FilesPlus Zed behavior", () => {
     expect(view.tabState.active).toBe("renamed.js");
     expect(view.tabData.has("renamed.js")).toBe(true);
     expect(view.tabData.has("a.js")).toBe(false);
+    expect(view.tabData.get("renamed.js").editor.value()).toBe("unsaved before rename");
+    expect(filesOnDisk["renamed.js"]).toBe("console.log('a');\n");
 
     view.tabData.get("renamed.js").editor.type("after rename", cx);
     expect(view.tabState.tabs.find((t) => t.path === "renamed.js")?.dirty).toBe(true);

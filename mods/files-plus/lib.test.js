@@ -15,6 +15,7 @@ import {
   serializeSession,
   deserializeSession,
   flattenTree,
+  operationTargets,
   toWindowsPath,
   defaultAppCommand,
   revealCommand,
@@ -41,6 +42,12 @@ describe("validateEntryName", () => {
     expect(validateEntryName("sub/.git/config", { allowNested: true }).error).toBeTruthy();
     expect(validateEntryName("   ").error).toBeTruthy();
     expect(validateEntryName("a\\b").error).toBeTruthy();
+  });
+
+  test("raw creation names accept nested segments but still reject absolute paths before joining", () => {
+    expect(validateEntryName(" deep/new.js ", { allowNested: true })).toEqual({ name: "deep/new.js" });
+    expect(validateEntryName(" deep/new.js ")).toEqual({ error: "Slashes are not allowed here" });
+    expect(validateEntryName(" /deep/new.js ", { allowNested: true })).toEqual({ error: "Cannot start with /" });
   });
 });
 
@@ -122,6 +129,15 @@ describe("Zed tab state machine", () => {
       active: "README.md",
     });
   });
+});
+
+test("group targets follow display order and never include a hidden mark, root, or selected folder's child", () => {
+  const rows = [{ path: "", isRoot: true }, { path: "folder", dir: true }, { path: "folder/child" }, { path: "z" }];
+  expect(operationTargets(rows, new Set(["z", "hidden", "", "folder/child", "folder"]), "hidden").map((row) => row.path))
+    .toEqual(["folder", "z"]);
+  expect(operationTargets(rows, new Set(["hidden"]), "z")).toEqual([]);
+  expect(operationTargets(rows, new Set(), "")).toEqual([]);
+  expect(operationTargets(rows, new Set(), "z")).toEqual([{ path: "z" }]);
 });
 
 describe("flattenTree", () => {
@@ -315,7 +331,8 @@ describe("tree clipboard, naming, shortcuts, and history helpers", () => {
     expect(r3.evicted).toEqual([{ kind: "create-file", path: "a.js" }]);
     expect(h.undo.length).toBe(2);
     expect(historyLabel(h.undo.at(-1))).toBe("Trash");
-    expect(historyLabel({ kind: "copy", label: "Duplicate" })).toBe("Duplicate");
+    expect(historyLabel({ kind: "import", label: "Duplicate" })).toBe("Duplicate");
+    expect(historyLabel({ kind: "batch", label: "Move" })).toBe("Move");
   });
 
   test("saveWorkspaceDrafts and takeWorkspaceDraft preserve dirty buffers across workspace switches", () => {

@@ -2,6 +2,7 @@
 // action takes a deliberate → (or Tab) then Enter, or a click on its button. Esc cancels.
 // Props: { title, detail, command: { name, args } } as confirm's, plus
 //   name, path: what it acts on (a branch) and where, in a mono box (the path with home as ~, shortened in the middle);
+//   paths (optional): a scrollable list of paths in place of name and path;
 //   action: the button's verb ("Delete"; none: no such button, only Cancel and extra); danger: draw it in the blocked colour;
 //   warn (optional): a second consequence, on its own line with an amber dot; note (optional): another such line
 //   (Spaces: commits only on its branch, which keeps them, or on no branch, or that it couldn't check);
@@ -66,10 +67,13 @@ export default class ConfirmSafe extends View {
         .child(this.dialog.escChip(t)))
       .child(v_flex().flex_1().min_h(0).gap(10)
         .child(div().text_color(t.muted).child(p.detail))
-        .child(v_flex().id("cs-what").px(12).py(8).gap(2).rounded(6).bg(t.surface).border_1().border_color(t.border)
-          .tooltip(`${p.name}\n${p.path}`)
-          .child(div().truncate().font_medium().text_color(t.foreground).child(p.name))
-          .child(div().truncate().text_size(12).text_color(t.dim).child(shortPath(p.path, home()))))
+        .child(Array.isArray(p.paths)
+          ? v_flex().id("cs-paths").flex_1().min_h(0).overflow_y_scrollbar().px(12).py(8).gap(4).rounded(6).bg(t.surface).border_1().border_color(t.border)
+            .children(p.paths.map((path) => div().flex_none().min_w(0).truncate().tooltip(path).text_size(12).text_color(t.foreground).child(path)))
+          : v_flex().id("cs-what").px(12).py(8).gap(2).rounded(6).bg(t.surface).border_1().border_color(t.border)
+            .tooltip(`${p.name}\n${p.path}`)
+            .child(div().truncate().font_medium().text_color(t.foreground).child(p.name))
+            .child(div().truncate().text_size(12).text_color(t.dim).child(shortPath(p.path, home()))))
         .children([p.warn, p.note].filter(Boolean).map((w) => h_flex().gap(8).items_center().text_color(t.muted)
           .child(div().size(6).flex_none().rounded(3).bg(t.working)).child(div().flex_1().min_w(0).child(w))))
         .when(Boolean(p.extra?.warn), (el) => el.child(h_flex().gap(8).items_center().text_color(t.blocked)
